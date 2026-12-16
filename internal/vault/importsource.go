@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chinmay28/SandHarbor/internal/abreast"
 	"github.com/chinmay28/SandHarbor/internal/archive"
 	sandsftp "github.com/chinmay28/SandHarbor/internal/sftp"
 	"github.com/chinmay28/SandHarbor/internal/tuning"
@@ -20,8 +21,8 @@ import (
 // under it, and an import that stopped at a round number and asked to be run
 // again was a job done in instalments. What an unbounded selection costs is
 // held elsewhere — the walk keeps a few words per file, the transfer holds
-// one file at a time, and the summary is bounded on its own terms; see
-// transferlines.go.
+// a bounded few files at a time (ingestBounds), and the summary is bounded
+// on its own terms; see transferlines.go.
 const maxImportDepth = 32
 
 // ImportRequest is one pull from a source into a folder of this vault.
@@ -61,9 +62,10 @@ type ImportRequest struct {
 	Extract bool
 
 	// OnProgress, when set, is called as files move, so a caller holding the
-	// request open can say where it is. It is called from the goroutine running
-	// the import and must not block: see TransferProgress for what it carries and
-	// why it is a view of a running request rather than state anybody keeps.
+	// request open can say where it is. It is called from whichever goroutine
+	// is moving the file being reported on — never from two at once — and must
+	// not block: see TransferProgress for what it carries and why it is a view
+	// of a running request rather than state anybody keeps.
 	OnProgress func(TransferProgress)
 }
 
@@ -190,6 +192,24 @@ type importFile struct {
 // why OnProgress exists: on a selection of one very large file, "nothing is
 // lost" and "nothing is happening" used to look identical from outside.
 //
+// # Abreast
+//
+// Several files are fetched and stored at once: as many as the machine is set
+// to (tuning.Tuning.IngestWindow, which follows its cores), weighing between
+// them no more than one upload window of chunks, which follows its memory. A
+// folder of photographs is thousands of files that are each one round trip
+// to every account, and one after another that is the machine waiting on the
+// network with nothing else to do. A file larger than the budget is stored
+// with nothing beside it, as every file once was, so a folder of films costs
+// the disk and memory of one film. An archive being unpacked, and a file
+// whose parts are made on the other machine (Grind), have the import to
+// themselves too.
+//
+// None of that shows in what the import says. The summary's counts and lines
+// are settled in the order of the selection, and OnProgress follows one file
+// at a time — the oldest still in hand — so both read as a one-at-a-time
+// import's would. See abreast.Lane.
+//
 // # Direction
 //
 // Bytes go source → this machine → the connected accounts. They are compressed,
@@ -259,46 +279,35 @@ func (v *Vault) ImportFromSource(ctx context.Context, scope Scope, id string, re
 		}
 	}
 
-	// Every folder the files hang off, made once each and before anything is
-	// fetched. A folder that will not be made fails every file under it on its
-	// own line, which is what says how much of the selection actually arrived.
-	made[dest] = true
-	for i, f := range files {
-		if err := v.ensureFolder(scope, f.dir, made); err != nil {
-			lines.add(ImportResult{
-				Path:  f.remote,
-				Dest:  path.Join(f.dir, f.name),
-				Error: err.Error(),
-			})
-			summary.Failed++
-			continue
-		}
+	// Several files are in hand at once (see ingestBounds), and everything
+	// below that keeps a count, a list or a word for whoever is watching is
+	// written as though they were not: the lane hands each file's result back
+	// in the order of the selection, and lets one file at a time — the oldest
+	// still in hand — do the talking. What is touched in there needs no lock
+	// of its own; see abreast.Lane for why.
+	//
+	// flying is where each file in hand has got to, kept for the moment it
+	// becomes the oldest and has to be the one that is shown.
+	flying := map[int]*flyingFile{}
+	say := func(f *flyingFile) {
+		// The tallies are of the files before this one, so what the bar says
+		// mid-flight is what the summary would say if it stopped here.
+		f.at.Completed, f.at.Skipped = summary.Imported+summary.Extracted, summary.Skipped
+		f.at.Retimed, f.at.Failed = summary.Retimed, summary.Failed
+		f.said = true
+		req.OnProgress(f.at)
+	}
 
-		// Fixed for this file, and filled in with a stage and a count as it
-		// moves. The tallies are of the files before this one, so what the bar
-		// says mid-flight is what the summary would say if it stopped here.
-		at := TransferProgress{
-			File: i + 1, Files: len(files),
-			Path: f.remote, Dest: path.Join(f.dir, f.name), Name: f.name,
-			Size:      f.size,
-			Completed: summary.Imported + summary.Extracted, Skipped: summary.Skipped,
-			Retimed: summary.Retimed, Failed: summary.Failed,
+	slots, budget := v.ingestBounds()
+	lane := abreast.NewLane(slots, budget, func(i int, result ImportResult) {
+		// A file that came and went while an older one was still being
+		// shown is named once all the same, as it is counted: every file of
+		// the selection is said, in order, with the tallies that stood
+		// before it — which is what a watcher of a one-at-a-time run saw.
+		if f := flying[i]; f != nil && !f.said {
+			say(f)
 		}
-		var report func(TransferStage, int64)
-		if req.OnProgress != nil {
-			report = func(stage TransferStage, done int64) {
-				at.Stage, at.Done = stage, done
-				req.OnProgress(at)
-			}
-			// Named before it is decided, not only before it is fetched. Asking
-			// whether one file is already here is quick; asking it twenty
-			// thousand times over an SFTP link is not, and until this was said
-			// a re-import — where that is the entire job — reported nothing
-			// from beginning to end and was indistinguishable from a hang.
-			report(StageChecking, 0)
-		}
-
-		result := v.importOne(ctx, scope, client, link, source, f, req, report)
+		delete(flying, i)
 		if result.Unpacked != nil {
 			summary.ExtractedFiles += result.Unpacked.Extracted
 		}
@@ -309,7 +318,7 @@ func (v *Vault) ImportFromSource(ctx context.Context, scope Scope, id string, re
 			summary.Imported++
 		case result.Retimed:
 			summary.Retimed++
-			retimes.add(FileTime{Path: result.Dest, Mod: f.mod}, result)
+			retimes.add(FileTime{Path: result.Dest, Mod: files[i].mod}, result)
 			settle(retimes.flushIfFull())
 		case result.Skipped:
 			summary.Skipped++
@@ -319,14 +328,90 @@ func (v *Vault) ImportFromSource(ctx context.Context, scope Scope, id string, re
 		if result.worthALine() {
 			lines.add(result)
 		}
+	})
+	if req.OnProgress != nil {
+		lane.OnTurn(func(head int) {
+			if f := flying[head]; f != nil {
+				say(f)
+			}
+		})
+	}
 
+	// Every folder the files hang off, made once each and before anything is
+	// fetched. A folder that will not be made fails every file under it on its
+	// own line, which is what says how much of the selection actually arrived.
+	//
+	// Each file is exactly one piece handed to the lane, in the order of the
+	// selection, so the number the lane gives a piece is the file's index.
+	made[dest] = true
+	for i, f := range files {
 		// A cancelled request stops here rather than working through the rest
 		// of the selection with a dead context and reporting a failure per
 		// file. What arrived is already committed, and re-running resumes.
 		if ctx.Err() != nil {
 			break
 		}
+
+		if err := v.ensureFolder(scope, f.dir, made); err != nil {
+			lane.Done(ImportResult{
+				Path:  f.remote,
+				Dest:  path.Join(f.dir, f.name),
+				Error: err.Error(),
+			})
+			continue
+		}
+
+		var report func(TransferStage, int64)
+		if req.OnProgress != nil {
+			// Fixed for this file, and filled in with a stage and a count as
+			// it moves.
+			mine := &flyingFile{at: TransferProgress{
+				File: i + 1, Files: len(files),
+				Path: f.remote, Dest: path.Join(f.dir, f.name), Name: f.name,
+				Size: f.size,
+			}}
+			report = func(stage TransferStage, done int64) {
+				lane.Tell(i, func(head bool) {
+					mine.at.Stage, mine.at.Done = stage, done
+					flying[i] = mine
+					if head {
+						say(mine)
+					}
+				})
+			}
+			// Named before it is decided, not only before it is fetched. Asking
+			// whether one file is already here is quick; asking it twenty
+			// thousand times over an SFTP link is not, and until this was said
+			// a re-import — where that is the entire job — reported nothing
+			// from beginning to end and was indistinguishable from a hang.
+			report(StageChecking, 0)
+		}
+
+		var err error
+		switch how, result := v.importPlan(scope, link, f, req); how {
+		case importKnown:
+			// Already here, or only its time to put right: no bytes move, and
+			// it takes its place among the others without waiting for room.
+			lane.Done(result)
+		case importAlone:
+			// An archive to unpack is as much work as the lane allows all by
+			// itself, and a file ground on the other machine uses the one link
+			// to it; both are done with nothing else in hand.
+			_, err = lane.Alone(ctx, func(int) ImportResult {
+				return v.importOne(ctx, scope, client, link, source, f, req, report)
+			})
+		default:
+			_, err = lane.Go(ctx, f.size, func(int) ImportResult {
+				return v.importOne(ctx, scope, client, link, source, f, req, report)
+			})
+		}
+		if err != nil {
+			// Only ever the context ending while this file waited for room.
+			// It was not started, so it is not a failure to list.
+			break
+		}
 	}
+	lane.Wait()
 
 	// Whatever the last run of times has not landed yet, landing now: a
 	// cancelled import flushes what it gathered before it stopped, for the same
@@ -337,32 +422,83 @@ func (v *Vault) ImportFromSource(ctx context.Context, scope Scope, id string, re
 	return summary, nil
 }
 
-// importOne fetches a single file, or says why it did not.
-func (v *Vault) importOne(ctx context.Context, scope Scope, client *sandsftp.Client, link *grindLink,
-	source Source, f importFile, req ImportRequest, report func(TransferStage, int64)) ImportResult {
+// ingestBounds is how many files an import or an extraction keeps in hand at
+// once, and what they may weigh between them: the machine's own numbers (see
+// tuning.Tuning.IngestWindow), with the weight taken from the chunk size this
+// vault is really cutting at.
+//
+// The weight is a file's size, which is at once what it has on this machine's
+// disk while it is spooled and the most of it that can be in memory while it
+// is scattered. One upload window of chunks is what a single large upload was
+// already allowed, so a run of small files costs what one large file did, and
+// a file past that size goes through with nothing beside it.
+func (v *Vault) ingestBounds() (slots int, budget int64) {
+	t := v.Tuning()
+	return max(t.IngestWindow, 1), int64(max(t.UploadWindow, 1)) * int64(v.uploadChunkSize())
+}
 
+// flyingFile is one file of an import in hand: the last thing it said about
+// itself, and whether anybody watching has been shown it yet.
+type flyingFile struct {
+	at   TransferProgress
+	said bool
+}
+
+// importHow is how one file of a selection is handed to the lane.
+type importHow int
+
+const (
+	// importAbreast is a file fetched and stored beside others.
+	importAbreast importHow = iota
+	// importAlone is one that has to have the lane to itself.
+	importAlone
+	// importKnown is one whose result needs no work: it is here already.
+	importKnown
+)
+
+// importPlan decides how a file is handed over, and for a file that is here
+// already, what there is to say about it. It moves nothing.
+func (v *Vault) importPlan(scope Scope, link *grindLink, f importFile, req ImportRequest) (importHow, ImportResult) {
 	result := ImportResult{Path: f.remote, Dest: path.Join(f.dir, f.name)}
 
 	// An archive to be unpacked is never "already imported": it is not
 	// stored, so there is nothing of its own here to compare it with. What
 	// is compared is each file inside it, by Extract.
 	if req.Extract && IsArchive(f.name) {
-		return v.importArchive(ctx, scope, client, source, f, req, report)
+		return importAlone, result
 	}
 
 	if !req.Overwrite {
 		switch what, why := v.importDecision(scope, f); what {
 		case leaveFile:
 			result.Skipped, result.Reason = true, why
-			return result
+			return importKnown, result
 		case retimeFile:
 			// Already here, byte for byte; only the time it is filed under is
 			// wrong. Saying so is all that happens here — the correction itself
 			// is an index write, and the writes are gathered by the caller
 			// rather than made one per file. See importRetimes.
 			result.Retimed, result.Reason = true, why
-			return result
+			return importKnown, result
 		}
+	}
+
+	if link != nil {
+		return importAlone, result
+	}
+	return importAbreast, result
+}
+
+// importOne fetches a single file that importPlan found needs fetching, or
+// says why it could not. It is run for several files at once, and touches
+// nothing they share but the connection to the source, which is built for it.
+func (v *Vault) importOne(ctx context.Context, scope Scope, client *sandsftp.Client, link *grindLink,
+	source Source, f importFile, req ImportRequest, report func(TransferStage, int64)) ImportResult {
+
+	result := ImportResult{Path: f.remote, Dest: path.Join(f.dir, f.name)}
+
+	if req.Extract && IsArchive(f.name) {
+		return v.importArchive(ctx, scope, client, source, f, req, report)
 	}
 
 	// Said before the first byte moves, so the file being worked on appears the

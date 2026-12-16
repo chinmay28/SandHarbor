@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime/multipart"
 	"net/http"
@@ -323,6 +324,29 @@ func (p *boxProvider) remember(key, id string) {
 }
 
 func (p *boxProvider) Put(ctx context.Context, key string, data []byte) error {
+	return p.put(ctx, key, data, false)
+}
+
+// PutFresh is Put without the look for a file already under the name, which
+// on a miss is a listing of the whole folder. Box refuses a second file of a
+// name, so a key that was not new after all is found out by the upload
+// itself and goes round again as an ordinary Put. See FreshPutter.
+func (p *boxProvider) PutFresh(ctx context.Context, key string, data []byte) error {
+	err := p.put(ctx, key, data, true)
+	var taken boxNameTaken
+	if errors.As(err, &taken) {
+		return p.put(ctx, key, data, false)
+	}
+	return err
+}
+
+// boxNameTaken is an upload refused because the folder already holds a file
+// of that name. It reads as the error it wraps.
+type boxNameTaken struct{ error }
+
+func (e boxNameTaken) Unwrap() error { return e.error }
+
+func (p *boxProvider) put(ctx context.Context, key string, data []byte, fresh bool) error {
 	folderID, err := p.folder(ctx)
 	if err != nil {
 		return err
@@ -330,9 +354,12 @@ func (p *boxProvider) Put(ctx context.Context, key string, data []byte) error {
 
 	// Uploading over an existing name is a new version of that file, which is
 	// a different endpoint from creating one.
-	existing, err := p.fileIDFor(ctx, key)
-	if err != nil && err != ErrNotFound {
-		return err
+	existing := ""
+	if !fresh {
+		existing, err = p.fileIDFor(ctx, key)
+		if err != nil && err != ErrNotFound {
+			return err
+		}
 	}
 
 	attributes := map[string]any{"name": boxName(key)}
@@ -389,6 +416,9 @@ func (p *boxProvider) upload(ctx context.Context, endpoint string, attributes ma
 		return "", fmt.Errorf("box upload: %w", err)
 	}
 	defer drainAndClose(resp)
+	if resp.StatusCode == http.StatusConflict {
+		return "", boxNameTaken{httpError("box upload", resp)}
+	}
 	if !isSuccess(resp.StatusCode) {
 		return "", httpError("box upload", resp)
 	}

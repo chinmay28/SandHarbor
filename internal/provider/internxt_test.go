@@ -101,6 +101,10 @@ type internxtStub struct {
 	slots   map[string]string             // upload slot uuid -> bytes once PUT
 	logins  int
 	nextID  int
+
+	// fileListings counts the pages of a folder's files asked for, for the
+	// tests that are about not asking.
+	fileListings int
 }
 
 type internxtStubFolder struct{ parent, name string }
@@ -263,6 +267,7 @@ func (s *internxtStub) serveContent(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	case "files":
+		s.fileListings++
 		for id, f := range s.files {
 			if f.folder == parent {
 				items = append(items, map[string]any{

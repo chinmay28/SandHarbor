@@ -315,7 +315,11 @@ func (v *Vault) putChunkParts(
 
 			p, err := v.buildProvider(cfg)
 			if err == nil {
-				err = v.meteredPut(ctx, p, cfg, key, blob)
+				// Fresh, because the key begins with an archive ID every
+				// caller of this mints for the upload in hand, and each
+				// part is tried exactly once: nothing has been stored
+				// under it, here or from any other machine.
+				err = v.meteredPutFresh(ctx, p, cfg, key, blob)
 			}
 
 			mu.Lock()

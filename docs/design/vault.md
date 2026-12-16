@@ -130,6 +130,28 @@ copy of the index travels with the data: each connected account holds
 The envelope carries its **own** KDF parameters, because the vault is exactly
 what its reader has lost. The password alone opens it.
 
+`version` says how the payload was made before it was sealed:
+
+| `version` | Payload |
+|---|---|
+| `1` | The snapshot as JSON |
+| `2` | The snapshot as JSON, compressed with zstd |
+
+An index is mostly repeated field names and account IDs, so the compressed
+form is about a twelfth the size: 7 MB rather than 85 MB at 57,000 files. A
+copy goes to every account on every push, so that is the difference between
+1.9 GB and 160 MB sent across 23 accounts each time.
+
+A build from before version 2 refuses a copy it cannot read, by number, and
+treats the account as holding another vault's index. So a vault opened on
+several machines writes version 2 only once every machine can read it. Each
+machine records the newest form it reads in its row of the machine register
+(`Instance.IndexCopy`, `index_copy` in the index); a row without the field is
+an older build, and means version 1. The form written is the newest one every
+registered machine reads (`indexCopyFormLocked`). A vault used on one machine
+writes version 2 from the first push after it is updated. Version 1 is still
+read. The manifest inside a recovery kit stays version 1.
+
 ### What it carries
 
 The payload is a `Snapshot` (`backup.go`):

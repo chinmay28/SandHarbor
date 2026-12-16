@@ -356,6 +356,18 @@ func (p *gdriveProvider) query(ctx context.Context, q string) ([]gdriveFile, err
 // and relocates. Uploading first means the worst a failure leaves is two
 // copies, and the next Put — or the next cleanup here — reduces them to one.
 func (p *gdriveProvider) Put(ctx context.Context, key string, data []byte) error {
+	return p.put(ctx, key, data, false)
+}
+
+// PutFresh is Put without the search, after the upload, for other files
+// carrying the key: one request saved for every part, on a service that
+// counts requests. A key nothing has been stored under has no other files
+// to find. See FreshPutter.
+func (p *gdriveProvider) PutFresh(ctx context.Context, key string, data []byte) error {
+	return p.put(ctx, key, data, true)
+}
+
+func (p *gdriveProvider) put(ctx context.Context, key string, data []byte, fresh bool) error {
 	folder, err := p.resolveFolder(ctx)
 	if err != nil {
 		return err
@@ -432,6 +444,9 @@ func (p *gdriveProvider) Put(ctx context.Context, key string, data []byte) error
 	p.idCache[key] = created.ID
 	p.mu.Unlock()
 
+	if fresh {
+		return nil
+	}
 	if err := p.deleteOthers(ctx, key, created.ID, folder); err != nil {
 		return fmt.Errorf("drive upload: replacing the old copy of %s: %w", key, err)
 	}

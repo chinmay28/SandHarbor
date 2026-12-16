@@ -13,7 +13,7 @@ import (
 func TestPresetsAreTheFormulaOverTheirMachines(t *testing.T) {
 	pi := Derive(pi5Machine)
 	want := Tuning{
-		ChunkSize: 16 * mib, UploadWindow: 4, ReadAhead: 1, ChunkCacheBytes: 1 * gib,
+		ChunkSize: 16 * mib, UploadWindow: 4, IngestWindow: 4, ReadAhead: 1, ChunkCacheBytes: 1 * gib,
 		CompressLevel: 3, CompressThreads: 2, TransferWindow: 4, EraseWindow: 4,
 		ConnsPerHost: 12, RebuildLimit: 4 * gib, BundleLimit: 4 * gib,
 		UploadLimit: 32 * gib, ExtractLimit: 64 * gib, ExtractEntries: 100000,
@@ -24,7 +24,7 @@ func TestPresetsAreTheFormulaOverTheirMachines(t *testing.T) {
 
 	ws := Derive(workstationMachine)
 	want = Tuning{
-		ChunkSize: 32 * mib, UploadWindow: 12, ReadAhead: 6, ChunkCacheBytes: 4 * gib,
+		ChunkSize: 32 * mib, UploadWindow: 12, IngestWindow: 16, ReadAhead: 6, ChunkCacheBytes: 4 * gib,
 		CompressLevel: 3, CompressThreads: 8, TransferWindow: 8, EraseWindow: 8,
 		ConnsPerHost: 32, RebuildLimit: 16 * gib, BundleLimit: 16 * gib,
 		UploadLimit: 128 * gib, ExtractLimit: 256 * gib, ExtractEntries: 400000,
@@ -62,6 +62,52 @@ func TestDeriveIsMonotone(t *testing.T) {
 	tiny := Derive(Machine{CPUs: 1, MemoryBytes: 512 * mib})
 	if tiny.ChunkCacheBytes >= small.ChunkCacheBytes || tiny.UploadWindow > small.UploadWindow {
 		t.Errorf("a 512 MiB machine was not given less than a Pi: %+v", tiny)
+	}
+}
+
+// How many files an import stores abreast follows the cores; what they may
+// weigh between them follows memory — and is one upload window exactly, so
+// that no number of files at once commits more memory than a single large
+// upload was already allowed.
+func TestFilesAtOnceFollowCoresAndTheirWeightFollowsMemory(t *testing.T) {
+	for _, c := range []struct{ cpus, want int }{
+		{1, 2}, {2, 2}, {4, 4}, {8, 8}, {12, 12}, {16, 16}, {64, 16},
+	} {
+		if got := Derive(Machine{CPUs: c.cpus, MemoryBytes: 16 * gib}).IngestWindow; got != c.want {
+			t.Errorf("%d cores: %d files at once, want %d", c.cpus, got, c.want)
+		}
+	}
+
+	for _, m := range []Machine{
+		{CPUs: 1, MemoryBytes: 512 * mib},
+		{CPUs: 4, MemoryBytes: 16 * gib},
+		{CPUs: 16, MemoryBytes: 32 * gib},
+		{CPUs: 64, MemoryBytes: 256 * gib},
+	} {
+		d := Derive(m)
+		if got, want := d.IngestBudget(), int64(d.UploadWindow)*d.ChunkSize; got != want {
+			t.Errorf("%+v: files in hand may weigh %d, want one upload window, %d", m, got, want)
+		}
+		// The footprint counts an upload at full window at 2.5× its bytes,
+		// which is therefore already the files' share of it.
+		if d.IngestBudget()*5/2 > d.Footprint() {
+			t.Errorf("%+v: the files in hand are not inside the footprint", m)
+		}
+	}
+
+	small := Derive(Machine{CPUs: 16, MemoryBytes: 512 * mib})
+	large := Derive(Machine{CPUs: 16, MemoryBytes: 64 * gib})
+	if small.IngestWindow != large.IngestWindow {
+		t.Errorf("same cores, %d and %d files at once", small.IngestWindow, large.IngestWindow)
+	}
+	if small.IngestBudget() >= large.IngestBudget() {
+		t.Errorf("a 512 MiB machine lets files weigh %d between them, a 64 GiB one %d",
+			small.IngestBudget(), large.IngestBudget())
+	}
+
+	// A tuning nobody filled in still lets one file through.
+	if got := (Tuning{}).IngestBudget(); got < 1 {
+		t.Errorf("an empty tuning's budget is %d", got)
 	}
 }
 

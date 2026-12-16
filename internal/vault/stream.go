@@ -32,23 +32,64 @@ import (
 // rather than the system temp dir, so it inherits whatever protects the vault
 // file, and it is removed on every path out including failure.
 func (v *Vault) UploadStream(ctx context.Context, scope Scope, dir, name string, r io.Reader, opts UploadOptions) (*Entry, []string, error) {
+	staged, err := v.stageUpload(scope, dir, name, r)
+	if err != nil {
+		return nil, nil, err
+	}
+	return staged.store(ctx, opts)
+}
+
+// stagedUpload is the first half of UploadStream, done: a file read off its
+// stream and onto this machine's disk, checked for where it is going, its
+// length and its hash known — and nothing of it sent anywhere yet.
+//
+// The two halves are apart for the caller whose stream can only be read in
+// order and only now, and who has more files behind this one: an archive
+// being unpacked. Reading an entry to the spool is quick and has to be done
+// in the archive's order; storing it is the slow half, and is the one that
+// can be done for several files at once (see Extract).
+//
+// A staged upload holds a spool, so exactly one of store and discard must be
+// called on it, on every path.
+type stagedUpload struct {
+	v     *Vault
+	scope Scope
+	dir   string
+	name  string
+	spool *os.File
+	size  int64
+	hash  [32]byte
+}
+
+// stageUpload checks where a file is going and reads it to a spool.
+func (v *Vault) stageUpload(scope Scope, dir, name string, r io.Reader) (*stagedUpload, error) {
 	name, err := SanitizeName(name)
 	if err != nil {
-		return nil, nil, failedAt(UploadPlacing, err)
+		return nil, failedAt(UploadPlacing, err)
 	}
 
 	dir, err = v.destinationLocked(scope, dir)
 	if err != nil {
-		return nil, nil, failedAt(UploadPlacing, err)
+		return nil, failedAt(UploadPlacing, err)
 	}
 
 	spool, size, hash, err := v.spool(r)
 	if err != nil {
-		return nil, nil, failedAt(UploadReading, err)
+		return nil, failedAt(UploadReading, err)
 	}
-	defer v.discardSpool(spool)
+	return &stagedUpload{v: v, scope: scope, dir: dir, name: name, spool: spool, size: size, hash: hash}, nil
+}
 
-	placed, err := v.scatterStream(ctx, scope, name, spool, size, hash,
+// discard gives up a staged upload that is not going to be stored.
+func (s *stagedUpload) discard() { s.v.discardSpool(s.spool) }
+
+// store scatters the staged file and records it, which is the second half of
+// UploadStream, and removes the spool whatever comes of it.
+func (s *stagedUpload) store(ctx context.Context, opts UploadOptions) (*Entry, []string, error) {
+	v := s.v
+	defer s.discard()
+
+	placed, err := v.scatterStream(ctx, s.scope, s.name, s.spool, s.size, s.hash,
 		spread{preferred: opts.Accounts, exact: true, scheme: opts.Scheme}, v.uploadChunkSize(),
 		opts.OnScattered)
 	defer v.releaseDataKey(placed.keyID)
@@ -59,9 +100,9 @@ func (v *Vault) UploadStream(ctx context.Context, scope Scope, dir, name string,
 	// DetectMIME sniffs the head of the file, which is one chunk's worth at
 	// most and already on local disk.
 	head := make([]byte, 512)
-	n, _ := spool.ReadAt(head, 0)
+	n, _ := s.spool.ReadAt(head, 0)
 
-	return v.commitUpload(ctx, scope, dir, name, size, DetectMIME(name, head[:n]), placed, opts)
+	return v.commitUpload(ctx, s.scope, s.dir, s.name, s.size, DetectMIME(s.name, head[:n]), placed, opts)
 }
 
 // UploadStreamAt stores a file the caller can already read at an offset,
@@ -329,11 +370,34 @@ func (v *Vault) commitUpload(ctx context.Context, scope Scope, dir, name string,
 	}
 
 	m.add(entry)
-	err = v.persistLocked()
+	// The row can wait for its write where the vault writes its index behind
+	// its uploads: the parts are down, and a row lost with the machine is a
+	// file to send again. See indexbehind.go.
+	deferred, err := v.persistSoonLocked()
 	if err != nil {
 		m.remove(entry.ID)
 		if replaced != nil {
 			m.add(replaced)
+		}
+	}
+
+	// The replaced version's parts are unreferenced once the index on disk
+	// stops naming them, and not a moment before: until then they are the
+	// only copy of the file the disk says is there. Best effort either way,
+	// so a failure here does not fail the upload.
+	var erase func()
+	if err == nil && replaced != nil {
+		cleanup := context.WithoutCancel(ctx)
+		erase = func() {
+			v.deleteEntryShards(cleanup, replaced)
+			v.deleteReplicaShards(cleanup, replaced.Replica)
+			// Its thumbnail showed the old contents and is keyed by an ID
+			// nothing points at any more.
+			v.removeThumbs(cleanup, scope, dir, replaced.ID)
+		}
+		if deferred {
+			v.afterIndexWriteLocked(erase)
+			erase = nil
 		}
 	}
 	v.mu.Unlock()
@@ -342,15 +406,8 @@ func (v *Vault) commitUpload(ctx context.Context, scope Scope, dir, name string,
 		v.deleteEntryShards(context.WithoutCancel(ctx), entry)
 		return nil, warnings, failedAt(UploadRecording, err)
 	}
-
-	// The replaced version's parts are now unreferenced; clean them up on a
-	// best-effort basis so a failure here does not fail the upload.
-	if replaced != nil {
-		v.deleteEntryShards(context.WithoutCancel(ctx), replaced)
-		v.deleteReplicaShards(context.WithoutCancel(ctx), replaced.Replica)
-		// Its thumbnail showed the old contents and is keyed by an ID nothing
-		// points at any more.
-		v.removeThumbs(context.WithoutCancel(ctx), scope, dir, replaced.ID)
+	if erase != nil {
+		erase()
 	}
 
 	if stored := distinctShards(shards); stored < placed.scheme.Total {

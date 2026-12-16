@@ -491,7 +491,7 @@ func TestRecoveryTruncatesAVeryLongListOfMissingFiles(t *testing.T) {
 	// More missing files than the report will name one by one. The counts stay
 	// exact; only the list is cut, and it has to say by how much.
 	snapshot := &Snapshot{
-		Version:  backupVersion,
+		Version:  snapshotVersion,
 		Policy:   PolicyStrict,
 		Manifest: newManifest(),
 	}

@@ -184,6 +184,12 @@ type Server struct {
 	// made the primary. See vault/primary.go.
 	Phone bool
 
+	// IndexOnEveryFile has the vault file written as each upload, new folder
+	// and rename lands, rather than a few seconds behind them. Off by
+	// default on a server, and always on for a phone, whose process the
+	// system stops without asking. See vault/indexbehind.go.
+	IndexOnEveryFile bool
+
 	// ChecksumsEvery is how often checksums.gz is brought up to date with
 	// the index while the vault is unlocked. Zero leaves it to be written
 	// only when asked for.
@@ -1101,6 +1107,17 @@ func (s *Server) Start() error {
 		return err
 	}
 
+	// A long-running server writes its index behind its uploads: a folder of
+	// thousands of pictures is then a handful of writes of the index rather
+	// than one per picture. Set here rather than where the vault is opened,
+	// so that it is a property of a server that is running — and will be
+	// there to make the write — and not of every handle on a vault.
+	v, err := s.Vault()
+	if err != nil {
+		return err
+	}
+	v.SetIndexWriteBehind(!s.IndexOnEveryFile && !s.Phone)
+
 	go s.autoLockLoop()
 	// The folder policies. Nothing happens on a tick with nothing due, and
 	// nothing happens at all while the vault is locked — see automationLoop.
@@ -1136,7 +1153,6 @@ func (s *Server) Start() error {
 	}
 
 	addr := net.JoinHostPort(s.Bind, fmt.Sprint(s.Port))
-	v, _ := s.Vault()
 	log.Printf("SAND Vault %s starting on http://%s (vault: %s)", version.String(), addr, v.Path())
 	if warnsOnBind(s.Bind) {
 		log.Printf("WARNING: bound to %s — the vault password and decrypted files "+
@@ -1167,8 +1183,10 @@ func (s *Server) Start() error {
 	// process goes. The copies of the index out there are rewritten a few
 	// seconds after a change rather than on it (vault.BackupDelay), so a
 	// restart that lands inside that gap would otherwise leave them a change
-	// behind until the next unlock. Nothing on disk is at risk either way:
-	// the vault file is written before any request is answered.
+	// behind until the next unlock. The vault file comes first: the uploads
+	// of the last few seconds may be waiting for their write
+	// (vault.SetIndexWriteBehind), and an orderly stop is the one that gets
+	// to make it.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	select {
@@ -1181,6 +1199,9 @@ func (s *Server) Start() error {
 	closing, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = server.Shutdown(closing)
+	if err := v.SettleIndex(); err != nil {
+		log.Printf("%v", err)
+	}
 	if !flushBackupsWithin(v, shutdownFlushBound) {
 		log.Printf("the index backup did not finish writing within %s; the next unlock brings the copies up to date",
 			shutdownFlushBound)

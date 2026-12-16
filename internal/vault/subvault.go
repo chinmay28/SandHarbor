@@ -1074,7 +1074,12 @@ func (v *Vault) ChangeSubVaultPassword(ctx context.Context, id, oldPassword, new
 	}
 	// Opened from the record rather than read out of memory, so the old
 	// password is verified before anything is written — the same discipline the
-	// main vault's rotation follows.
+	// main vault's rotation follows. The record is brought up to date first.
+	if err := v.settleIndexLocked(); err != nil {
+		v.mu.Unlock()
+		return nil, err
+	}
+	rec, _ = v.subVaultRecordLocked(id)
 	current, err := unsealSubVault(rec, oldPassword)
 	if err != nil {
 		v.mu.Unlock()

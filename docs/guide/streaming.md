@@ -176,6 +176,10 @@ Mount it with **any username** and your **vault password**:
 - **Seeking** fetches only the chunks a range covers.
 - **Copying** in and out streams rather than buffering, so size is bounded by
   disk, not memory.
+- **Copying many files in** stores each one once. macOS and Windows lock a new
+  name before sending the file; the lock holds the name without storing
+  anything, and the file that follows is the only thing written. A name locked
+  and unlocked with nothing sent becomes an empty file, as the client expects.
 - **Renaming and moving** change only the index; the stored parts never move. A
   folder rename carries everything beneath it, thumbnails included, in one write.
 - **A correct password against a locked vault unlocks it**, so a mount stays

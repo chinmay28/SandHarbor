@@ -437,6 +437,40 @@ type Provider interface {
 	Ping(ctx context.Context) error
 }
 
+// FreshPutter is implemented by backends for which storing under a name
+// costs a look at what is already there.
+//
+// Put promises to overwrite, and a service that files objects by an ID of its
+// own rather than by name can only keep that promise by finding out first
+// whether the name is taken — which, for most of them, is a listing of the
+// whole folder the parts are in. For a part that is being rewritten that is
+// the price of being right. For a part that is new it is a listing of
+// thousands of names to learn that a name minted a millisecond ago is not
+// among them, paid again for every part of every file of an upload.
+//
+// PutFresh is Put for a caller that already knows. The key must be one that
+// nothing has ever been stored under on this account, by this machine or any
+// other — in practice, one built from an identifier generated for this write
+// and tried exactly once. What a backend does if that turns out false is its
+// own: the ones that can tell (the service refuses a second file of the
+// name) fall back to Put; the others are left holding two objects under one
+// name, which is why the promise is the caller's to keep.
+//
+// It is never wrong to call Put instead.
+type FreshPutter interface {
+	PutFresh(ctx context.Context, key string, data []byte) error
+}
+
+// PutFresh stores data under a key the caller vouches has never been used on
+// this account (see FreshPutter), by the backend's own shortcut when it has
+// one and by Put when it does not.
+func PutFresh(ctx context.Context, p Provider, key string, data []byte) error {
+	if fresh, ok := p.(FreshPutter); ok {
+		return fresh.PutFresh(ctx, key, data)
+	}
+	return p.Put(ctx, key, data)
+}
+
 // UsageReporter is implemented by backends that can report quota.
 //
 // Called on every ping, so it must be cheap: one request that the service

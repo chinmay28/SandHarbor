@@ -87,6 +87,11 @@ func PresetMachine(p Profile) (Machine, bool) {
 //   - The windows follow the CPU count, since each chunk in flight is a
 //     thread's worth of compression and encryption, and are capped where a
 //     consumer cloud starts rate-limiting rather than where the machine does.
+//   - The files stored abreast by an import or an extraction follow the CPU
+//     count one for one: a small file is one chunk's worth of work and then
+//     a wait on the clouds, so there is a thread for each. What they may hold
+//     between them follows memory, by way of the upload window and the chunk
+//     size (Tuning.IngestBudget), and shrinks with them on a small machine.
 //   - The cache follows memory: a sixteenth of it, so a 16 GB Pi keeps a
 //     gigabyte of film and a 64 GB workstation keeps four.
 //   - The ceilings follow memory too, though not because a rebuild is held in
@@ -111,6 +116,7 @@ func Derive(m Machine) Tuning {
 	t := Tuning{
 		ChunkSize:       chunk,
 		UploadWindow:    clampInt(m.CPUs/2, 4, 12),
+		IngestWindow:    clampInt(m.CPUs, 2, 16),
 		ReadAhead:       clampInt(m.CPUs/4, 1, 6),
 		ChunkCacheBytes: clampInt64(m.MemoryBytes/16, 128*mib, 8*gib) / (16 * mib) * (16 * mib),
 		CompressLevel:   3,
@@ -133,7 +139,7 @@ func Derive(m Machine) Tuning {
 	// Enough idle connections that a full upload window to one cloud, with a
 	// transfer running beside it, reuses connections rather than opening
 	// them.
-	t.ConnsPerHost = clampInt(2*t.UploadWindow+t.TransferWindow, 8, 32)
+	t.ConnsPerHost = clampInt(max(2*t.UploadWindow, t.IngestWindow)+t.TransferWindow, 8, 32)
 	return fit(t, m)
 }
 

@@ -36,6 +36,12 @@ the index, so that losing the vault file is survivable. Writes are batched: by
 default at most one every five seconds (**Vault settings › Index backup**, or
 `sand vault backup --every 30s`). See [recovery.md](recovery.md).
 
+Under `sand serve` the vault file itself is written a few seconds behind
+uploads, new folders and renames, once for however many arrived, so a folder
+of thousands of files is a handful of index writes and not thousands. What
+that means if the machine loses power, and how to turn it off, is in
+[configuration](../reference/configuration.md#sand-serve).
+
 ## The date a file keeps
 
 A file shows the modification time it had where it came from (the day the photo

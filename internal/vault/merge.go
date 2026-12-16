@@ -1,11 +1,13 @@
 package vault
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
-	"hash/fnv"
+	"hash/maphash"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -178,17 +180,33 @@ func placementFingerprint(e *Entry) uint64 {
 }
 
 func hashJSON(v any) uint64 {
-	data, err := json.Marshal(v)
-	if err != nil {
-		// Marshal of a struct of plain fields cannot fail; if it somehow
+	buf := fingerprintBuffers.Get().(*bytes.Buffer)
+	defer fingerprintBuffers.Put(buf)
+	buf.Reset()
+
+	enc := json.NewEncoder(buf)
+	// What is hashed only has to be the same for the same row, so the pass
+	// that escapes for HTML is a pass nothing needs.
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		// Encoding a struct of plain fields cannot fail; if it somehow
 		// did, a fingerprint nothing else has makes the row read as changed,
 		// which is the safe mistake.
 		return uint64(time.Now().UnixNano())
 	}
-	h := fnv.New64a()
-	_, _ = h.Write(data)
-	return h.Sum64()
+	return maphash.Bytes(fingerprintSeed, buf.Bytes())
 }
+
+// fingerprintSeed keys every fingerprint this process takes. Fingerprints are
+// compared with each other and never written down, so a seed that changes
+// with the process costs nothing — and it buys the runtime's own hash, which
+// is several times quicker over a row than a byte-at-a-time one.
+var fingerprintSeed = maphash.MakeSeed()
+
+// fingerprintBuffers are the buffers rows are encoded into on the way to
+// being hashed. An index write fingerprints every row twice; without these it
+// would allocate twice per row as well.
+var fingerprintBuffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 
 // rowPrints is every row's fingerprint, by ID — the whole row, and its
 // placement alone.
@@ -623,7 +641,8 @@ func unionInstances(a, b map[string]*Instance) (map[string]*Instance, bool) {
 }
 
 func sameInstance(a, b *Instance) bool {
-	if a.Name != b.Name || !a.LastSeen.Equal(b.LastSeen) || a.Phone != b.Phone || len(a.Accounts) != len(b.Accounts) {
+	if a.Name != b.Name || !a.LastSeen.Equal(b.LastSeen) || a.Phone != b.Phone ||
+		a.IndexCopy != b.IndexCopy || len(a.Accounts) != len(b.Accounts) {
 		return false
 	}
 	for i := range a.Accounts {

@@ -33,10 +33,12 @@ func newTestVault(t *testing.T) *vault.Vault {
 	if err := v.Init(testPassword, vault.PolicyStrict); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
-	t.Cleanup(v.AwaitBackupSync)
 	// The read history saves itself on a goroutine, into the directory the
-	// vault file is in — let it land before that directory is removed.
+	// vault file is in — let it land before that directory is removed. It is
+	// waited for last (cleanups run newest first), because a backup still
+	// going out is a transfer, and a transfer is what starts a save.
 	t.Cleanup(v.AwaitReadHistory)
+	t.Cleanup(v.AwaitBackupSync)
 
 	// A local folder is created inside a parent that already exists.
 	if err := os.MkdirAll(filepath.Join(dir, "cloud"), 0o700); err != nil {

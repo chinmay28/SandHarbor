@@ -40,6 +40,10 @@ type FileSystem struct {
 	// scope is the vault this filesystem presents: the main vault, or one
 	// sub vault by ID. Every path-addressed call goes through it.
 	scope vault.Scope
+
+	// reserved is the names a LOCK has claimed and nothing has been written
+	// to yet: empty files that exist here and nowhere else. See reserved.go.
+	reserved *reservations
 }
 
 // New returns a WebDAV filesystem over the main vault.
@@ -47,7 +51,7 @@ func New(v *vault.Vault) *FileSystem { return NewScoped(v, vault.MainScope) }
 
 // NewScoped returns a WebDAV filesystem over one vault inside the file.
 func NewScoped(v *vault.Vault, scope vault.Scope) *FileSystem {
-	return &FileSystem{Vault: v, scope: scope}
+	return &FileSystem{Vault: v, scope: scope, reserved: newReservations()}
 }
 
 // Scope is the vault this filesystem presents.
@@ -143,6 +147,10 @@ func (fs *FileSystem) Stat(ctx context.Context, name string) (os.FileInfo, error
 	}
 	entry, err := fs.Vault.EntryByPath(fs.scope, clean)
 	if err != nil {
+		if at, held := fs.reserved.heldAt(clean); held {
+			_, base := split(clean)
+			return reservedInfo{name: base, at: at}, nil
+		}
 		return nil, vaultError(err)
 	}
 	return fileInfo{entry: entry}, nil
@@ -157,7 +165,7 @@ func (fs *FileSystem) Mkdir(ctx context.Context, name string, perm os.FileMode) 
 	if clean == "/" {
 		return os.ErrExist
 	}
-	if fs.Vault.FolderExists(fs.scope, clean) {
+	if fs.Vault.FolderExists(fs.scope, clean) || fs.reserved.held(clean) {
 		return os.ErrExist
 	}
 	// The parent has to be there already: MKCOL creates one collection, and a
@@ -186,12 +194,23 @@ func (fs *FileSystem) RemoveAll(ctx context.Context, name string) error {
 		return os.ErrPermission
 	}
 
+	// A name that is only held — locked, and never written to — has nothing
+	// stored behind it. Removing it, or clearing it out of a replacement's
+	// way, is letting the name go.
+	if fs.reservedOnly(clean) {
+		fs.reserved.release(clean)
+		return nil
+	}
+
 	if info := requestInfoFrom(ctx); info.replaces(clean) {
 		return fs.setAside(ctx, info, clean)
 	}
 
 	if fs.Vault.FolderExists(fs.scope, clean) {
 		_, err := fs.Vault.Rmdir(ctx, fs.scope, clean, true, nil)
+		if err == nil {
+			fs.reserved.releaseUnder(clean)
+		}
 		return vaultError(err)
 	}
 
@@ -201,6 +220,19 @@ func (fs *FileSystem) RemoveAll(ctx context.Context, name string) error {
 	}
 	_, err = fs.Vault.Delete(ctx, entry.ID)
 	return vaultError(err)
+}
+
+// reservedOnly reports whether a path is a held name with nothing stored at
+// it: the empty file a LOCK made, before any PUT.
+func (fs *FileSystem) reservedOnly(clean string) bool {
+	if !fs.reserved.held(clean) {
+		return false
+	}
+	if fs.Vault.FolderExists(fs.scope, clean) {
+		return false
+	}
+	_, err := fs.Vault.EntryByPath(fs.scope, clean)
+	return err != nil
 }
 
 // Rename moves a file or a folder, which for the vault is an index change
@@ -220,19 +252,38 @@ func (fs *FileSystem) Rename(ctx context.Context, oldName, newName string) error
 	}
 
 	if fs.Vault.FolderExists(fs.scope, oldClean) {
-		return vaultError(fs.Vault.MoveFolder(ctx, fs.scope, oldClean, newClean))
+		err := fs.Vault.MoveFolder(ctx, fs.scope, oldClean, newClean)
+		if err == nil {
+			// Names held under the old path are held under a folder that is
+			// no longer there.
+			fs.reserved.releaseUnder(oldClean)
+		}
+		return vaultError(err)
+	}
+
+	dir, base := split(newClean)
+	if fs.reservedOnly(oldClean) {
+		// An empty file nothing was written to moves by moving its name.
+		if !fs.Vault.FolderExists(fs.scope, dir) {
+			return os.ErrNotExist
+		}
+		fs.reserved.move(oldClean, newClean)
+		return nil
 	}
 
 	entry, err := fs.Vault.EntryByPath(fs.scope, oldClean)
 	if err != nil {
 		return vaultError(err)
 	}
-	dir, base := split(newClean)
 	if !fs.Vault.FolderExists(fs.scope, dir) {
 		return os.ErrNotExist
 	}
-	_, err = fs.Vault.Move(ctx, entry.ID, dir, base)
-	return vaultError(err)
+	if _, err = fs.Vault.Move(ctx, entry.ID, dir, base); err != nil {
+		return vaultError(err)
+	}
+	// A real file now has the name, so nothing is merely holding it.
+	fs.reserved.release(newClean)
+	return nil
 }
 
 // OpenFile opens a file for reading, or begins one for writing.
@@ -263,6 +314,17 @@ func (fs *FileSystem) OpenFile(ctx context.Context, name string, flag int, perm 
 		return nil, os.ErrPermission
 	}
 
+	// A LOCK on a name with nothing at it creates the file, which the library
+	// does by opening it here and closing it. Storing an empty file for that
+	// — a part on every account and a row in the index, all replaced by the
+	// PUT a moment later — is the cost this avoids: the name is held instead.
+	// See reserved.go.
+	if info := requestInfoFrom(ctx); info != nil && info.method == "LOCK" {
+		fs.reserved.hold(clean)
+		at, _ := fs.reserved.heldAt(clean)
+		return newReservedFile(clean, at), nil
+	}
+
 	// Appending stores the file again with the new bytes on the end, because
 	// the vault stores whole files. What it does not do is hold either half in
 	// memory: the existing file is read back as a stream and the new bytes
@@ -279,7 +341,10 @@ func (fs *FileSystem) OpenFile(ctx context.Context, name string, flag int, perm 
 		}
 	}
 
-	return newWriteFile(ctx, fs.Vault, fs.scope, dir, base, prefix, fs.expectedSize(ctx, clean)), nil
+	f := newWriteFile(ctx, fs.Vault, fs.scope, dir, base, prefix, fs.expectedSize(ctx, clean))
+	// Once the bytes are stored the name is a file's, not a held one.
+	f.stored = func() { fs.reserved.release(clean) }
+	return f, nil
 }
 
 // openRead opens a folder for listing or a file for reading.
@@ -289,11 +354,14 @@ func (fs *FileSystem) openRead(ctx context.Context, clean string) (webdav.File, 
 		if err != nil {
 			return nil, vaultError(err)
 		}
-		return newDirFile(clean, listing), nil
+		return newDirFile(clean, listing, fs.reserved.in(clean)), nil
 	}
 
 	entry, err := fs.Vault.EntryByPath(fs.scope, clean)
 	if err != nil {
+		if at, held := fs.reserved.heldAt(clean); held {
+			return newReservedFile(clean, at), nil
+		}
 		return nil, vaultError(err)
 	}
 	return newReadFile(ctx, fs.Vault, entry)
@@ -345,13 +413,24 @@ type dirFile struct {
 	offset  int
 }
 
-func newDirFile(p string, listing *vault.Listing) *dirFile {
-	out := make([]os.FileInfo, 0, len(listing.Folders)+len(listing.Files))
+// held is the names in the folder that are claimed and not yet written to:
+// empty files as far as a listing is concerned, left out where a real file
+// has since taken the name.
+func newDirFile(p string, listing *vault.Listing, held []reservedInfo) *dirFile {
+	out := make([]os.FileInfo, 0, len(listing.Folders)+len(listing.Files)+len(held))
+	taken := make(map[string]bool, len(listing.Folders)+len(listing.Files))
 	for _, folder := range listing.Folders {
 		out = append(out, dirFileInfo{name: path.Base(folder)})
+		taken[path.Base(folder)] = true
 	}
 	for _, entry := range listing.Files {
 		out = append(out, fileInfo{entry: entry})
+		taken[entry.Name] = true
+	}
+	for _, info := range held {
+		if !taken[info.name] {
+			out = append(out, info)
+		}
 	}
 	return &dirFile{path: p, entries: out}
 }

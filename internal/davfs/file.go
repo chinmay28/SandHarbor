@@ -72,6 +72,9 @@ type writeFile struct {
 	pw   *io.PipeWriter
 	done chan uploadResult
 
+	// stored, when set, is called once the upload has committed.
+	stored func()
+
 	mu      sync.Mutex
 	written int64
 	closed  bool
@@ -174,6 +177,9 @@ func (f *writeFile) Close() error {
 
 	if result.err != nil {
 		return fmt.Errorf("storing %s: %w", f.name, result.err)
+	}
+	if f.stored != nil {
+		f.stored()
 	}
 	return nil
 }

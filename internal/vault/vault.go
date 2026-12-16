@@ -282,6 +282,11 @@ type Vault struct {
 	// files and folders pinned to it, and what is remembered about it. Its
 	// own leaf lock, inside. See localcache.go.
 	local localCacheState
+
+	// behind is the index changes waiting for a write of the vault file, for
+	// a vault that writes its index behind its uploads rather than on each
+	// one. Guarded by mu. See indexbehind.go.
+	behind indexBehind
 }
 
 // Tuning is the machine-sized knobs the vault is running on.
@@ -319,6 +324,7 @@ func Open(path string) (*Vault, error) {
 	// the vault, which has both. See readhistory.go.
 	v.reads.flush = v.flushReadHistory
 	v.backups = newBackupPacer(defaultBackupDelay, v.pushBackup)
+	v.behind.pace = newIndexPacer(v.writeIndexBehind)
 
 	// A conversion only ever holds its spool open, so anything matching that
 	// name now is what a process killed mid-conversion left behind.
@@ -623,6 +629,12 @@ func (v *Vault) Unlock(password string) error {
 		v.applyBackupDelayLocked()
 	}
 
+	// An unlock over an open vault reads the index back from the file, so
+	// the file has to hold everything memory does before it is read.
+	if err := v.settleIndexLocked(); err != nil {
+		return err
+	}
+
 	u, err := unsealStore(v.store, password)
 	if err != nil {
 		return err
@@ -692,6 +704,14 @@ func (v *Vault) VerifyPassword(password string) error {
 // performed — see holdKeys. It is never simply dropped: the request stands, and
 // releaseKeys carries it out the moment the operation ends.
 func (v *Vault) Lock() {
+	// What the index was waiting to record is written first, and what that
+	// write lets loose — erasing the parts of replaced files — is given the
+	// keys it needs to finish. lockLocked settles again under the lock, for
+	// whatever arrived in between.
+	if err := v.SettleIndex(); err != nil {
+		log.Printf("%v", err)
+	}
+
 	v.mu.Lock()
 	defer v.mu.Unlock()
 
@@ -747,6 +767,13 @@ func (v *Vault) releaseKeys() {
 
 // lockLocked is Lock's body, with mu already held.
 func (v *Vault) lockLocked() {
+	// The index first: a file stored a second ago may be in memory and not
+	// yet on disk, and memory is about to be emptied. See indexbehind.go.
+	if err := v.settleIndexLocked(); err != nil {
+		log.Printf("%v", err)
+	}
+	v.dropIndexBehindLocked()
+
 	// Last chance to save what has been counted: the key it is sealed under is
 	// about to be wiped along with everything else.
 	v.flushReadHistoryLocked()
@@ -1009,7 +1036,8 @@ func (v *Vault) persistIndexLocked(how indexWrite) error {
 		return ErrLocked
 	}
 
-	now := time.Now().UTC()
+	started := time.Now()
+	now := started.UTC()
 	if how.stamp {
 		v.manifest.UpdatedAt = now
 		// This write's mark on the index, for the other machines that open
@@ -1081,6 +1109,14 @@ func (v *Vault) persistIndexLocked(how indexWrite) error {
 	}
 	*v.store = staged
 	prune.zero()
+
+	// Whatever was waiting for a write has had one. A write that adopts
+	// another machine's copy does not count as this machine's, so changes
+	// of this machine's own — there should be none, the index being settled
+	// before a copy is folded in — stay owed a write that stamps them.
+	if how.stamp {
+		v.indexWrittenLocked(time.Since(started))
+	}
 
 	// The index on disk just changed, so the copies on the accounts are now
 	// stale. Pushing happens on its own goroutine: this runs under the write
@@ -2683,7 +2719,9 @@ func (v *Vault) Mkdir(scope Scope, dir string) error {
 	if err := m.Mkdir(dir); err != nil {
 		return err
 	}
-	return v.persistLocked()
+	// A folder can wait for its write: one that is lost was empty.
+	_, err = v.persistSoonLocked()
+	return err
 }
 
 // Move renames a file and/or moves it to another folder. Only the index
@@ -2751,7 +2789,9 @@ func (v *Vault) Move(ctx context.Context, id, newDir, newName string) (*Entry, e
 	// (see DateSort), so that sorting the same folder twice put everything
 	// under today.
 
-	err = v.persistLocked()
+	// A rename can wait for its write: one that is lost leaves the file
+	// under the name it had.
+	_, err = v.persistSoonLocked()
 	v.mu.Unlock()
 
 	if err != nil {

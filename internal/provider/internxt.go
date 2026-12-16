@@ -686,6 +686,23 @@ func (p *internxtProvider) forget(key string) {
 // already under the name is renamed aside first and erased once the new
 // record is in — or renamed back if it is not.
 func (p *internxtProvider) Put(ctx context.Context, key string, data []byte) error {
+	return p.put(ctx, key, data, false)
+}
+
+// PutFresh is Put without the look for a file already under the name, which
+// on a miss is a listing of the whole folder, fifty names to a request.
+// Internxt refuses a second file of a name, so a key that was not new after
+// all is found out when the file is recorded and goes round again as an
+// ordinary Put. See FreshPutter.
+func (p *internxtProvider) PutFresh(ctx context.Context, key string, data []byte) error {
+	err := p.put(ctx, key, data, true)
+	if internxtStatus(err) == http.StatusConflict {
+		return p.put(ctx, key, data, false)
+	}
+	return err
+}
+
+func (p *internxtProvider) put(ctx context.Context, key string, data []byte, fresh bool) error {
 	sess, err := p.session(ctx)
 	if err != nil {
 		return err
@@ -694,9 +711,12 @@ func (p *internxtProvider) Put(ctx context.Context, key string, data []byte) err
 	if err != nil {
 		return err
 	}
-	previous, err := p.entryFor(ctx, key)
-	if err != nil && err != ErrNotFound {
-		return err
+	var previous internxtFile
+	if !fresh {
+		previous, err = p.entryFor(ctx, key)
+		if err != nil && err != ErrNotFound {
+			return err
+		}
 	}
 	plain, ext := internxtSplitName(key)
 

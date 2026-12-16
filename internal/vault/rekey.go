@@ -167,7 +167,10 @@ func (v *Vault) rotate(oldPassword, newPassword string, plan *RekeySettings) err
 
 	// Decrypted from the file rather than read out of memory, so this works on
 	// a locked vault — and so the old password is verified before anything is
-	// written.
+	// written. Which means the file has to be holding everything memory is.
+	if err := v.settleIndexLocked(); err != nil {
+		return err
+	}
 	current, err := unsealStore(v.store, oldPassword)
 	if err != nil {
 		return err

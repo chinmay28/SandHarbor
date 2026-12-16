@@ -364,6 +364,10 @@ type boxStub struct {
 	// pageSize is how many items a listing answers with before handing out
 	// a next_marker. Small values exercise the paging in the backend.
 	pageSize int
+
+	// listings counts the pages of a folder's items that were asked for,
+	// for the tests that are about not asking.
+	listings int
 }
 
 func newBoxStub(t *testing.T) *boxStub {
@@ -427,6 +431,9 @@ func (b *boxStub) mint() string {
 // is to make sure the backend never sends one.
 func (b *boxStub) serveItems(w http.ResponseWriter, r *http.Request) {
 	folderID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/2.0/folders/"), "/items")
+	if folderID != boxRoot {
+		b.listings++
+	}
 	q := r.URL.Query()
 	if q.Has("offset") || q.Get("usemarker") != "true" {
 		b.t.Errorf("box stub: a listing without usemarker=true: %s", r.URL.RawQuery)
@@ -499,6 +506,16 @@ func (b *boxStub) serveUpload(w http.ResponseWriter, r *http.Request) {
 		id = trimmed
 	}
 	if id == "" {
+		// A second file of a name is refused, as Box refuses it: the way
+		// to replace a file is a new version of it, above.
+		for taken, name := range b.names {
+			if name == attributes.Name {
+				w.WriteHeader(http.StatusConflict)
+				w.Write([]byte(fmt.Sprintf(
+					`{"code":"item_name_in_use","context_info":{"conflicts":{"type":"file","id":%q}}}`, taken)))
+				return
+			}
+		}
 		id = b.mint()
 	}
 	b.names[id] = attributes.Name

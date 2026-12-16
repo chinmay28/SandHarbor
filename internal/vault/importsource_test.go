@@ -277,9 +277,13 @@ func TestImportRetimesAFileImportedUnderTheWrongTime(t *testing.T) {
 		t.Fatalf("first import: %v", err)
 	}
 	// Stamped the way every import used to stamp: with the moment it landed.
+	// Under the lock: the copy of the index for the accounts is being made
+	// on a goroutine of its own, and reads every row.
+	v.mu.Lock()
 	entry := v.manifest.ByPath("/hike.jpg")
 	was := entry.ID
 	entry.ModifiedAt = entry.CreatedAt
+	v.mu.Unlock()
 
 	again, err := v.ImportFromSource(context.Background(), MainScope, id, req)
 	if err != nil {
@@ -762,10 +766,12 @@ func TestImportProgressCountsFilesItRetimes(t *testing.T) {
 	}
 	// Stamped the way every import used to stamp them: with the day they
 	// landed, which is what a re-import is asked to put right.
+	v.mu.Lock()
 	for _, name := range names {
 		entry := v.manifest.ByPath("/" + name)
 		entry.ModifiedAt = entry.CreatedAt
 	}
+	v.mu.Unlock()
 
 	var last TransferProgress
 	req.OnProgress = func(at TransferProgress) { last = at }

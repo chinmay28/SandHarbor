@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/chinmay28/SandHarbor/internal/abreast"
 	"github.com/chinmay28/SandHarbor/internal/tuning"
 	// Named apart from the package: this one's tests have an unpack of their own.
 	archives "github.com/chinmay28/SandHarbor/internal/unpack"
@@ -169,6 +170,10 @@ func RelSegments(rel string) ([]string, error) {
 // (unless Upload.Overwrite), so running the same archive again finishes what
 // the first run did not rather than storing everything twice.
 //
+// The archive is read one entry at a time, in its own order; the entries are
+// stored several at once, bounded as an import's files are (ingestBounds).
+// The report is settled in the archive's order regardless.
+//
 // Folders are made as entries need them rather than up front, so an archive
 // refused whole leaves nothing behind. A top folder in the archive with the
 // archive's own name is not nested a second time: project-1.0.tar.gz holding
@@ -209,10 +214,32 @@ func (v *Vault) Extract(ctx context.Context, scope Scope, dir, name string, src 
 	tell()
 	stop := tick(extractProgressEvery, tell)
 
+	// The archive is read in its own order, one entry at a time, because
+	// that is the only way an archive can be read. Storing what was read is
+	// the slow half and does not have to be: each entry is read to a spool
+	// here, and stored from there with several others (see ingestBounds).
+	// What became of each is settled in the archive's order all the same, so
+	// the report is the one a one-at-a-time run would have written.
+	slots, budget := v.ingestBounds()
+	lane := abreast.NewLane(slots, budget, func(_ int, o extractOutcome) {
+		for _, w := range o.warnings {
+			extractNote(&report.Warnings, o.entry+": "+w)
+		}
+		switch {
+		case o.err != nil:
+			report.Failed++
+			extractNote(&report.Failures, o.entry+": "+o.err.Error())
+		case o.present:
+			report.Present++
+		case o.stored:
+			report.Extracted++
+			files.Add(1)
+		}
+	})
+
 	made := map[string]bool{}
 	refuse := func(entry string, err error) {
-		report.Failed++
-		extractNote(&report.Failures, entry+": "+err.Error())
+		lane.Done(extractOutcome{entry: entry, err: err})
 	}
 
 	skipped, err := archives.Walk(format, counted, size, limits, func(entry archives.Entry, body io.Reader) error {
@@ -246,30 +273,49 @@ func (v *Vault) Extract(ctx context.Context, scope Scope, dir, name string, src 
 		leaf := segments[len(segments)-1]
 
 		if !opts.Upload.Overwrite && v.holds(scope, JoinPath(into, leaf), entry.Size) {
-			report.Present++
+			lane.Done(extractOutcome{entry: entry.Path, present: true})
 			return nil
 		}
 
 		current.Store(entry.Path)
-		upload := opts.Upload
-		upload.ModifiedAt, upload.OnScattered = entry.ModTime, nil
-		_, warnings, err := v.UploadStream(ctx, scope, into, leaf, body, upload)
-		for _, w := range warnings {
-			extractNote(&report.Warnings, entry.Path+": "+w)
-		}
+		staged, err := v.stageUpload(scope, into, leaf, body)
 		if err != nil {
-			// Stopped, not failed: the file in hand is not a casualty to
-			// list, and nothing after it can store either.
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			refuse(entry.Path, err)
 			return nil
 		}
-		report.Extracted++
-		files.Add(1)
+
+		upload := opts.Upload
+		upload.ModifiedAt, upload.OnScattered = entry.ModTime, nil
+		_, err = lane.Go(ctx, staged.size, func(int) extractOutcome {
+			_, warnings, err := staged.store(ctx, upload)
+			out := extractOutcome{entry: entry.Path, warnings: warnings}
+			switch {
+			case err == nil:
+				out.stored = true
+			case ctx.Err() != nil:
+				// Stopped, not failed: the file in hand is not a casualty
+				// to list, and nothing after it can store either.
+			default:
+				out.err = err
+			}
+			return out
+		})
+		if err != nil {
+			// The context ended while this entry waited for room.
+			staged.discard()
+			return err
+		}
 		return nil
 	})
+	lane.Wait()
+	// The last entries can be stopped after the archive has been read to
+	// its end, which the walk then has no way to have noticed.
+	if err == nil {
+		err = ctx.Err()
+	}
 	stop()
 	current.Store("")
 	tell()
@@ -288,6 +334,17 @@ func (v *Vault) Extract(ctx context.Context, scope Scope, dir, name string, src 
 			limits.MaxEntries)
 	}
 	return report, err
+}
+
+// extractOutcome is what became of one entry of an archive: stored, already
+// there, or refused with a reason. One that is none of the three was stopped
+// partway by the request ending, and counts as nothing.
+type extractOutcome struct {
+	entry    string
+	stored   bool
+	present  bool
+	err      error
+	warnings []string
 }
 
 // holds reports whether the vault already has a file at full of this size.

@@ -590,6 +590,26 @@ func readStore(path string) (*storeFile, error) {
 	return &sf, nil
 }
 
+// encodeStore is the vault file as bytes: json.MarshalIndent of it, to the
+// byte, without sending the sealed indexes through the encoder — they are
+// base64, and most of the file. See splice.go.
+//
+// Only the sections that grow with the vault are set aside: the index, and
+// each sub vault's. One left off this list would be written correctly and
+// slowly, which is all it would cost.
+func encodeStore(sf *storeFile) ([]byte, error) {
+	var sp splicer
+	shadow := *sf
+	shadow.Manifest.Ciphertext = sp.hold(sf.Manifest.Ciphertext)
+	if len(sf.SubVaults) > 0 {
+		shadow.SubVaults = append([]subVaultRecord(nil), sf.SubVaults...)
+		for i := range shadow.SubVaults {
+			shadow.SubVaults[i].Section.Ciphertext = sp.hold(sf.SubVaults[i].Section.Ciphertext)
+		}
+	}
+	return sp.marshalIndent(&shadow)
+}
+
 // writeStore serializes the vault and replaces the file atomically, so an
 // interrupted write can never destroy an existing index.
 func writeStore(path string, sf *storeFile) error {
@@ -597,7 +617,7 @@ func writeStore(path string, sf *storeFile) error {
 	// opened at version 2 is upgraded by the first change made to it.
 	sf.Version = StoreVersion
 
-	data, err := json.MarshalIndent(sf, "", "  ")
+	data, err := encodeStore(sf)
 	if err != nil {
 		return fmt.Errorf("serializing vault: %w", err)
 	}

@@ -44,7 +44,9 @@ The rules that make the result trustworthy:
   warning and shows up in the list of short files. Below k, everything written
   is erased rather than left as orphans.
 - **The index is written last.** The entry is added only after storage
-  succeeds. If the index write fails, the parts are rolled back.
+  succeeds. If the index write fails, the parts are rolled back. Under
+  `sand serve` the write to disk follows a few seconds behind; see
+  [The index is written behind](#the-index-is-written-behind).
 - **In-flight parts are reserved.** From the moment an archive ID is minted
   until the commit, the ID is held in an in-flight registry, so a concurrent
   stray-parts sweep cannot mistake the new parts for abandoned ones
@@ -66,6 +68,68 @@ same protection as the vault file (and stays off a Raspberry Pi's tmpfs). It is
 removed on every exit path. One left behind by a crash is a working file that
 the maintenance scan reports
 (see [guide/maintenance.md](../guide/maintenance.md)).
+
+### The index is written behind
+
+A write of the vault file is the whole index: every row encoded, sealed and
+synced. Its cost follows what the vault already holds, not what changed —
+about three quarters of a second at 57,000 files on a desktop — and it used to
+be paid once per file, under the vault's lock. A folder of eight thousand
+pictures was eight thousand writes of the whole index, and the pictures
+themselves were a hundredth of the work.
+
+Under `sand serve` three changes no longer wait for the disk
+(`indexbehind.go`, `indexpace.go`): an upload recording the file it has just
+stored, a new folder, and a rename. The index changes in memory at once, so
+every reader sees the file, and one write to disk covers however many changes
+arrived while it waited.
+
+- **How far behind.** Nine times as long as the last write took, between 2 s
+  and 30 s (`MinIndexWait`, `MaxIndexWait`, `IndexWriteShare`). A small vault
+  is never more than a couple of seconds behind its disk. A large one spends
+  about a tenth of its time writing, whatever its size.
+- **What a power cut costs.** The rows of the last few seconds. The parts of
+  those files are on the accounts with no row, which is what the stray-parts
+  scan finds; the files are still wherever they came from, and sending them
+  again stores them. Nothing recorded before is affected.
+- **What is never deferred.** Deletes, moves between accounts, password
+  changes and settings are written on the spot, and carry any waiting changes
+  with them. An orderly stop, a lock, a push of the index to the accounts and
+  a fold of another machine's copy all settle the index first.
+- **The disk never names parts that are gone.** An upload that replaces a
+  file erases the old parts only after the write that drops the old row has
+  landed.
+- **The way back.** `sand serve --index-on-every-file` writes on every change
+  as before. Commands that store a file and exit (`sand put`) always do.
+
+The write itself was also made cheaper without changing a byte of what it
+produces (`splice.go`). The vault file is a small JSON envelope around the
+sealed index, a base64 string of tens of megabytes, and the JSON encoder read
+that string twice looking for characters to escape and indent. It is now set
+aside while the envelope is encoded and put back afterwards.
+
+### Several files at once
+
+An import from another machine and the unpacking of an archive store many
+files, and stored them one after another: each small file waited on its own
+round trip to the clouds while the machine sat idle. They now keep several
+files in hand (`importsource.go`, `extract.go`, over `internal/abreast`):
+
+- **How many** is `ingest_window`, one per CPU between 2 and 16.
+- **How much** they may weigh between them is one upload window of chunks
+  (`Tuning.IngestBudget`), the amount [the memory rule](#sizing-to-the-machine)
+  already counts for a single upload. Raising the number of files therefore
+  cannot raise what is held in memory.
+- **A file larger than that budget is stored alone**, with its own window of
+  chunks, exactly as before. Many small files go together, a film goes by
+  itself, and the sizes in between sort themselves out.
+- **Results are settled in the order the files were started**
+  (`abreast.Lane`), so progress, the tallies and the list of failures read as
+  they would have one file at a time.
+
+`abreast.Gate` is the admission rule on its own — a number of slots and a
+weight, first come first served — and holds no vault, file or network, so its
+ordering and bounds are tested without any.
 
 ## Opening a file
 
@@ -354,6 +418,10 @@ formula over a machine the operator describes.
 - The chunk size steps once: 16 MiB below 32 GB of memory, 32 MiB from there.
 - The windows follow the CPU count and are capped where a consumer cloud starts
   rate-limiting, not where the machine runs out.
+- The files an import or an extraction keeps in hand follow the CPU count one
+  for one (2 to 16). What they may hold between them follows memory, through
+  the upload window and the chunk size. See
+  [Several files at once](#several-files-at-once).
 - The cache is a sixteenth of memory (128 MiB to 8 GiB). The unattended rebuild
   and bundle ceilings are a quarter of it.
 - On a machine too small for the floors, `fit` shrinks the cache, then the

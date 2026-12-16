@@ -1270,7 +1270,7 @@ Stops following the upstream. The bundle stays and is still cloneable.
 ```
 sand serve [--port 8123] [--bind 0.0.0.0] [--idle-timeout 30m] [--profile auto|pi5|workstation|custom]
            [--webdav] [--webdav-path /dav] [--webdav-sub-path /sub]
-           [--tv-discovery-port 8124] [--checksums-every 2m]
+           [--tv-discovery-port 8124] [--checksums-every 2m] [--index-on-every-file]
 ```
 
 Starts the web server and file browser. The vault starts locked and is unlocked
@@ -1290,11 +1290,13 @@ sync.
 | `--webdav-sub-path` | `/sub` | URL path under which each sub vault has its own share, `<path>/<name>/`, behind its own password |
 | `--tv-discovery-port` | `8124` | UDP port SAND TV broadcasts to when looking for the server; `0` turns discovery off. Never served on a loopback bind |
 | `--checksums-every` | `2m` | How often `/checksums.gz` is brought up to date when the index has changed; `0` writes it only when asked |
+| `--index-on-every-file` | off | Write the vault file as each upload, new folder and rename lands, instead of a few seconds behind them. Slower on a large vault (the whole index is written each time); nothing stored is left unrecorded if the machine loses power. See [the index is written behind](../design/data-pipeline.md#the-index-is-written-behind) |
 
 At start the server reads the memory limit it runs under (a systemd
 `MemoryMax`, or the machine's memory) and sets `GOMEMLIMIT` below it. Set
-`GOMEMLIMIT` yourself to override. An orderly stop (Ctrl-C, SIGTERM) waits up
-to 30 seconds for the index backup to finish writing.
+`GOMEMLIMIT` yourself to override. An orderly stop (Ctrl-C, SIGTERM) writes
+any index changes still waiting, then waits up to 30 seconds for the index
+backup to finish writing.
 
 ```bash
 sand serve --bind 127.0.0.1                    # local only

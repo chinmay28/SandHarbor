@@ -101,8 +101,11 @@ func (v *Vault) ExportKit(opts KitExportOptions, w io.Writer) (*KitFingerprint, 
 		return nil, fmt.Errorf("sealing the recovery kit: %w", err)
 	}
 
-	// The same bytes SyncManifestBackup would put on every account this second.
-	manifestBlob, err := sealBackup(&kit.Snapshot, kdf, vaultKey)
+	// The snapshot SyncManifestBackup would put on every account this second,
+	// in the plain form whatever form the accounts are getting: a kit is made
+	// by hand, once in a while, and kept for years, to be opened by whatever
+	// build is to hand on the day it is needed.
+	manifestBlob, err := sealBackup(&kit.Snapshot, kdf, vaultKey, backupVersionPlain)
 	if err != nil {
 		return nil, fmt.Errorf("sealing the manifest copy: %w", err)
 	}

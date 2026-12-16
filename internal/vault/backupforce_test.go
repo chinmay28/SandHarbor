@@ -234,7 +234,7 @@ func foreignBackup(t *testing.T) []byte {
 	rand.Read(key)
 	rand.Read(salt)
 	kdf := kdfParams{Salt: base64.StdEncoding.EncodeToString(salt), Time: 1, Memory: 8, Threads: 1}
-	blob, err := sealBackup(&Snapshot{Version: backupVersion, Manifest: newManifest()}, kdf, key)
+	blob, err := sealBackup(&Snapshot{Version: snapshotVersion, Manifest: newManifest()}, kdf, key, backupVersion)
 	if err != nil {
 		t.Fatalf("sealBackup: %v", err)
 	}

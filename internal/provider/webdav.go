@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 )
 
 func init() {
@@ -86,6 +87,12 @@ type webdavProvider struct {
 	username string
 	password string
 	prefix   string
+
+	// made is the collections this instance has seen to exist — it made
+	// them, or a PUT into them succeeded — so that the next part does not
+	// ask for them to be made again. See Put.
+	madeMu sync.Mutex
+	made   map[string]bool
 }
 
 func newWebDAVProvider(cfg Config) (Provider, error) {
@@ -170,23 +177,80 @@ func (p *webdavProvider) mkcolAll(ctx context.Context, key string) error {
 	return nil
 }
 
+// collectionOf is the collection a key's object goes in, as mkcolAll builds
+// it: the name its parents are remembered under.
+func (p *webdavProvider) collectionOf(key string) string {
+	dir := p.prefix + key
+	idx := strings.LastIndex(dir, "/")
+	if idx < 0 {
+		return ""
+	}
+	return dir[:idx]
+}
+
 func (p *webdavProvider) Put(ctx context.Context, key string, data []byte) error {
 	if err := ValidateKey(key); err != nil {
 		return err
 	}
-	if err := p.mkcolAll(ctx, key); err != nil {
-		return err
-	}
 
+	// The parents are made once and remembered. Every part of every file
+	// goes into the same collection, and asking the server to make it again
+	// before each one — a request per level of the path — was most of what
+	// storing a small part cost.
+	collection := p.collectionOf(key)
+	p.madeMu.Lock()
+	made := p.made[collection]
+	p.madeMu.Unlock()
+
+	if !made {
+		if err := p.mkcolAll(ctx, key); err != nil {
+			return err
+		}
+	}
+	status, err := p.putObject(ctx, key, data)
+	if err == nil {
+		p.remember(collection, true)
+		return nil
+	}
+	// Remembered, and no longer true: somebody removed the collection since.
+	// A server says so with 409 (RFC 4918 §9.7.1) or, less correctly, 404.
+	if made && (status == http.StatusConflict || status == http.StatusNotFound) {
+		p.remember(collection, false)
+		if err := p.mkcolAll(ctx, key); err != nil {
+			return err
+		}
+		if _, err = p.putObject(ctx, key, data); err == nil {
+			p.remember(collection, true)
+		}
+	}
+	return err
+}
+
+// putObject is the PUT itself, answering with the status when the server
+// gave one.
+func (p *webdavProvider) putObject(ctx context.Context, key string, data []byte) (int, error) {
 	resp, err := p.request(ctx, http.MethodPut, p.objectURL(key), data)
 	if err != nil {
-		return fmt.Errorf("webdav put: %w", err)
+		return 0, fmt.Errorf("webdav put: %w", err)
 	}
 	defer drainAndClose(resp)
 	if !isSuccess(resp.StatusCode) {
-		return httpError("webdav put", resp)
+		return resp.StatusCode, httpError("webdav put", resp)
 	}
-	return nil
+	return resp.StatusCode, nil
+}
+
+func (p *webdavProvider) remember(collection string, made bool) {
+	p.madeMu.Lock()
+	defer p.madeMu.Unlock()
+	if !made {
+		delete(p.made, collection)
+		return
+	}
+	if p.made == nil {
+		p.made = map[string]bool{}
+	}
+	p.made[collection] = true
 }
 
 func (p *webdavProvider) Get(ctx context.Context, key string) ([]byte, error) {
