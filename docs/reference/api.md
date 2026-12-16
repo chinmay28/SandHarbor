@@ -1424,9 +1424,9 @@ the vault. Design: [data pipeline](../design/data-pipeline.md); knobs:
 | `PUT /api/machine` | `{profile: auto\|pi5\|workstation\|custom, machine?: {cpus, memory_bytes}, overrides?: {knob: value}}` | the view; applied at once. `409 PROFILE_PINNED`, `400 OUT_OF_RANGE` |
 | `DELETE /api/machine` | | Back to automatic, no overrides |
 
-`defaults` and `effective` carry `chunk_size, upload_window, read_ahead,
-chunk_cache_bytes, compress_level, compress_threads, transfer_window,
-erase_window, conns_per_host, rebuild_limit, bundle_limit`.
+`defaults` and `effective` carry `chunk_size, upload_window, ingest_window,
+read_ahead, chunk_cache_bytes, compress_level, compress_threads,
+transfer_window, erase_window, conns_per_host, rebuild_limit, bundle_limit`.
 
 ## SAND TV
 

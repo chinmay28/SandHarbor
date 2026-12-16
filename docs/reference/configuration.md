@@ -29,6 +29,18 @@ Every `sand` command takes these.
 | `--checksums-every` | `2m` | How often `checksums.gz` is brought up to date after the index changes. `0` writes it only on request |
 | `--tv-discovery-port` | `8124` | UDP port SAND TV broadcasts to when looking for the server. `0` turns discovery off |
 | `--profile` | `$SAND_PROFILE`, else `machine.json` | Pin the [sizing profile](#sizing-to-the-machine): `auto`, `pi5`, `workstation` or `custom` |
+| `--index-on-every-file` | off | Write the vault file on every upload, new folder and rename, not a few seconds behind them. Slower on a large vault; see below |
+
+**The vault file is written a few seconds behind uploads.** Writing it is
+writing the whole index, which takes longer the more the vault holds, so
+`sand serve` writes once for however many files arrived in the meantime: 2
+seconds behind on a small vault, up to 30 on a very large one. A file is
+visible, readable and listed the moment it is stored. If the machine loses
+power, the files of those last seconds are not in the index — send them again,
+and **Vault settings › Stray parts** clears what the lost ones left on the
+accounts. Deletes, moves, password changes and settings are written at once,
+and stopping the server writes what is waiting. `--index-on-every-file` gives
+up the speed for a write per file.
 
 The server accepts at most 2 GiB per upload request. The web client sends
 uploads in batches of up to 256 MB. A single file larger than that goes up a
@@ -167,6 +179,7 @@ What the presets come to:
 |---|---|---|---|
 | Chunk size (`chunk_size`) | 1–256 MiB | 16 MiB | 32 MiB |
 | Upload window (`upload_window`), chunks in flight | 1–64 | 4 | 12 |
+| Files at once (`ingest_window`): imports from a machine, extractions | 1–64 | 4 | 16 |
 | Read-ahead (`read_ahead`), chunks | 0–32 | 1 | 6 |
 | Chunk cache (`chunk_cache_bytes`), dropped on lock | 16 MiB–64 GiB | 1 GiB | 4 GiB |
 | Compression (`compress_level`), 1 fastest to 4 smallest | 1–4 | 3 | 3 |
@@ -185,6 +198,9 @@ How Automatic scales them:
 - the chunk size is 16 MiB below 32 GB of memory and 32 MiB from there up;
 - the windows follow the CPU count, capped where consumer clouds start
   rate-limiting;
+- the files at once are one per CPU, from 2 to 16. Together they hold no more
+  than one upload window of chunks, so a file larger than that is stored on
+  its own and the memory rule below does not change;
 - the cache is a sixteenth of memory;
 - the unattended limits are a quarter of memory;
 - the largest upload is twice memory and the largest extraction four times it.

@@ -37,9 +37,18 @@ Optional capabilities, which the layers above check for rather than assume:
 | `UsageMeasurer` | can only be counted, by listing | S3, the Proton CLI, Zoho WorkDrive |
 | `Versioner` | keep every version of an object, so erasing needs a version ID | S3 buckets with versioning, B2's "keep all versions" (`sand vault prune`) |
 | `PingBudgeter` | need longer than the 20-second default to answer a ping | the Proton CLI (2 minutes) |
+| `FreshPutter` | pay for finding out whether a name is taken before writing to it, and can skip that when the caller vouches the key has never been used | Box, Drime, Filen, Internxt (a listing of the folder), Drive (a search for other copies) |
 | `Identifier` | can name the signed-in account, so a new account labels itself | the OAuth backends, Filen, Internxt, the Proton CLI |
 | `CredentialRotator` | change stored credentials as they are used | the OAuth backends (Box and Microsoft rotate refresh tokens), Filen and Internxt (session), the Proton CLI (rotated session), SFTP (learned host key) |
 | `io.Closer` | hold a connection open | SFTP. The vault closes it on lock, disconnect and cache reset |
+
+`FreshPutter.PutFresh` is called through `provider.PutFresh`, which falls back
+to `Put` for a backend without it. The vault calls it from one place, the
+upload of a file's parts (`putChunkParts`): every part's name starts with an
+archive ID minted for that upload, and each is tried once. Everything written
+over an earlier object, the index copy included, goes through `Put`. A backend
+whose service refuses a second file of a name (Box, Internxt) treats that
+refusal as the promise broken and goes round again as an ordinary `Put`.
 
 Each account can be opened in one of two roles (`provider/replica.go`):
 **parts**, at the folder its config names, and **replicas**, at its
