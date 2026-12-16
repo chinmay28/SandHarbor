@@ -40,6 +40,8 @@ type SubVaultShares struct {
 	endpoints map[string]*subShare
 	// locks is keyed by sub vault ID, and shared by every segment naming it.
 	locks map[string]webdav.LockSystem
+	// held is the names locked and not yet written to, shared the same way.
+	held map[string]*reservations
 }
 
 // subShare is one endpoint and the sub vault it was built for, so a name that
@@ -62,6 +64,7 @@ func SubVaultHandler(v *vault.Vault, opts Options) *SubVaultShares {
 		opts:      opts,
 		endpoints: map[string]*subShare{},
 		locks:     map[string]webdav.LockSystem{},
+		held:      map[string]*reservations{},
 	}
 }
 
@@ -149,7 +152,13 @@ func (s *SubVaultShares) endpointFor(segment, id string) (*Endpoint, error) {
 	opts := s.opts
 	opts.Prefix = s.opts.Prefix + "/" + segment
 	opts.Scope = vault.Scope(id)
-	endpoint, err := newEndpoint(s.vault, opts, locks)
+	held, ok := s.held[id]
+	if !ok {
+		held = newReservations()
+		s.held[id] = held
+	}
+
+	endpoint, err := newEndpoint(s.vault, opts, locks, held)
 	if err != nil {
 		return nil, err
 	}

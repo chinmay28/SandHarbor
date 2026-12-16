@@ -201,12 +201,15 @@ func Handler(v *vault.Vault, opts Options) (*Endpoint, error) {
 	// server's clients not overwriting each other mid-edit, and mean nothing
 	// once it restarts. macOS in particular refuses to write to a share that
 	// cannot lock.
-	return newEndpoint(v, opts, webdav.NewMemLS())
+	return newEndpoint(v, opts, webdav.NewMemLS(), nil)
 }
 
 // newEndpoint is Handler with the lock system supplied, so that a sub vault
 // reachable under two names shares one set of locks between them.
-func newEndpoint(v *vault.Vault, opts Options, locks webdav.LockSystem) (*Endpoint, error) {
+//
+// held is the set of names locked and not yet written to, shared for the same
+// reason; nil gives the endpoint a set of its own.
+func newEndpoint(v *vault.Vault, opts Options, locks webdav.LockSystem, held *reservations) (*Endpoint, error) {
 	var auth *verifier
 	var err error
 	if opts.Scope.Main() {
@@ -224,6 +227,9 @@ func newEndpoint(v *vault.Vault, opts Options, locks webdav.LockSystem) (*Endpoi
 	}
 
 	fs := NewScoped(v, opts.Scope)
+	if held != nil {
+		fs.reserved = held
+	}
 	dav := &webdav.Handler{
 		Prefix:     opts.Prefix,
 		FileSystem: fs,
@@ -295,6 +301,16 @@ func (e *Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := withRequestInfo(r.Context(), info)
 	r = r.WithContext(ctx)
 
+	if info.method == "UNLOCK" {
+		// A name that was locked and never written to is, as of the unlock,
+		// an empty file the client meant to leave. See reserved.go.
+		rec := &statusRecorder{ResponseWriter: w}
+		e.dav.ServeHTTP(rec, r)
+		if rec.landed() {
+			e.fs.materialize(info.dst)
+		}
+		return
+	}
 	if info.method != "COPY" && info.method != "MOVE" {
 		e.dav.ServeHTTP(w, r)
 		return

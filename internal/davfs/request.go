@@ -11,6 +11,8 @@ import (
 	"path"
 	"strings"
 	"sync"
+
+	"github.com/chinmay28/SandHarbor/internal/vault"
 )
 
 // requestInfo is what the endpoint learns about a request before the WebDAV
@@ -78,6 +80,20 @@ func describe(prefix string, r *http.Request) *requestInfo {
 	switch r.Method {
 	case http.MethodPut:
 		return &requestInfo{method: r.Method, bodySize: r.ContentLength}
+
+	case "LOCK", "UNLOCK":
+		// The filesystem has to know a LOCK is what is opening a file for
+		// writing, and the endpoint which path an UNLOCK was for. See
+		// reserved.go.
+		raw, ok := stripPrefix(prefix, r.URL.Path)
+		if !ok {
+			return nil
+		}
+		target, err := cleanName(raw)
+		if err != nil {
+			return nil
+		}
+		return &requestInfo{method: r.Method, bodySize: -1, dst: target}
 
 	case "COPY", "MOVE":
 		raw, ok := stripPrefix(prefix, r.URL.Path)
@@ -273,4 +289,26 @@ func (s *statusRecorder) Write(b []byte) (int, error) {
 
 func (s *statusRecorder) landed() bool {
 	return s.status >= 200 && s.status < 300
+}
+
+// materialize stores the empty file a held name stands for, for a client that
+// locked a new name and unlocked it without writing anything: RFC 4918 has
+// that leave an empty file behind, and this is the moment it turns out the
+// client wanted one. Best effort — the name is let go either way, and a
+// failure is the empty file not being there, which the log says.
+func (fs *FileSystem) materialize(clean string) {
+	if !fs.reserved.release(clean) {
+		return
+	}
+	if fs.Vault.FolderExists(fs.scope, clean) {
+		return
+	}
+	if _, err := fs.Vault.EntryByPath(fs.scope, clean); err == nil {
+		return
+	}
+	dir, base := split(clean)
+	if _, _, err := fs.Vault.UploadStream(context.Background(), fs.scope, dir, base,
+		strings.NewReader(""), vault.UploadOptions{}); err != nil {
+		log.Printf("webdav UNLOCK %s: the empty file was not stored: %v", clean, err)
+	}
 }
