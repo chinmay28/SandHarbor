@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { COLORS, FONT, formatBytes, formatDate, formatDay } from '../theme'
 import { api } from '../api'
-import { useIsMobile } from '../hooks'
+import { useDateFiling, useIsMobile } from '../hooks'
 import { ActionSheet, Banner, Button, IconButton, Modal, Spinner } from './ui'
 import { BulkDelete, Meter, useRun } from './BulkActions'
 import { DuplicatesTool } from './Duplicates'
@@ -382,9 +382,12 @@ export function OrganizerTool({ tool, path, vault, providers = [], onClose, onDo
      changed, and what would the tree look like once they were filed by it —
      which is neither a rearrangement of the survey nor worth carrying a time
      per file in one that four other tools never read. So it takes its own read
-     and draws its own spinner over it, exactly as the duplicate finder does. */
+     and draws its own spinner over it, exactly as the duplicate finder does.
+     The run is the server's, and its dialog closes as the run starts: the
+     strip over the file list refreshes the listing as the folders fill, so it
+     has no onDone of its own to call. */
   if (bydate) {
-    return <ByDate path={path} vault={vault} onClose={onClose} onDone={onDone} />
+    return <ByDate path={path} vault={vault} onClose={onClose} />
   }
 
   /* And so does the flatten, for the same reason: which folders survive, where
@@ -462,9 +465,10 @@ const TITLES = {
    whenever a choice changes, and the last answer stays on screen until the next
    arrives so the controls do not jump about under the pointer.
 
-   The run is the date sort's three passes: make the folders, move the files,
-   remove what was emptied, deepest first — and one that is not empty refuses to
-   be removed rather than taking anything with it. */
+   The run is the three passes filing by date takes on the server, here taken
+   from the page: make the folders, move the files, remove what was emptied,
+   deepest first — and one that is not empty refuses to be removed rather than
+   taking anything with it. */
 function Flatten({ path, vault, onClose, onDone }) {
   const [keep, setKeep] = useState(0)
   const [from, setFrom] = useState('top')
@@ -842,13 +846,17 @@ function Moves({ rows, note }) {
 
    The run is three passes in one, in the only order they work in: make the
    folders, move the files into them, then remove whatever the moves emptied.
-   Every one of those is an endpoint that already existed, taken a few hundred
-   rows to a request and reporting what it applied, so a run that stops halfway
-   has done exactly what it says. Stopping halfway is also survivable in a way a
-   flatten's is not: filing by date is idempotent, because a file already in the
-   folder its date names is settled rather than moved — so pressing it again
-   finishes what was left. */
-function ByDate({ path, vault, onClose, onDone }) {
+   It is a job on the server (see api.dateFilingStart): a camera roll of a
+   hundred thousand files is hundreds of rewrites of the index, and a run that
+   lived in this dialog was a dialog that could not be closed and a phone that
+   had to stay awake for all of them. So pressing the button hands the plan's
+   own questions to the server and closes; the strip above the file list
+   (BackgroundRuns) carries the run from then on, with a Stop, and says what it
+   came to. Stopping halfway is survivable in a way a flatten's is not: filing
+   by date is idempotent, because a file already in the folder its date names
+   is settled rather than moved — so pressing it again finishes what was
+   left. */
+function ByDate({ path, vault, onClose }) {
   const [grain, setGrain] = useState('month')
   const [deep, setDeep] = useState(false)
   const [prune, setPrune] = useState(true)
@@ -859,7 +867,8 @@ function ByDate({ path, vault, onClose, onDone }) {
   const [showing, setShowing] = useState(false)
   const [plan, setPlan] = useState(null)
   const [error, setError] = useState(null)
-  const [started, setStarted] = useState(null)
+  const { status, start, error: startError } = useDateFiling()
+  const [starting, setStarting] = useState(false)
 
   /* Asked again whenever either choice changes, because either changes the
      answer entirely: by year is a different set of folders from by month, and
@@ -877,39 +886,21 @@ function ByDate({ path, vault, onClose, onDone }) {
   }, [path, vault, grain, deep])
 
   const emptied = plan?.emptied || []
-  const items = useMemo(() => {
-    if (!plan) return []
-    return [
-      ...plan.folders.filter((f) => !f.exists).map((f) => ({
-        kind: 'mkdir', path: f.path, name: f.label,
-      })),
-      ...plan.moves.map((m) => ({
-        kind: 'file', id: m.id, dir: m.to, to: m.as,
-        name: `${relative(`${m.dir}/${m.name}`, plan.path)} → ${relative(m.to, plan.path)}/${m.as}`,
-      })),
-      ...(prune ? emptied.map((folder) => ({
-        kind: 'folder', path: folder, name: relative(folder, plan.path),
-      })) : []),
-    ]
-  }, [plan, prune, emptied])
 
-  if (started) {
-    return (
-      <Run
-        title="File into folders by date"
-        subtitle={path}
-        items={started}
-        verb="Filing"
-        /* "done" rather than "filed": the run is folders made, files moved and
-           folders removed, and a count of all three is not a count of files. */
-        done="done"
-        vault={vault}
-        base={path}
-        onClose={onClose}
-        onDone={onDone}
-      />
-    )
+  /* The same questions the plan on screen was asked, so what the server files
+     is what was shown. Clearing up is only asked for when there is something
+     the plan says it would clear. */
+  const begin = async () => {
+    setStarting(true)
+    const began = await start(path, { grain, deep, prune: prune && emptied.length > 0, vault })
+    if (began) onClose()
+    else setStarting(false)
   }
+
+  /* One filing at a time, and it may not be this dialog's: a run somebody
+     started and closed the dialog on is still going on the server. */
+  const busy = !!status?.running
+  const busyWith = status?.progress?.path || ''
 
   const here = path === '/' ? 'The root of the vault' : path
   if (error || !plan) {
@@ -983,11 +974,32 @@ function ByDate({ path, vault, onClose, onDone }) {
             />
           )}
 
+          {startError && <Banner tone="error">{startError}</Banner>}
+
+          {busy ? (
+            <Banner tone="info">
+              {busyWith === path ? 'This folder' : busyWith || 'Another folder'} is already being
+              filed by date. It shows above the file list, where it can be stopped; start this
+              once it is done.
+            </Banner>
+          ) : (
+            <p style={{
+              margin: '0 0 16px', fontFamily: FONT.sans, fontSize: '11.5px',
+              color: COLORS.textMuted, lineHeight: 1.6,
+            }}>
+              It runs on the server: this closes, and you can close the page or let the phone
+              sleep — the bar above the file list says where it has got to, and can stop it.
+              No account is contacted, and whatever it has filed when it stops stays filed.
+            </p>
+          )}
+
           <Actions>
-            <Button variant="primary" onClick={() => setStarted(items)}>
-              File {plan.moves.length} file{plan.moves.length === 1 ? '' : 's'}
-            </Button>
-            <Button variant="ghost" onClick={onClose}>Cancel</Button>
+            {!busy && (
+              <Button variant="primary" disabled={starting} onClick={begin}>
+                File {plan.moves.length} file{plan.moves.length === 1 ? '' : 's'}
+              </Button>
+            )}
+            <Button variant="ghost" onClick={onClose}>{busy ? 'Close' : 'Cancel'}</Button>
           </Actions>
         </>
       )}
@@ -1695,7 +1707,7 @@ const MOVES_PER_REQUEST = 200
 /* The plan in the pieces it is sent in.
 
    Consecutive rows of the same kind travel together, which is what makes this
-   worth doing: the folders a date sort makes are one request, its moves are a
+   worth doing: the folders a flatten makes are one request, its moves are a
    request per few hundred, and the order between them is untouched — a plan's
    folders still exist before anything is moved into them. Removing a folder
    stays one at a time, because each is refused on its own if it turns out to
@@ -1746,8 +1758,8 @@ function stepsOf(items, base) {
 
    One run for all three kinds because each of these tools is more than one of
    them and the order is the whole of why they work: a flatten's folders can only
-   go once the files in them have come up, and a date sort's folders have to
-   exist before anything can be moved into them. Splitting that into three
+   go once the files in them have come up, and the folders it merges into have
+   to exist before anything can be moved into them. Splitting that into three
    progress bars would be three dialogs for one decision.
 
    A file's destination is its own — `item.dir`, falling back to the folder being

@@ -209,6 +209,10 @@ type Server struct {
 	// jobs above, locking the vault does not end it — it waits for the next
 	// unlock. See thumb_make_run.go.
 	thumbMakes *thumbMakeWatch
+	// dateFiles is the run filing a folder by date: hundreds of index writes
+	// for a large one, which must not need a dialog held open for all of
+	// them. See date_file_run.go.
+	dateFiles *dateFileWatch
 	// mkvs is the run converting a disc image's film to a Matroska file.
 	// See disc_mkv.go.
 	mkvs *mkvWatch
@@ -386,6 +390,9 @@ func (s *Server) Handler() (http.Handler, error) {
 	}
 	if s.thumbMakes == nil {
 		s.thumbMakes = newThumbMakeWatch()
+	}
+	if s.dateFiles == nil {
+		s.dateFiles = newDateFileWatch()
 	}
 	if s.mkvs == nil {
 		s.mkvs = newJobWatch[mkvProgress, mkvResult]()
@@ -857,10 +864,14 @@ func (s *Server) Handler() (http.Handler, error) {
 		"GET /api/folders/survey": s.handleFolderSurvey,
 		// Where everything under a folder would go if it were filed by the
 		// date it was last modified — a flat folder of ten thousand files as
-		// 2026/January and the rest. Read-only like the survey: the browser
-		// makes the folders and moves the files over the endpoints above, one
-		// at a time.
+		// 2026/January and the rest. Read-only like the survey: it is the plan
+		// a page shows before anything is done.
 		"GET /api/folders/date-sort": s.handleFolderDateSort,
+		// Carrying that plan out, as a job on the server; see
+		// date_file_run.go.
+		"POST /api/folders/date-sort/run":   s.handleDateFileStart,
+		"GET /api/folders/date-sort/run":    s.handleDateFileStatus,
+		"DELETE /api/folders/date-sort/run": s.handleDateFileStop,
 		// Where everything under a folder would go if it were flattened, all
 		// the way or keeping some levels of folders. Read-only, and run by the
 		// browser the same way.
@@ -1261,7 +1272,7 @@ func (s *Server) autoLockLoop() {
 		// A stray-parts scan somebody started and walked away from is use
 		// too: it says so as each cloud answers, but says nothing while it
 		// waits on the slowest one, and that wait is the whole of it.
-		if s.strayScans.running() || s.reattaches.running() || s.sweeps.running() || s.movieScans.running() || s.thumbMakes.running() || s.mkvs.running() ||
+		if s.strayScans.running() || s.reattaches.running() || s.sweeps.running() || s.movieScans.running() || s.thumbMakes.running() || s.dateFiles.running() || s.mkvs.running() ||
 			s.checks.running() || s.repairs.running() || s.checksums.busy() ||
 			s.lostScans.running() || s.lostRestores.running() || s.snapshots.running() {
 			continue
@@ -1284,6 +1295,7 @@ func (s *Server) autoLockLoop() {
 		s.reattaches.stopAll()
 		s.sweeps.stopAll()
 		s.movieScans.stopAll()
+		s.dateFiles.stopAll()
 		s.checks.stopAll()
 		s.repairs.stopAll()
 		s.checksums.stopAll()

@@ -775,9 +775,9 @@ export const api = {
     request(`/api/folders/survey?path=${encodeURIComponent(path)}${vaultParam(vault)}`),
 
   /* Where everything under a folder would go if it were filed by the date it
-     was last modified: /2026, or /2026/January. Read-only like the survey, and
-     run the same way — the browser makes the folders it names and moves the
-     files with createFolders and moveFiles above, in batches.
+     was last modified: /2026, or /2026/January. Read-only like the survey: it
+     is the plan a dialog shows before anything is done. Carrying it out is the
+     server's — see dateFilingStart below.
 
      It is the server's answer rather than a reading of the survey because it is
      not a rearrangement of one: it needs each file's own modified time, a
@@ -789,6 +789,26 @@ export const api = {
     request(`/api/folders/date-sort?path=${encodeURIComponent(path)}`
       + `&grain=${encodeURIComponent(grain)}${deep ? '&deep=1' : ''}`
       + `&offset=${offset}${vaultParam(vault)}`),
+
+  /* Filing a folder by date, as a job on the server: the plan above, made
+     again there and carried out — the folders, the moves a batch to an index
+     write, and with `prune` the folders that leaves holding nothing. The page
+     that asks can be closed; a camera roll of a hundred thousand files is
+     hundreds of index writes, and none of them needs a dialog held open.
+
+     dateFilingStart takes datePlan's own questions, so the run files what the
+     plan on screen showed, and starts a run or joins the one going for the
+     same filing; another folder's is refused until this one is done.
+     dateFilingStatus is the job, with its counts under `progress` while it
+     runs and `result` once it is done — {path, files, done, filed, unfiled,
+     folders, removed, kept, notes, current, stopped}. dateFilingStop ends it
+     after the batch in hand: what was filed stays filed, and filing again
+     picks up exactly what is left. Locking the vault ends it the same way. */
+  dateFilingStart: (path, { grain = 'month', deep = false, prune = false, offset = -new Date().getTimezoneOffset(), vault = '' } = {}) =>
+    request(`/api/folders/date-sort/run${vault ? `?vault=${encodeURIComponent(vault)}` : ''}`,
+      { method: 'POST', body: { path, grain, deep, prune, offset } }),
+  dateFilingStatus: () => request('/api/folders/date-sort/run'),
+  dateFilingStop: () => request('/api/folders/date-sort/run', { method: 'DELETE' }),
 
   /* Which files under a folder are dated the day they arrived rather than the
      day they were made. `fixes` are the ones whose name states a date their

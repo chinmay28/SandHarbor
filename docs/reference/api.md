@@ -336,6 +336,7 @@ unlocked vault; **quiet** is a session check that does not count as use;
 | POST | `/api/folders/move` | session | Move a folder |
 | GET · POST | `/api/folders/art` | session | Folder picture |
 | GET | `/api/folders/survey` · `/flatten` · `/date-sort` · `/timestamps` · `/stats` · `/duplicates` | session | Read-only folder analyses |
+| POST · GET · DELETE | `/api/folders/date-sort/run` | session | File a folder by date (server job) · status · stop |
 | POST | `/api/folders/timestamps` | session | Set modified times, or read them from inside photos and videos |
 | POST | `/api/folders/zip` | session | Mint a folder zip link |
 | GET | `/zip/{token}/{name}` | ticket | Download the zip |
@@ -1110,8 +1111,21 @@ it is gone.
 | `POST /api/folders/zip` | `{path, vault?}` | `201 {url: "/zip/<token>/<name>.zip", name, files, folders, bytes, expires_at, expires_in}`; `409 NEEDS_CONVERSION` if anything under it is in the old format |
 
 The survey, flatten, date-sort, timestamps (`GET`) and duplicates endpoints are
-read-only planners: the browser carries out their plans one item at a time over
-the move, delete and folder endpoints.
+read-only planners. The browser carries out their plans over the move, delete
+and folder endpoints, except the date-sort plan, which the server carries out:
+
+`POST /api/folders/date-sort/run?vault=` `{path, grain?: "month"|"year", deep?, offset?, prune?}` files the
+folder by date as a job on the server: it makes the date-sort plan for those answers again and carries it
+out — the folders, the moves 500 to an index write, and with `prune` the folders that leaves holding
+nothing. → `202` with the job, `200` joining the run already going for the same filing, or
+`409 DATE_FILING_BUSY` when a different one is running; a folder or grain the plan refuses is refused here.
+`GET` is the job — `{id, running, scope, started_at, finished_at?, progress?, result?, error?}` — with
+`progress` and `result` both `{path, grain, deep, files, done, filed, unfiled, folders, removed, kept,
+notes?: ["path: reason"], current?, stopped?}`: `files` is how many the plan moves, `done` how many the run
+has got through, `filed` and `unfiled` how those went, `folders` the folders made, `removed` and `kept` the
+emptied folders taken away and not, and `notes` the first 20 reasons. `DELETE` stops it after the batch in
+hand; its counts stand as the result, with `stopped`. The run holds off the idle lock, and locking the vault
+ends it. Whatever it filed stays filed, and asking again files what is left.
 
 `GET /api/folders/timestamps` lists, from the index alone, the files whose name
 states a date more than a day from their modified time (`fixes`, each with the
