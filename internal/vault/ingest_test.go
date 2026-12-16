@@ -35,6 +35,12 @@ type pacedAccounts struct {
 	// file that was in the air while another was, by archive ID.
 	most   int
 	beside map[string]map[string]bool
+
+	// parts counts the parts written, and onPart, when set, is told the
+	// count as each lands — a way for a test to act at a known point in a
+	// job rather than at a time.
+	parts  int
+	onPart func(parts int)
 }
 
 // archiveOf is the file a part belongs to, from the name the part is stored
@@ -73,12 +79,19 @@ func (a *pacedAccounts) put(stored, key string, data []byte) {
 	}
 
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.objects[stored] = append([]byte(nil), data...)
+	var landed func(int)
+	count := 0
 	if part {
 		if a.flying[id]--; a.flying[id] == 0 {
 			delete(a.flying, id)
 		}
+		a.parts++
+		landed, count = a.onPart, a.parts
+	}
+	a.mu.Unlock()
+	if landed != nil {
+		landed(count)
 	}
 }
 
@@ -546,21 +559,25 @@ func TestCancelledExtractAbreastStopsAndLeavesNoSpools(t *testing.T) {
 	}
 	blob := zipBytes(t, files)
 
+	// Stopped at a point in the work, not at a time: progress is said on a
+	// clock, and eighty small entries can be done before it first ticks.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	stopAfter := 6
+	const stopAfterParts = 24 // eight files' worth, at three parts each
+	accounts.onPart = func(parts int) {
+		if parts >= stopAfterParts {
+			cancel()
+		}
+	}
 	report, err := v.Extract(ctx, MainScope, "/", "album.zip",
-		bytes.NewReader([]byte(blob)), int64(len(blob)), ExtractOptions{
-			OnProgress: func(at ExtractProgress) {
-				if at.Files >= stopAfter {
-					cancel()
-				}
-			},
-		})
+		bytes.NewReader([]byte(blob)), int64(len(blob)), ExtractOptions{})
 	if err == nil {
 		t.Fatalf("a cancelled extraction reported no error: %+v", report)
 	}
-	if report.Extracted < stopAfter || report.Extracted >= 80 {
+	// Four files were in hand when it stopped, so at least four of the
+	// eight files' worth of parts belonged to files that finished, and at
+	// most the four in hand were stored after it.
+	if report.Extracted < 4 || report.Extracted > 16 {
 		t.Fatalf("a cancelled extraction stored %d of 80", report.Extracted)
 	}
 	// Stopped, not failed: the entries in hand when it stopped are not
