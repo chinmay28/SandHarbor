@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { COLORS, FONT, formatBytes } from '../theme'
-import { useFilmScan, useLostRestore, useMkvConvert, useOrphanSweep, useReattach, useThumbMaking } from '../hooks'
+import { useDateFiling, useFilmScan, useLostRestore, useMkvConvert, useOrphanSweep, useReattach, useThumbMaking } from '../hooks'
 import { api } from '../api'
 import { isRunClaimed } from '../runClaims'
 import { Banner, Button, Spinner } from './ui'
@@ -9,13 +9,15 @@ import { describeRestore, restoreOutcomeText } from './LostParts'
 import { describeFilmScan, filmScanOutcomeText } from './FilmDetails'
 import { describeThumbMaking, thumbOutcomeText } from './ThumbBackfill'
 import { describeMkv, mkvOutcomeText } from './ConvertDisc'
+import { dateFilingChanged, dateFilingOutcomeText, dateFilingTone, describeDateFiling } from '../dateFiling'
 
 /* The housekeeping that carries on after its dialog is closed, drawn above
    the file list — and what each run came to, until that is dismissed.
 
-   Putting mislaid parts back, erasing abandoned ones, remaking lost ones and
-   looking a folder's films up all run on the server (see useServerJob), so closing their dialog, or the
-   page, stops nothing. This is where they show from then on: a bar while they go, and a
+   Putting mislaid parts back, erasing abandoned ones, remaking lost ones,
+   looking a folder's films up and filing a folder by date all run on the
+   server (see useServerJob), so closing their dialog, or the page, stops
+   nothing. This is where they show from then on: a bar while they go, and a
    line saying what they did once they land, on this page or the next one
    opened while they are still going. A run a dialog is still drawing is left
    to that dialog (see runClaims.js). */
@@ -92,6 +94,22 @@ export default function BackgroundRuns({ mobile, onChanged }) {
         changed={(run) => run.result?.made > 0}
         action={() => (
           <Button size="sm" variant="ghost" onClick={() => { api.thumbMakingStop().catch(() => {}) }}>Stop</Button>
+        )}
+        mobile={mobile}
+        onChanged={onChanged}
+      />
+      <JobStrip
+        kind="date-filing"
+        useJob={useDateFiling}
+        title={(status) => `Filing ${status.progress?.path || 'a folder'} by date`}
+        describe={(status, elapsed) => describeDateFiling(status.progress, elapsed)}
+        outcome={dateFilingOutcomeText}
+        tone={dateFilingTone}
+        /* The folders fill as the batches land, not all at the end. */
+        progressKey={(status) => status.progress?.done || 0}
+        changed={dateFilingChanged}
+        action={() => (
+          <Button size="sm" variant="ghost" onClick={() => { api.dateFilingStop().catch(() => {}) }}>Stop</Button>
         )}
         mobile={mobile}
         onChanged={onChanged}

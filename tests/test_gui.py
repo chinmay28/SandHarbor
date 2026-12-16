@@ -2367,12 +2367,16 @@ class TestFlattenKeepingLevels:
 class TestFileIntoFoldersByDate:
     """A flat folder given a shape: 2026/January, from each file's own date.
 
-    The whole of this one is that the browser never sees a folder tree until it
-    makes one, so the round trip is the only thing worth checking — the plan the
-    server draws, the folders the run creates, the files landing in them, and
-    the second press finding nothing left to do. It is also the tool that most
-    depends on a move keeping a file's modified date: a sort that restamped what
-    it moved would file everything under today the second time it ran.
+    The whole of this one is that the browser never sees a folder tree until
+    one is made, so the round trip is the only thing worth checking — the plan
+    the server draws, the folders the run creates, the files landing in them,
+    and the second press finding nothing left to do. It is also the tool that
+    most depends on a move keeping a file's modified date: a sort that restamped
+    what it moved would file everything under today the second time it ran.
+
+    The run is a job on the server: pressing the button closes the dialog, and
+    the line above the file list says what it came to and refreshes the listing
+    under it.
     """
 
     def _upload_dated(self, app, tmp_path, name, when):
@@ -2410,11 +2414,16 @@ class TestFileIntoFoldersByDate:
         expect(dialog.get_by_text("already there")).to_have_count(0)
 
         dialog.get_by_role("button", name=re.compile(r"^File 3 files")).click()
-        app.wait_for_selector("text=6 done", timeout=60000)
-        app.get_by_role("dialog").get_by_role("button", name="Done").click()
 
-        # The folders are there and the files are not loose any more.
-        app.wait_for_timeout(500)
+        # The run is the server's, so there is nothing to keep open: the dialog
+        # goes as the run starts, and the page says what it came to.
+        expect(app.get_by_role("dialog")).to_have_count(0, timeout=20000)
+        expect(app.get_by_text(
+            "3 files in /roll filed by date, into 3 new folders."
+        )).to_be_visible(timeout=60000)
+
+        # The folders are there and the files are not loose any more, without
+        # anybody having refreshed the page.
         expect(app.get_by_text("2019", exact=True)).to_be_visible(timeout=20000)
         expect(app.get_by_text("2021", exact=True)).to_be_visible()
         expect(app.locator('button[title="Open"]', has_text="winter.txt")).to_have_count(0)
@@ -2448,9 +2457,9 @@ class TestFileIntoFoldersByDate:
         dialog.wait_for(timeout=20000)
         # One folder to make and one file to move into it.
         dialog.get_by_role("button", name=re.compile(r"^File 1 file")).click()
-        app.wait_for_selector("text=2 done", timeout=60000)
-        app.get_by_role("dialog").get_by_role("button", name="Done").click()
-        app.wait_for_timeout(500)
+        expect(app.get_by_text(
+            "1 file in /already-filed filed by date, into 1 new folder."
+        )).to_be_visible(timeout=60000)
 
         # The second press, on the same folder and reaching under it: the file
         # is already where its date names, so there is nothing to do and no

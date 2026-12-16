@@ -88,6 +88,12 @@ export function useThumbMaking() {
   return useServerJob(api.thumbMakingStatus, api.thumbMakingStart, 'sand:thumb-making')
 }
 
+/* Filing a folder by date, on the server; see Organizer.jsx's ByDate.
+   `start` takes (path, {grain, deep, prune, vault}). */
+export function useDateFiling() {
+  return useServerJob(api.dateFilingStatus, api.dateFilingStart, 'sand:date-filing')
+}
+
 /* Converting a disc image's film to an MKV, on the server; see
    ConvertDisc.jsx. `start` takes the image's file id. The status carries
    `available` as well: whether the server's machine has the ffmpeg it needs. */

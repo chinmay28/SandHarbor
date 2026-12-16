@@ -1825,10 +1825,9 @@ func (s *Server) handleFolderSurvey(w http.ResponseWriter, r *http.Request) {
 // handleFolderDateSort answers where every file under a folder would go if it
 // were filed by the date it was last modified — /2026, or /2026/January.
 //
-// Read-only, like the survey above and for the same reason: the browser runs
-// the plan it gets back over the endpoints that already existed — create a
-// folder, move a file, remove a folder — one item at a time, so a run that
-// stalls has done exactly what its progress said it had.
+// Read-only, like the survey above: it is the plan a page shows before
+// anything is done. Carrying it out is a job the server runs, asked for with
+// the same questions — see date_file_run.go.
 //
 // It is a separate answer from the survey rather than a reading of one because
 // it is not a rearrangement of what the survey carries: it needs each file's

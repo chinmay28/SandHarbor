@@ -231,10 +231,22 @@ A plan that is not a rearrangement of the survey either:
 `Vault.DateSort` (`datesort.go`, `GET /api/folders/date-sort`) needs each file's
 modified time, a calendar and a simulation of the tree afterwards, and returns the
 finished plan: folders to make, which file goes where under what name, and which
-folders the moves leave empty. The browser runs it as a flatten runs.
+folders the moves leave empty.
+
+The server carries it out. `Vault.FileByDate` (`datefile.go`) takes the plan
+again as the run starts, makes the folders in one write (`Mkdirs`), moves the
+files 500 to an index write (`MoveMany`), and removes what that emptied in one
+more (`RemoveEmptyFolders`, which cannot take a file with it). The server runs it
+as a job (`date_file_run.go`, `/api/folders/date-sort/run`), so the page that
+asked can be closed. It was the browser's to run, a batch to a request, until a
+camera roll of a hundred thousand files made that a dialog held open for hundreds
+of index writes.
 
 - **A file already in the folder its date names is *settled*, not moved.** The
-  tool is idempotent, and a stalled run is finished by running it again.
+  tool is idempotent, and a run that was stopped — by its Stop, a lock or the
+  process ending — is finished by running it again.
+- **A batch begun is finished.** Stop takes effect between batches, so every file
+  the run counted is in the index, pictures and all.
 - **Names are never freed by the moves that vacate them.** Every landing name is
   checked against the destination now and everything else arriving, and a name
   being moved out of stays taken. The plan holds in any order, including the order
