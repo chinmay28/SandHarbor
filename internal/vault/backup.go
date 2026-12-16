@@ -197,13 +197,17 @@ func sealBackup(snapshot *Snapshot, kdf kdfParams, key []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.MarshalIndent(&Backup{
+	// The payload is the whole index in base64, and goes around the encoder
+	// rather than through it. See splice.go.
+	var sp splicer
+	payload.Ciphertext = sp.hold(payload.Ciphertext)
+	return sp.marshalIndent(&Backup{
 		Magic:   backupMagic,
 		Version: backupVersion,
 		KDF:     kdf,
 		Check:   check,
 		Payload: payload,
-	}, "", "  ")
+	})
 }
 
 // OpenBackup decrypts a manifest backup with the password that wrote it. It
