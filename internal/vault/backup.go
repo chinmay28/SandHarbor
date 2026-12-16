@@ -429,6 +429,15 @@ func (v *Vault) SyncManifestBackup(ctx context.Context, force bool) ([]string, e
 	}
 	v.mu.RUnlock()
 
+	// What goes to the accounts is never ahead of what is on this disk: a
+	// change still waiting for its write is written before it is pushed.
+	v.mu.Lock()
+	err := v.settleIndexLocked()
+	v.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+
 	// Another machine writes these copies too. What it wrote since the last
 	// pull is folded in first, so this push carries both machines' changes
 	// rather than putting this one's over the other's. A copy this vault

@@ -329,11 +329,34 @@ func (v *Vault) commitUpload(ctx context.Context, scope Scope, dir, name string,
 	}
 
 	m.add(entry)
-	err = v.persistLocked()
+	// The row can wait for its write where the vault writes its index behind
+	// its uploads: the parts are down, and a row lost with the machine is a
+	// file to send again. See indexbehind.go.
+	deferred, err := v.persistSoonLocked()
 	if err != nil {
 		m.remove(entry.ID)
 		if replaced != nil {
 			m.add(replaced)
+		}
+	}
+
+	// The replaced version's parts are unreferenced once the index on disk
+	// stops naming them, and not a moment before: until then they are the
+	// only copy of the file the disk says is there. Best effort either way,
+	// so a failure here does not fail the upload.
+	var erase func()
+	if err == nil && replaced != nil {
+		cleanup := context.WithoutCancel(ctx)
+		erase = func() {
+			v.deleteEntryShards(cleanup, replaced)
+			v.deleteReplicaShards(cleanup, replaced.Replica)
+			// Its thumbnail showed the old contents and is keyed by an ID
+			// nothing points at any more.
+			v.removeThumbs(cleanup, scope, dir, replaced.ID)
+		}
+		if deferred {
+			v.afterIndexWriteLocked(erase)
+			erase = nil
 		}
 	}
 	v.mu.Unlock()
@@ -342,15 +365,8 @@ func (v *Vault) commitUpload(ctx context.Context, scope Scope, dir, name string,
 		v.deleteEntryShards(context.WithoutCancel(ctx), entry)
 		return nil, warnings, failedAt(UploadRecording, err)
 	}
-
-	// The replaced version's parts are now unreferenced; clean them up on a
-	// best-effort basis so a failure here does not fail the upload.
-	if replaced != nil {
-		v.deleteEntryShards(context.WithoutCancel(ctx), replaced)
-		v.deleteReplicaShards(context.WithoutCancel(ctx), replaced.Replica)
-		// Its thumbnail showed the old contents and is keyed by an ID nothing
-		// points at any more.
-		v.removeThumbs(context.WithoutCancel(ctx), scope, dir, replaced.ID)
+	if erase != nil {
+		erase()
 	}
 
 	if stored := distinctShards(shards); stored < placed.scheme.Total {

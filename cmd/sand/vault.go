@@ -27,6 +27,7 @@ func serveCmd() *cobra.Command {
 		checksumsEvery  time.Duration
 		tvDiscovery     int
 		phone           bool
+		indexEveryFile  bool
 	)
 
 	cmd := &cobra.Command{
@@ -45,6 +46,8 @@ func serveCmd() *cobra.Command {
 				ChecksumsEvery:  checksumsEvery,
 				TVDiscoveryPort: tvDiscovery,
 				Phone:           phone,
+
+				IndexOnEveryFile: indexEveryFile,
 			}
 			return s.Start()
 		},
@@ -84,6 +87,13 @@ func serveCmd() *cobra.Command {
 	// work and cannot be its primary. See vault/primary.go.
 	cmd.Flags().BoolVar(&phone, "phone", false,
 		"this machine is a phone: never run background work (replication, folder policies, re-encryption, pruning) and never be the primary")
+	// The server writes the vault file a few seconds behind its uploads, so
+	// that a folder of thousands of files is a handful of index writes. This
+	// is the way back to one write per file, for whoever would rather have
+	// every upload on disk before it is acknowledged than have it fast.
+	cmd.Flags().BoolVar(&indexEveryFile, "index-on-every-file", false,
+		"write the vault file as each upload, new folder and rename lands, rather than a few seconds behind them; "+
+			"slower on a large vault, and nothing stored is unrecorded if the machine loses power")
 	cmd.Flags().IntVar(&tvDiscovery, "tv-discovery-port", tvdiscover.DefaultPort,
 		"UDP port the SAND TV app broadcasts to when looking for this server; 0 turns discovery off")
 	cmd.Flags().StringVar(&profile, "profile", os.Getenv("SAND_PROFILE"),

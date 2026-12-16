@@ -254,6 +254,13 @@ func (v *Vault) foldCopies(copies []cloudCopy, report *SyncReport, push bool) er
 		return ErrLocked
 	}
 
+	// A change still waiting for its write has not been stamped or counted
+	// in the clock, and a copy that the clock calls later would be taken
+	// whole over it. Written first, it is a row like any other.
+	if err := v.settleIndexLocked(); err != nil {
+		return err
+	}
+
 	before := v.manifest
 	current := v.manifest
 	adopted, merged, register := false, false, false
