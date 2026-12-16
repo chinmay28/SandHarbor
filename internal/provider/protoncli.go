@@ -277,6 +277,10 @@ type protonCLIProvider struct {
 	// wrap tags a session with whose it is before it goes back to the vault.
 	wrap func(string) string
 
+	// folderSeen says the folder the parts go in has been seen to exist by
+	// this instance, so an upload need not ask again. Guarded by mu.
+	folderSeen bool
+
 	// uids maps a part's key to the node UID Proton knows it by, and warmed
 	// says the folder has been read once to fill it. See nodeRefLocked for why
 	// this is worth its weight.
@@ -653,10 +657,42 @@ func (p *protonCLIProvider) Put(ctx context.Context, key string, data []byte) er
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if err := p.ensureFolderLocked(ctx); err != nil {
-		return err
+	// The folder is asked after once, not before every part: asking is a
+	// run of the client, which is a process started and a session opened,
+	// and with the upload itself that was two of them for each part. Once
+	// it has been seen it is taken to be there, and an upload that fails is
+	// what sends this back to look (below).
+	trusted := p.folderSeen
+	if !trusted {
+		if _, err := p.ensureFolderLocked(ctx); err != nil {
+			return err
+		}
+		p.folderSeen = true
 	}
 
+	err = p.uploadLocked(ctx, staged)
+	if err != nil && trusted {
+		// It failed on the strength of a folder last looked at some time
+		// ago. If the folder had gone, it is back now and the upload is
+		// worth a second try; if it was there all along, the failure is the
+		// upload's own and is reported as it came.
+		p.folderSeen = false
+		created, ensureErr := p.ensureFolderLocked(ctx)
+		if ensureErr == nil {
+			p.folderSeen = true
+			if created {
+				err = p.uploadLocked(ctx, staged)
+			}
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("uploading %s: %w", remote, err)
+	}
+	return nil
+}
+
+// uploadLocked sends one staged part into the folder.
+func (p *protonCLIProvider) uploadLocked(ctx context.Context, staged string) error {
 	// create-new-revision is what "overwriting any existing object" means to
 	// Proton: the name keeps its history rather than the old part being
 	// trashed, which is both what the interface promises and the only strategy
@@ -665,16 +701,13 @@ func (p *protonCLIProvider) Put(ctx context.Context, key string, data []byte) er
 	// --skip-thumbnails because a part is encrypted bytes. Asked to think about
 	// it the client would try to decode an image out of one, find none, and
 	// have spent the time for nothing.
-	_, err = p.runLocked(ctx, "filesystem", "upload",
+	_, err := p.runLocked(ctx, "filesystem", "upload",
 		"--file-conflict-strategy", "create-new-revision",
 		"--folder-conflict-strategy", "merge",
 		"--skip-thumbnails",
 		"--json",
 		staged, p.folder)
-	if err != nil {
-		return fmt.Errorf("uploading %s: %w", remote, err)
-	}
-	return nil
+	return err
 }
 
 func (p *protonCLIProvider) Get(ctx context.Context, key string) ([]byte, error) {
@@ -927,7 +960,9 @@ func (p *protonCLIProvider) listFolderLocked(ctx context.Context) ([]protonCLINo
 func (p *protonCLIProvider) Ping(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.ensureFolderLocked(ctx)
+	_, err := p.ensureFolderLocked(ctx)
+	p.folderSeen = err == nil
+	return err
 }
 
 // PingBudget is how long a Ping is allowed — see ProtonCLIPingBudget for why
@@ -936,15 +971,16 @@ func (p *protonCLIProvider) PingBudget() time.Duration {
 	return ProtonCLIPingBudget
 }
 
-// ensureFolderLocked makes sure the parts have somewhere to go.
+// ensureFolderLocked makes sure the parts have somewhere to go, and says
+// whether it had to make the place: true when the folder was not there.
 //
 // Every parent in the path is created in turn, so a folder two levels below
 // /my-files does not have to be made by hand before an account will connect.
-func (p *protonCLIProvider) ensureFolderLocked(ctx context.Context) error {
+func (p *protonCLIProvider) ensureFolderLocked(ctx context.Context) (created bool, err error) {
 	if _, err := p.runLocked(ctx, "filesystem", "info", "--json", p.folder); err == nil {
-		return nil
+		return false, nil
 	} else if !protonCLIIsNotFound(err) {
-		return err
+		return false, err
 	}
 
 	// Walk down from the account root creating what is missing. The first
@@ -958,14 +994,14 @@ func (p *protonCLIProvider) ensureFolderLocked(ctx context.Context) error {
 			built = next
 			continue
 		} else if !protonCLIIsNotFound(err) {
-			return err
+			return false, err
 		}
 		if _, err := p.runLocked(ctx, "filesystem", "create-folder", "--json", built, segment); err != nil {
-			return fmt.Errorf("creating %s in Proton Drive: %w", next, err)
+			return false, fmt.Errorf("creating %s in Proton Drive: %w", next, err)
 		}
 		built = next
 	}
-	return nil
+	return true, nil
 }
 
 // MeasureUsage counts what this account holds, and is deliberately not Usage.

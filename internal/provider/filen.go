@@ -945,6 +945,17 @@ func (p *filenProvider) forget(key string) {
 // already under the name is replaced by the registration: Filen keeps one
 // file per hashed name in a folder.
 func (p *filenProvider) Put(ctx context.Context, key string, data []byte) error {
+	return p.put(ctx, key, data, false)
+}
+
+// PutFresh is Put without the look for a file already under the name, which
+// on a miss is a listing of the whole folder with every entry's metadata
+// decrypted. There is then no old copy to erase. See FreshPutter.
+func (p *filenProvider) PutFresh(ctx context.Context, key string, data []byte) error {
+	return p.put(ctx, key, data, true)
+}
+
+func (p *filenProvider) put(ctx context.Context, key string, data []byte, fresh bool) error {
 	sess, err := p.session(ctx)
 	if err != nil {
 		return err
@@ -953,9 +964,12 @@ func (p *filenProvider) Put(ctx context.Context, key string, data []byte) error 
 	if err != nil {
 		return err
 	}
-	previous, err := p.entryFor(ctx, key)
-	if err != nil && err != ErrNotFound {
-		return err
+	var previous filenFile
+	if !fresh {
+		previous, err = p.entryFor(ctx, key)
+		if err != nil && err != ErrNotFound {
+			return err
+		}
 	}
 
 	fileKey, keyString, err := sess.newFileKey()

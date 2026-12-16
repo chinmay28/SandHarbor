@@ -142,6 +142,7 @@ set -- $args
 
 case "$action" in
 	info)
+		printf 'info %s\n' "$1" >> "$REMOTE/.calls"
 		target="$(resolve "$1")" || fail "ValidationError: Node not found: $1"
 		node_json "$target" "$(basename "$target")"
 		printf '\n'

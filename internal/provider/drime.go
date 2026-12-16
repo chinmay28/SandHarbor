@@ -421,13 +421,28 @@ func (p *drimeProvider) remember(key string, entry drimeEntry) {
 // new one goes up first so that a failed upload leaves the old part in place
 // rather than leaving nothing.
 func (p *drimeProvider) Put(ctx context.Context, key string, data []byte) error {
+	return p.put(ctx, key, data, false)
+}
+
+// PutFresh is Put without the look for a file already under the name, which
+// on a miss is a listing of the whole folder. There is then no old copy to
+// remove; a duplicate left by a retried upload is still looked for and
+// cleared. See FreshPutter.
+func (p *drimeProvider) PutFresh(ctx context.Context, key string, data []byte) error {
+	return p.put(ctx, key, data, true)
+}
+
+func (p *drimeProvider) put(ctx context.Context, key string, data []byte, fresh bool) error {
 	folderID, err := p.folder(ctx)
 	if err != nil {
 		return err
 	}
-	previous, err := p.entryFor(ctx, key)
-	if err != nil && err != ErrNotFound {
-		return err
+	var previous drimeEntry
+	if !fresh {
+		previous, err = p.entryFor(ctx, key)
+		if err != nil && err != ErrNotFound {
+			return err
+		}
 	}
 
 	var uploaded drimeItem

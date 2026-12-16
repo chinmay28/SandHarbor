@@ -164,6 +164,19 @@ func (v *Vault) meteredPut(ctx context.Context, p provider.Provider, cfg provide
 	return err
 }
 
+// meteredPutFresh is meteredPut for an object stored under a key that was
+// minted for this write and is tried once — a part of a file being uploaded,
+// whose name starts with an archive ID generated a moment ago. It lets a
+// backend skip finding out whether the name is taken, which for several of
+// them is a listing of every part the account holds. See
+// provider.FreshPutter for the promise this makes on the caller's behalf.
+func (v *Vault) meteredPutFresh(ctx context.Context, p provider.Provider, cfg provider.Config, key string, data []byte) error {
+	started := time.Now()
+	err := provider.PutFresh(ctx, p, key, data)
+	v.reads.transferred(cfg, transferIn, len(data), time.Since(started), err)
+	return err
+}
+
 // meteredGet is p.Get, counted.
 func (v *Vault) meteredGet(ctx context.Context, p provider.Provider, cfg provider.Config, key string) ([]byte, error) {
 	started := time.Now()

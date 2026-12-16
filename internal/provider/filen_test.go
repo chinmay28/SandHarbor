@@ -180,6 +180,10 @@ type filenStub struct {
 	files   map[string]*filenStubFile
 	trashed map[string]bool
 	logins  int
+
+	// listings counts the folder listings asked for, for the tests that are
+	// about not asking.
+	listings int
 }
 
 type filenStubFolder struct{ parent, name string }
@@ -247,6 +251,7 @@ func (s *filenStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/v3/user/info":
 		s.reply(w, true, "", "", map[string]any{"email": "alice@example.test", "maxStorage": 1000, "storageUsed": 250})
 	case "/v3/dir/content":
+		s.listings++
 		s.serveDirContent(w, str("uuid"))
 	case "/v3/dir/create":
 		id := str("uuid")
