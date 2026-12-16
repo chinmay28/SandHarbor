@@ -71,6 +71,33 @@ type Instance struct {
 	// running the vault). It never runs background work and cannot be made
 	// the primary — see primary.go.
 	Phone bool `json:"phone,omitempty"`
+
+	// IndexCopy is the newest form of the index copy (manifest.sand) this
+	// machine's build reads; see backupVersion. Nothing, from a build that
+	// predates the field, is the plain form. Every machine writes the copy
+	// in the newest form all of them read, so that none is handed one it
+	// cannot open.
+	IndexCopy int `json:"index_copy,omitempty"`
+}
+
+// indexCopyFormLocked is the form the next copy of the index is written in:
+// the newest one that every machine in the register reads. A machine that has
+// not said — its row was written by an older build, or passed through one,
+// which drops the field — is taken to read only the plain form, which is the
+// safe way to be wrong: the copy stays as large as it was and stays readable.
+// The caller holds at least the read lock.
+func (v *Vault) indexCopyFormLocked() int {
+	form := backupVersion
+	for _, peer := range v.peersLocked() {
+		reads := peer.IndexCopy
+		if reads < backupVersionPlain {
+			reads = backupVersionPlain
+		}
+		if reads < form {
+			form = reads
+		}
+	}
+	return form
 }
 
 // Instance is the name this vault runs under on this machine.
@@ -278,7 +305,9 @@ func (v *Vault) registerSelfLocked(now time.Time) {
 	if v.manifest.Instances == nil {
 		v.manifest.Instances = map[string]*Instance{}
 	}
-	v.manifest.Instances[v.instance] = &Instance{Name: v.instance, LastSeen: now, Accounts: ids, Phone: v.phone}
+	v.manifest.Instances[v.instance] = &Instance{
+		Name: v.instance, LastSeen: now, Accounts: ids, Phone: v.phone, IndexCopy: backupVersion,
+	}
 }
 
 // InstanceInfo is one machine as the instances panel lists it.

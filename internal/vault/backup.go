@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/chinmay28/SandHarbor/internal/archive"
+	"github.com/chinmay28/SandHarbor/internal/compress"
 	"github.com/chinmay28/SandHarbor/internal/crypto"
 	"github.com/chinmay28/SandHarbor/internal/provider"
 )
@@ -25,8 +26,35 @@ const BackupKey = "manifest.sand"
 // from a part file before trying to open it.
 const backupMagic = "SAND-MANIFEST"
 
-// backupVersion is the envelope format version.
-const backupVersion = 1
+// The forms a copy of the index is written in, which is the envelope's
+// version.
+//
+// In the plain form the payload is the snapshot's JSON, sealed. In the
+// compressed form it is that JSON put through zstd first and then sealed —
+// compressed before it is encrypted, because ciphertext does not compress. An
+// index is names, paths and identifiers in a shape that repeats on every row,
+// and it shrinks by about twelve times: the copy of a 57,000-file vault goes
+// from 85 MB to 7 MB, and a copy goes to every account each time the index
+// has changed.
+//
+// A reader takes either. A writer has to mind who else reads: a build from
+// before the compressed form refuses it by its version, and a machine that
+// cannot read another's copy cannot learn what that machine stored. So the
+// form written is the newest one every machine in the register has said it
+// reads (indexCopyFormLocked), and a vault open on one machine, or on
+// machines all running a build with this in it, gets the compressed one
+// without being asked.
+const (
+	backupVersionPlain      = 1
+	backupVersionCompressed = 2
+
+	// backupVersion is the newest form this build reads and writes.
+	backupVersion = backupVersionCompressed
+)
+
+// snapshotVersion is the version of what is inside the envelope, which the
+// form of the envelope does not change.
+const snapshotVersion = 1
 
 // backupCheckPlaintext is sealed under the derived key so a reader can tell a
 // wrong password from a corrupt file.
@@ -187,13 +215,28 @@ func (s *Snapshot) DataKeyForEntry(e *Entry) ([]byte, error) {
 	return s.DataKeyFor(e.KeyID)
 }
 
-// sealBackup wraps a snapshot in an envelope that a password alone can open.
-func sealBackup(snapshot *Snapshot, kdf kdfParams, key []byte) ([]byte, error) {
+// sealBackup wraps a snapshot in an envelope that a password alone can open,
+// in the form asked for: backupVersionPlain or backupVersionCompressed.
+func sealBackup(snapshot *Snapshot, kdf kdfParams, key []byte, form int) ([]byte, error) {
 	check, err := seal(key, []byte(backupCheckPlaintext))
 	if err != nil {
 		return nil, err
 	}
-	payload, err := sealJSON(key, snapshot)
+	plain, err := json.Marshal(snapshot)
+	if err != nil {
+		return nil, err
+	}
+	switch form {
+	case backupVersionPlain:
+	case backupVersionCompressed:
+		if plain, err = compress.Compress(plain); err != nil {
+			return nil, fmt.Errorf("compressing the manifest backup: %w", err)
+		}
+	default:
+		return nil, fmt.Errorf("no manifest backup form %d (this build writes %d and %d)",
+			form, backupVersionPlain, backupVersionCompressed)
+	}
+	payload, err := seal(key, plain)
 	if err != nil {
 		return nil, err
 	}
@@ -203,17 +246,16 @@ func sealBackup(snapshot *Snapshot, kdf kdfParams, key []byte) ([]byte, error) {
 	payload.Ciphertext = sp.hold(payload.Ciphertext)
 	return sp.marshalIndent(&Backup{
 		Magic:   backupMagic,
-		Version: backupVersion,
+		Version: form,
 		KDF:     kdf,
 		Check:   check,
 		Payload: payload,
 	})
 }
 
-// OpenBackup decrypts a manifest backup with the password that wrote it. It
-// needs nothing else: the envelope carries its own KDF parameters precisely so
-// that a lost vault is not required to read it.
-func OpenBackup(data []byte, password string) (*Snapshot, error) {
+// parseBackup reads the envelope and refuses what is not one, or is one in a
+// form this build does not know.
+func parseBackup(data []byte) (*Backup, error) {
 	var b Backup
 	if err := json.Unmarshal(data, &b); err != nil {
 		return nil, fmt.Errorf("this does not look like a manifest backup: %w", err)
@@ -221,9 +263,39 @@ func OpenBackup(data []byte, password string) (*Snapshot, error) {
 	if b.Magic != backupMagic {
 		return nil, fmt.Errorf("this does not look like a manifest backup (magic %q)", b.Magic)
 	}
-	if b.Version != backupVersion {
-		return nil, fmt.Errorf("unsupported manifest backup version %d (this build understands %d)",
+	if b.Version < backupVersionPlain || b.Version > backupVersion {
+		return nil, fmt.Errorf("unsupported manifest backup version %d (this build understands up to %d)",
 			b.Version, backupVersion)
+	}
+	return &b, nil
+}
+
+// snapshot opens the payload with the key that sealed it, whichever form it
+// was written in. The caller has already checked the key against Check.
+func (b *Backup) snapshot(key []byte) (*Snapshot, error) {
+	plain, err := open(key, b.Payload)
+	if err != nil {
+		return nil, fmt.Errorf("decrypting the manifest backup: %w", err)
+	}
+	if b.Version == backupVersionCompressed {
+		if plain, err = compress.Decompress(plain); err != nil {
+			return nil, fmt.Errorf("decompressing the manifest backup: %w", err)
+		}
+	}
+	snapshot := &Snapshot{}
+	if err := json.Unmarshal(plain, snapshot); err != nil {
+		return nil, fmt.Errorf("reading the manifest backup: %w", err)
+	}
+	return snapshot, nil
+}
+
+// OpenBackup decrypts a manifest backup with the password that wrote it. It
+// needs nothing else: the envelope carries its own KDF parameters precisely so
+// that a lost vault is not required to read it.
+func OpenBackup(data []byte, password string) (*Snapshot, error) {
+	b, err := parseBackup(data)
+	if err != nil {
+		return nil, err
 	}
 
 	params, salt, err := b.KDF.toArgon2()
@@ -233,14 +305,13 @@ func OpenBackup(data []byte, password string) (*Snapshot, error) {
 	key := crypto.DeriveKey(password, salt, params)
 	defer crypto.ZeroBytes(key)
 
-	plain, err := open(key, b.Check)
-	if err != nil || subtle.ConstantTimeCompare(plain, []byte(backupCheckPlaintext)) != 1 {
+	if !b.opensWith(key) {
 		return nil, ErrWrongPassword
 	}
 
-	snapshot := &Snapshot{}
-	if err := openJSON(key, b.Payload, snapshot); err != nil {
-		return nil, fmt.Errorf("decrypting the manifest backup: %w", err)
+	snapshot, err := b.snapshot(key)
+	if err != nil {
+		return nil, err
 	}
 	if snapshot.Manifest == nil {
 		snapshot.Manifest = newManifest()
@@ -393,7 +464,7 @@ func (v *Vault) snapshotLocked() *Snapshot {
 	sort.Slice(keys, func(i, j int) bool { return keys[i].ID < keys[j].ID })
 
 	return &Snapshot{
-		Version:   backupVersion,
+		Version:   snapshotVersion,
 		CreatedAt: time.Now().UTC(),
 		Policy:    v.store.Policy,
 		DataKey:   base64.StdEncoding.EncodeToString(v.dataKey),
@@ -474,7 +545,7 @@ func (v *Vault) SyncManifestBackup(ctx context.Context, force bool) ([]string, e
 	// snapshotted under the old salt must not be the one that says the
 	// copies are current — see clearBackupForce.
 	kdf := v.store.KDF
-	blob, err := sealBackup(v.snapshotLocked(), kdf, v.vaultKey)
+	blob, err := sealBackup(v.snapshotLocked(), kdf, v.vaultKey, v.indexCopyFormLocked())
 	configs := append([]provider.Config(nil), v.providers...)
 	v.mu.RUnlock()
 
@@ -651,24 +722,17 @@ func (b *Backup) opensWith(key []byte) bool {
 // kit, and the reason an old kit still comes back current — without asking for
 // the old vault password. See §4.3 of docs/design/recovery-kit.md.
 func openBackupWithKey(data, vaultKey []byte) (*Snapshot, error) {
-	var b Backup
-	if err := json.Unmarshal(data, &b); err != nil {
-		return nil, fmt.Errorf("this does not look like a manifest backup: %w", err)
-	}
-	if b.Magic != backupMagic {
-		return nil, fmt.Errorf("this does not look like a manifest backup (magic %q)", b.Magic)
-	}
-	if b.Version != backupVersion {
-		return nil, fmt.Errorf("unsupported manifest backup version %d (this build understands %d)",
-			b.Version, backupVersion)
+	b, err := parseBackup(data)
+	if err != nil {
+		return nil, err
 	}
 	if !b.opensWith(vaultKey) {
 		return nil, ErrWrongPassword
 	}
 
-	snapshot := &Snapshot{}
-	if err := openJSON(vaultKey, b.Payload, snapshot); err != nil {
-		return nil, fmt.Errorf("decrypting the manifest backup: %w", err)
+	snapshot, err := b.snapshot(vaultKey)
+	if err != nil {
+		return nil, err
 	}
 	if snapshot.Manifest == nil {
 		snapshot.Manifest = newManifest()

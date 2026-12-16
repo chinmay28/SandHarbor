@@ -641,7 +641,8 @@ func unionInstances(a, b map[string]*Instance) (map[string]*Instance, bool) {
 }
 
 func sameInstance(a, b *Instance) bool {
-	if a.Name != b.Name || !a.LastSeen.Equal(b.LastSeen) || a.Phone != b.Phone || len(a.Accounts) != len(b.Accounts) {
+	if a.Name != b.Name || !a.LastSeen.Equal(b.LastSeen) || a.Phone != b.Phone ||
+		a.IndexCopy != b.IndexCopy || len(a.Accounts) != len(b.Accounts) {
 		return false
 	}
 	for i := range a.Accounts {
