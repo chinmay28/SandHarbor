@@ -30,6 +30,19 @@ type Tuning struct {
 	// Bytes in flight are about window × 2.5 × chunk size.
 	UploadWindow int `json:"upload_window"`
 
+	// IngestWindow is how many files an import from another machine, or the
+	// unpacking of an archive, stores abreast. A folder of photographs is
+	// thousands of files that each fit in one chunk, and stored one after
+	// another each waits out its own round trips to the clouds with the
+	// machine idle beside it.
+	//
+	// It is a count of files and not of bytes. What the files in hand may
+	// weigh between them is one upload's worth — UploadWindow × ChunkSize —
+	// so a run of small files costs the memory one large file already did,
+	// and a file larger than that is stored with nothing beside it, exactly
+	// as it was before there was a window.
+	IngestWindow int `json:"ingest_window"`
+
 	// ReadAhead is how many chunks a sequential reader fetches ahead of the
 	// one being read, so a download or an export is not one round trip per
 	// chunk. Zero reads one chunk at a time.
@@ -124,6 +137,8 @@ var knobs = []Knob{
 		Hint: "What new uploads are cut into. Larger means fewer objects per file; smaller means a seek fetches less before it can play"},
 	{Name: "upload_window", Label: "Upload window", Unit: UnitCount, Min: 1, Max: 64,
 		Hint: "Chunks encoded and sent at once. About 2.5 × chunk size in memory per chunk in flight"},
+	{Name: "ingest_window", Label: "Files at once", Unit: UnitCount, Min: 1, Max: 64,
+		Hint: "Files an import or an extraction stores abreast. Between them they hold no more than one upload window of bytes, so a large file still goes alone"},
 	{Name: "read_ahead", Label: "Read-ahead", Unit: UnitCount, Min: 0, Max: 32,
 		Hint: "Chunks a download or export fetches ahead of the one being read. One chunk of memory each"},
 	{Name: "chunk_cache_bytes", Label: "Chunk cache", Unit: UnitBytes, Min: 16 * mib, Max: 64 * gib, Step: 16 * mib,
@@ -175,6 +190,8 @@ func (t Tuning) Get(name string) (int64, bool) {
 		return t.ChunkSize, true
 	case "upload_window":
 		return int64(t.UploadWindow), true
+	case "ingest_window":
+		return int64(t.IngestWindow), true
 	case "read_ahead":
 		return int64(t.ReadAhead), true
 	case "chunk_cache_bytes":
@@ -212,6 +229,8 @@ func (t Tuning) Set(name string, value int64) (Tuning, bool) {
 		t.ChunkSize = value
 	case "upload_window":
 		t.UploadWindow = int(value)
+	case "ingest_window":
+		t.IngestWindow = int(value)
 	case "read_ahead":
 		t.ReadAhead = int(value)
 	case "chunk_cache_bytes":
@@ -284,6 +303,14 @@ func joinProblems(problems []string) string {
 		out += p
 	}
 	return out
+}
+
+// IngestBudget is what the files an import or an extraction has in hand may
+// weigh between them: one upload window of chunks. It is derived rather than
+// set, so that raising the number of files at once can never raise what is
+// held in memory — Footprint already counts exactly this much for an upload.
+func (t Tuning) IngestBudget() int64 {
+	return int64(max(t.UploadWindow, 1)) * max(t.ChunkSize, 1)
 }
 
 // Footprint estimates the memory a Tuning commits to at once: one upload at

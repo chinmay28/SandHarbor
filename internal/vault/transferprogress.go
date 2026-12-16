@@ -88,6 +88,8 @@ const (
 type TransferProgress struct {
 	// File is the file being worked on, 1-based, out of Files. Files is what
 	// the plan holds, so it is the whole selection rather than what is left.
+	// An import has several files in hand at once, and File is then the
+	// oldest of them: the one every file before it has finished ahead of.
 	// While the selection is still being walked (StagePlanning) there is no
 	// file yet: File is zero and Files is how many the walk has found so far.
 	File  int `json:"file"`
