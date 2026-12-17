@@ -327,8 +327,19 @@ Three decisions:
 - **Only `ModifiedAt` changes.** `CreatedAt` is when the file landed here, which
   the import's re-fetch guard reads.
 - **The date inside cannot be previewed**, since reading it is the cost. So the
-  name half is a plan the browser shows row by row, and the content half is a
-  batch whose answer says what it found.
+  name half is a plan the browser shows row by row, and the content half is
+  counted afterwards.
+
+`Vault.RunTimeFix` (`timefixrun.go`, job in `time_fix_run.go`,
+`/api/folders/timestamps/run`) carries the plan out on the server. The page used
+to send it a batch to a request, eight files opened to each, and every request
+was a write of the whole index: a hundred thousand photographs was twelve
+thousand writes over hours of reading. The run sets every named date in one
+write, then reads the files a few at a time (`readDates`, the reading half of
+`FixTimesFromContent`) and writes what they said every `timeFlushFor` reads, at
+most about twenty writes. A run stopped or lost forgets at most the reads since
+the last write, and those are settled or read again next time. It waits only on
+filing by date, the one job that reads these dates.
 
 ### Duplicates
 

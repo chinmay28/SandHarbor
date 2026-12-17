@@ -2586,9 +2586,11 @@ class TestFixTimestamps:
         dialog.get_by_role("button", name=re.compile("Show all 1 date")).click()
         expect(dialog.get_by_text(re.compile(r"IMG_20190704_101502\.txt"))).to_be_visible()
 
+        # The run is the server's: the dialog goes as it starts, and the
+        # strip above the file list says what it came to.
         dialog.get_by_role("button", name="Check and fix 2 files").click()
-        app.wait_for_selector("text=2 timestamps fixed.", timeout=60000)
-        app.get_by_role("dialog").get_by_role("button", name="Done").click()
+        expect(app.get_by_role("dialog")).to_have_count(0, timeout=20000)
+        expect(app.get_by_text("2 timestamps in /arrived fixed.")).to_be_visible(timeout=60000)
 
         # The index says what the files said: 2019, both of them, and the one
         # with no date still the day it arrived.
@@ -2607,9 +2609,10 @@ class TestFixTimestamps:
         dialog = self._open_tool(app)
         expect(dialog.get_by_text("1 file", exact=True)).to_have_count(0, timeout=20000)
         dialog.get_by_role("button", name="Check and fix 1 file").click()
-        app.wait_for_selector("text=No timestamp needed changing.", timeout=60000)
-        expect(app.get_by_text("1 already agreed with the date inside.", exact=False)).to_be_visible()
-        app.get_by_role("dialog").get_by_role("button", name="Done").click()
+        expect(app.get_by_role("dialog")).to_have_count(0, timeout=20000)
+        expect(app.get_by_text(
+            "No timestamp in /arrived needed changing. 1 already agreed with its date."
+        )).to_be_visible(timeout=60000)
 
     def test_names_alone_contact_nothing_and_say_so(self, app, tmp_path):
         make_folder(app, "named-only")
@@ -2621,8 +2624,8 @@ class TestFixTimestamps:
         # No photo to open, so no tick to offer and a plain button.
         expect(dialog.get_by_role("checkbox")).to_have_count(0)
         dialog.get_by_role("button", name="Fix 1 file").click()
-        app.wait_for_selector("text=1 timestamp fixed.", timeout=60000)
-        app.get_by_role("dialog").get_by_role("button", name="Done").click()
+        expect(app.get_by_role("dialog")).to_have_count(0, timeout=20000)
+        expect(app.get_by_text("1 timestamp in /named-only fixed.")).to_be_visible(timeout=60000)
 
         app.wait_for_timeout(500)
         dialog = self._open_tool(app)

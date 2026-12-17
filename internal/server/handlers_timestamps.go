@@ -13,10 +13,12 @@ import (
 // "Fix timestamps". See vault/timefix.go for what is read and why.
 //
 // Two endpoints, shaped as the other tidying tools are. The GET plans from the
-// index alone and changes nothing. The POST carries out a batch of that plan,
-// and the browser sends the plan a batch at a time, so a run that stops has
-// corrected exactly the batches that answered and running it again finds only
-// what is left.
+// index alone and changes nothing. The POST carries out a batch of that plan
+// for a caller running it a batch at a time, so a run that stops has corrected
+// exactly the batches that answered and running it again finds only what is
+// left. The page no longer does: it hands the whole plan to the job in
+// time_fix_run.go, which writes the index a bounded number of times however
+// many files it opens.
 
 // maxTimeReads is how many files one request may ask to have opened. Each is a
 // fetch from the accounts, so this is what bounds how long a request is held

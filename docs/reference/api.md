@@ -340,6 +340,7 @@ unlocked vault; **quiet** is a session check that does not count as use;
 | POST · GET · DELETE | `/api/folders/flatten/run` | session | Flatten a folder (server job) · status · stop |
 | POST · GET · DELETE | `/api/folders/prune/run` | session | Remove the empty folders under one (server job) · status · stop |
 | POST | `/api/folders/timestamps` | session | Set modified times, or read them from inside photos and videos |
+| POST · GET · DELETE | `/api/folders/timestamps/run` | session | Fix a folder's timestamps (server job) · status · stop |
 | POST | `/api/folders/zip` | session | Mint a folder zip link |
 | GET | `/zip/{token}/{name}` | ticket | Download the zip |
 | POST | `/api/relocate` | session | Move onto other accounts |
@@ -1155,6 +1156,16 @@ and `undated` files read that carry no date. Only `modified_at` ever changes.
 `offset` is the zone a date with none of its own is read in. `set` takes any
 time, so it is also how a date typed in by hand is applied, to one file or to
 every file in a folder.
+
+`POST /api/folders/timestamps/run?vault=` `{path, deep?, read?, offset?}` carries out the whole plan as a job on
+the server: it plans again from those answers, sets every date a name states in one index write, and with
+`read` opens the `readable` files a few at a time, writing what they say at most about 20 times over the run.
+→ `202`, `200` joining the same fix, or `409 ORGANIZE_BUSY` while a different fix or a filing by date is
+running — a filing plans from these dates, and refuses to start during a fix for the same reason. A folder
+or offset the plan refuses is refused here. `GET` is the job, with `progress` and `result` `{path, deep,
+read, files, done, named, fixed, settled, undated, failed, notes?, current?, stopped?}`; `DELETE` stops it
+after the files being opened, writing what was read. The run holds off the idle lock, and locking the vault
+ends it. Fixing again picks up what is left.
 
 #### GET /zip/{token}/{name}
 

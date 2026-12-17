@@ -1,8 +1,9 @@
-/* What the organizer's three server jobs say for themselves.
+/* What the organizer's server jobs say for themselves.
 
-   Filing a folder by date, flattening one and removing the empty folders under
-   one all run on the server (see api.dateFilingStart, api.flattenStart and
-   api.pruneStart), and two places draw each: the
+   Filing a folder by date, flattening one, removing the empty folders under one
+   and fixing its timestamps all run on the server (see api.dateFilingStart,
+   api.flattenStart, api.pruneStart and api.timeFixStart), and two places draw
+   each: the
    strip above the file list while it goes, and the line it leaves there when
    it lands. Both read the same counts — {path, files, done, moved, unmoved,
    folders, removed, kept, notes, current, stopped} — and the sentences are
@@ -89,6 +90,61 @@ export function pruneOutcomeText(run) {
    folders and removes them in the one write. */
 export function describePrune(elapsed = '') {
   return { label: 'Removing the empty folders…', detail: elapsed, fraction: null }
+}
+
+/* The bar for fixing timestamps: files checked, out of the names set and the
+   files opened, and the folder being read. */
+export function describeTimeFix(at, elapsed = '') {
+  if (!at || !at.files) {
+    return { label: at?.current ? `${capital(at.current)}…` : 'Reading the folder…', detail: elapsed, fraction: null }
+  }
+  const parts = [`${count(at.done)} of ${plural(at.files, 'file')} checked`]
+  if (at.current) parts.push(at.current)
+  if (at.failed > 0) parts.push(`${count(at.failed)} could not be read`)
+  if (elapsed) parts.push(elapsed)
+  return { label: parts.join(' · '), detail: '', fraction: Math.min(1, at.done / at.files) }
+}
+
+/* What fixing timestamps came to: what was fixed, what was found right or
+   carrying no date, what could not be read, and what is left if it stopped. */
+export function timeFixOutcomeText(run) {
+  if (run?.error) {
+    return `Fixing timestamps did not finish: ${run.error}. What it fixed stays fixed — fixing again picks up what is left.`
+  }
+  const r = run?.result
+  if (!r) return 'Fixing timestamps did not finish.'
+
+  const parts = [r.fixed > 0
+    ? `${plural(r.fixed, 'timestamp')} in ${r.path} fixed.`
+    : `No timestamp in ${r.path} needed changing.`]
+  if (r.settled > 0) {
+    parts.push(`${count(r.settled)} already agreed with ${r.settled === 1 ? 'its' : 'their'} date.`)
+  }
+  if (r.undated > 0) {
+    parts.push(`${count(r.undated)} carr${r.undated === 1 ? 'ies' : 'y'} no date inside and ${r.undated === 1 ? 'was' : 'were'} left alone.`)
+  }
+  if (r.failed > 0) {
+    parts.push(`${count(r.failed)} could not be read` + (r.notes?.length ? ` — ${r.notes[0]}.` : '.'))
+  }
+  if (r.stopped) {
+    const left = Math.max(0, r.files - r.done)
+    if (left > 0) parts.push(`Stopped with ${plural(left, 'file')} still to check — fixing again picks up exactly what is left.`)
+  }
+  return parts.join(' ')
+}
+
+/* How the finished line is coloured, and whether the listing needs reading
+   again: only when a date changed. */
+export function timeFixTone(run) {
+  if (run?.error) return 'error'
+  const r = run?.result
+  if (r?.failed > 0) return 'warn'
+  if (r?.stopped) return 'info'
+  return 'success'
+}
+
+export function timeFixChanged(run) {
+  return !!run?.error || (run?.result?.fixed || 0) > 0
 }
 
 function outcome(run, say) {

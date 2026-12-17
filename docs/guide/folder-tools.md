@@ -105,10 +105,9 @@ rename.
 (`GET /api/folders/survey`, or `GET /api/folders/flatten` and
 `GET /api/folders/date-sort` for those two, and `GET /api/folders/timestamps`
 for the timestamps; all walk the index and contact nothing). Filing by date,
-flattening and removing empty folders are then the server's, as above. Fixing
-timestamps runs from its dialog, a batch to a request, so it stays open until it
-is done. Either way a run that stops partway has done exactly what it says and
-names what refused, and running the tool again picks up what is left.
+flattening, removing empty folders and fixing timestamps are then the server's,
+as above. A run that stops partway has done exactly what it says and names what
+refused, and running the tool again picks up what is left.
 
 ## Fixing timestamps
 
@@ -147,6 +146,11 @@ what is loose here, **Everything under it** at the lot.
 - **It is safe to press twice.** A file put right agrees with itself, so a second
   press finds nothing to do, and a run that stopped is finished by pressing it
   again.
+- **It runs on the server.** Pressing the button closes the dialog, and the bar
+  above the file list counts the files checked, with a Stop. Opening a camera
+  roll is about a second a photo, so you can close the page or let the phone
+  sleep. It waits for a filing by date to finish, and a filing waits for it,
+  since filing reads these dates.
 
 Fix the timestamps first, then file by date.
 

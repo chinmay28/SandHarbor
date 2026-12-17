@@ -295,6 +295,73 @@ func (v *Vault) FixTimesFromContent(ctx context.Context, ids []string, opts Time
 	if err != nil {
 		return nil, err
 	}
+	read, err := v.readDates(ctx, ids, loc)
+	if err != nil {
+		return nil, err
+	}
+
+	reading := &TimeReading{Missing: []string{}, Failed: []string{}}
+	var orders []TimeOrder
+	for _, r := range read {
+		switch r.outcome {
+		case dateMissing:
+			reading.Missing = append(reading.Missing, r.id)
+		case dateFailed:
+			reading.Failed = append(reading.Failed, fmt.Sprintf("%s: %s", r.path, r.err))
+		case dateUndated:
+			reading.Undated++
+		case dateSettled:
+			reading.Settled++
+		case dateOff:
+			orders = append(orders, r.order)
+		}
+	}
+
+	report, err := v.SetTimes(orders)
+	if err != nil {
+		return nil, err
+	}
+	// A file deleted between being read and being written, or one named twice
+	// in the batch, is corrected once or not at all; either way it is settled.
+	reading.Fixed = report.Fixed
+	reading.Settled += len(orders) - report.Fixed - len(report.Missing)
+	reading.Missing = append(reading.Missing, report.Missing...)
+	return reading, nil
+}
+
+// dateOutcome is what reading one file's date came to.
+type dateOutcome int
+
+const (
+	// dateOff: the date inside is more than a day from the stored one, and
+	// order is the correction.
+	dateOff dateOutcome = iota
+	// dateSettled: the stored date already agrees with the one inside.
+	dateSettled
+	// dateUndated: the file carries no date worth having.
+	dateUndated
+	// dateMissing: the ID names no file.
+	dateMissing
+	// dateFailed: the file could not be read back; err says why.
+	dateFailed
+)
+
+// dateRead is one file's answer from readDates.
+type dateRead struct {
+	id      string
+	path    string
+	outcome dateOutcome
+	order   TimeOrder
+	err     error
+}
+
+// readDates opens each of a batch of files, a few at a time, and says what the
+// date inside each came to against the one stored. It writes nothing: the
+// corrections are the dateOff answers' orders, for SetTimes. A file that cannot
+// be read is a dateFailed answer — including one cut short by ctx, whose err is
+// then ctx's — and an ID naming nothing is dateMissing. The error is the
+// vault's own: locked.
+func (v *Vault) readDates(ctx context.Context, ids []string, loc *time.Location) ([]dateRead, error) {
 	if !v.Unlocked() {
 		return nil, ErrLocked
 	}
@@ -332,36 +399,30 @@ func (v *Vault) FixTimesFromContent(ctx context.Context, ids []string, opts Time
 	}
 	wg.Wait()
 
-	reading := &TimeReading{Missing: []string{}, Failed: []string{}}
+	out := make([]dateRead, len(ids))
 	now := time.Now()
-	var orders []TimeOrder
 	for i, a := range answers {
+		r := dateRead{id: ids[i]}
+		if a.entry != nil {
+			r.path = a.entry.Path()
+		}
 		switch {
 		case a.missing:
-			reading.Missing = append(reading.Missing, ids[i])
+			r.outcome = dateMissing
 		case errors.Is(a.err, ErrLocked):
 			return nil, ErrLocked
 		case a.err != nil:
-			reading.Failed = append(reading.Failed, fmt.Sprintf("%s: %s", a.entry.Path(), a.err))
+			r.outcome, r.err = dateFailed, a.err
 		case !a.found || !filedate.Plausible(a.stamp.At, now):
-			reading.Undated++
+			r.outcome = dateUndated
 		case !filedate.Off(a.entry.ModifiedAt, a.stamp):
-			reading.Settled++
+			r.outcome = dateSettled
 		default:
-			orders = append(orders, TimeOrder{ID: ids[i], Modified: a.stamp.At})
+			r.outcome, r.order = dateOff, TimeOrder{ID: ids[i], Modified: a.stamp.At}
 		}
+		out[i] = r
 	}
-
-	report, err := v.SetTimes(orders)
-	if err != nil {
-		return nil, err
-	}
-	// A file deleted between being read and being written, or one named twice
-	// in the batch, is corrected once or not at all; either way it is settled.
-	reading.Fixed = report.Fixed
-	reading.Settled += len(orders) - report.Fixed - len(report.Missing)
-	reading.Missing = append(reading.Missing, report.Missing...)
-	return reading, nil
+	return out, nil
 }
 
 // dateInside opens one stored file and reads the date it carries.

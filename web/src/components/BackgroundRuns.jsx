@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { COLORS, FONT, formatBytes } from '../theme'
-import { useDateFiling, useFilmScan, useFlattening, usePruning, useLostRestore, useMkvConvert, useOrphanSweep, useReattach, useThumbMaking } from '../hooks'
+import { useDateFiling, useFilmScan, useFlattening, usePruning, useTimeFixing, useLostRestore, useMkvConvert, useOrphanSweep, useReattach, useThumbMaking } from '../hooks'
 import { api } from '../api'
 import { isRunClaimed } from '../runClaims'
 import { Banner, Button, Spinner } from './ui'
@@ -11,15 +11,16 @@ import { describeThumbMaking, thumbOutcomeText } from './ThumbBackfill'
 import { describeMkv, mkvOutcomeText } from './ConvertDisc'
 import {
   dateFilingOutcomeText, describeOrganizeRun, describePrune, flattenOutcomeText, organizeRunChanged,
-  organizeRunTone, pruneOutcomeText,
+  organizeRunTone, pruneOutcomeText, describeTimeFix, timeFixOutcomeText, timeFixTone, timeFixChanged,
 } from '../organizeRuns'
 
 /* The housekeeping that carries on after its dialog is closed, drawn above
    the file list — and what each run came to, until that is dismissed.
 
    Putting mislaid parts back, erasing abandoned ones, remaking lost ones,
-   looking a folder's films up, and filing a folder by date, flattening it or
-   removing the empty folders under it all run on the server (see useServerJob), so closing their dialog, or the page, stops
+   looking a folder's films up, and filing a folder by date, flattening it,
+   removing the empty folders under it or fixing its timestamps all run on the
+   server (see useServerJob), so closing their dialog, or the page, stops
    nothing. This is where they show from then on: a bar while they go, and a
    line saying what they did once they land, on this page or the next one
    opened while they are still going. A run a dialog is still drawing is left
@@ -140,6 +141,22 @@ export default function BackgroundRuns({ mobile, onChanged }) {
         outcome={pruneOutcomeText}
         tone={organizeRunTone}
         changed={organizeRunChanged}
+        mobile={mobile}
+        onChanged={onChanged}
+      />
+      <JobStrip
+        kind="time-fix"
+        useJob={useTimeFixing}
+        title={(status) => `Fixing the timestamps in ${status.progress?.path || 'a folder'}`}
+        describe={(status, elapsed) => describeTimeFix(status.progress, elapsed)}
+        outcome={timeFixOutcomeText}
+        tone={timeFixTone}
+        /* The dates change as each handful is written, not all at the end. */
+        progressKey={(status) => status.progress?.fixed || 0}
+        changed={timeFixChanged}
+        action={() => (
+          <Button size="sm" variant="ghost" onClick={() => { api.timeFixStop().catch(() => {}) }}>Stop</Button>
+        )}
         mobile={mobile}
         onChanged={onChanged}
       />

@@ -1,9 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { COLORS, FONT, formatBytes, formatDate, formatDay } from '../theme'
 import { api } from '../api'
-import { useDateFiling, useFlattening, useIsMobile, usePruning } from '../hooks'
+import { useDateFiling, useFlattening, useIsMobile, usePruning, useTimeFixing } from '../hooks'
 import { ActionSheet, Banner, Button, IconButton, Modal, Spinner } from './ui'
-import { BulkDelete, Meter, useRun } from './BulkActions'
+import { BulkDelete } from './BulkActions'
 import { DuplicatesTool } from './Duplicates'
 import { AutomationSettings, describeCadence } from './FolderAutomation'
 import { FolderRepos } from './FolderRepos'
@@ -488,7 +488,7 @@ function Flatten({ path, vault, onClose }) {
   const [plan, setPlan] = useState(null)
   const [stale, setStale] = useState(false)
   const [error, setError] = useState(null)
-  const organizing = useOrganizing()
+  const organizing = useOrganizing('flatten')
   const [starting, setStarting] = useState(false)
 
   useEffect(() => {
@@ -643,24 +643,38 @@ function Flatten({ path, vault, onClose }) {
   )
 }
 
-/* Filing by date, flattening and removing empty folders, the three runs that
-   rearrange a whole tree, of which the server takes one at a time — and the
-   one going may not be this dialog's: a run somebody started and closed the
-   dialog on is still going. `busy` is the run in the way, if there is one:
-   {path, what}. */
-function useOrganizing() {
-  const dateFiling = useDateFiling()
-  const flatten = useFlattening()
-  const prune = usePruning()
-  let busy = null
-  if (dateFiling.status?.running) {
-    busy = { path: dateFiling.status.progress?.path || '', what: 'filed by date' }
-  } else if (flatten.status?.running) {
-    busy = { path: flatten.status.progress?.path || '', what: 'flattened' }
-  } else if (prune.status?.running) {
-    busy = { path: prune.status.progress?.path || '', what: 'cleared of empty folders' }
+/* The organizer's server jobs, and which of them stand in each other's way.
+   Filing by date, flattening and removing empty folders rearrange a whole
+   tree, so the server takes one of them at a time; fixing timestamps changes
+   only dates, so it waits only on filing by date, which plans from them. The
+   run in the way may not be this dialog's: a run somebody started and closed
+   the dialog on is still going. `busy` is that run, if there is one, for the
+   tool asking: {path, what}. */
+const BLOCKED_BY = {
+  bydate: ['dateFiling', 'flatten', 'prune', 'timeFix'],
+  flatten: ['dateFiling', 'flatten', 'prune'],
+  prune: ['dateFiling', 'flatten', 'prune'],
+  times: ['timeFix', 'dateFiling'],
+}
+const BEING = {
+  dateFiling: 'filed by date',
+  flatten: 'flattened',
+  prune: 'cleared of empty folders',
+  timeFix: 'checked for timestamps',
+}
+
+function useOrganizing(tool) {
+  const jobs = {
+    dateFiling: useDateFiling(),
+    flatten: useFlattening(),
+    prune: usePruning(),
+    timeFix: useTimeFixing(),
   }
-  return { dateFiling, flatten, prune, busy }
+  const blocking = BLOCKED_BY[tool].find((kind) => jobs[kind].status?.running)
+  const busy = blocking
+    ? { path: jobs[blocking].status.progress?.path || '', what: BEING[blocking] }
+    : null
+  return { ...jobs, busy }
 }
 
 /* Under a run's button: where it runs, or what it is waiting for. `after` is
@@ -901,7 +915,7 @@ function ByDate({ path, vault, onClose }) {
   const [showing, setShowing] = useState(false)
   const [plan, setPlan] = useState(null)
   const [error, setError] = useState(null)
-  const organizing = useOrganizing()
+  const organizing = useOrganizing('bydate')
   const [starting, setStarting] = useState(false)
 
   /* Asked again whenever either choice changes, because either changes the
@@ -1157,15 +1171,18 @@ function Calendar({ folders }) {
    what makes it safe to press twice: a file put right agrees with itself, so
    the second press finds it settled.
 
-   The run is batches over one endpoint: a few hundred names to a request, a
-   handful of files to open to a request, each answering with what it did. */
+   The run is the server's, as the other tools' are: opening a camera roll a
+   file at a time is hours, and no dialog should have to be held open for it.
+   Pressing the button hands over the plan's own questions and closes; the
+   strip above the file list carries it from there, with a Stop. */
 function FixTimes({ path, vault, onClose, onDone }) {
   const [deep, setDeep] = useState(false)
   const [inside, setInside] = useState(true)
   const [showing, setShowing] = useState(false)
   const [plan, setPlan] = useState(null)
   const [error, setError] = useState(null)
-  const [started, setStarted] = useState(null)
+  const organizing = useOrganizing('times')
+  const [starting, setStarting] = useState(false)
   /* The way out when what can be read is wrong, or there is nothing to read:
      one date, typed in, for every file. See SetDate.jsx. */
   const [typing, setTyping] = useState(false)
@@ -1182,12 +1199,6 @@ function FixTimes({ path, vault, onClose, onDone }) {
 
   if (typing) {
     return <SetDateDialog kind="folder" path={path} vault={vault} onClose={onClose} onDone={onDone} />
-  }
-
-  if (started) {
-    return (
-      <TimeRun title={TITLES.times} subtitle={path} steps={started} onClose={onClose} onDone={onDone} />
-    )
   }
 
   const here = path === '/' ? 'The root of the vault' : path
@@ -1208,6 +1219,13 @@ function FixTimes({ path, vault, onClose, onDone }) {
   const total = named + (reading ? openable : 0)
   const files = (n) => `${n} file${n === 1 ? '' : 's'}`
   const shots = openable === 1 ? '1 photo or video' : `${openable} photos and videos`
+
+  const begin = async () => {
+    setStarting(true)
+    const began = await organizing.timeFix.start(path, { deep, read: reading, vault })
+    if (began) onClose()
+    else setStarting(false)
+  }
 
   return (
     <Modal title={TITLES.times} subtitle={here} onClose={onClose} width={480}>
@@ -1256,15 +1274,22 @@ function FixTimes({ path, vault, onClose, onDone }) {
             />
           )}
 
+          {organizing.timeFix.error && <Banner tone="error">{organizing.timeFix.error}</Banner>}
+          {total > 0 && (
+            <RunsOnServer
+              busy={organizing.busy}
+              path={path}
+              after="whatever it has fixed when it stops stays fixed"
+            />
+          )}
+
           <Actions>
-            <Button
-              variant="primary"
-              disabled={total === 0}
-              onClick={() => setStarted(timeSteps(plan, reading))}
-            >
-              {reading ? `Check and fix ${files(total)}` : `Fix ${files(total)}`}
-            </Button>
-            <Button variant="ghost" onClick={onClose}>Cancel</Button>
+            {!organizing.busy && (
+              <Button variant="primary" disabled={total === 0 || starting} onClick={begin}>
+                {reading ? `Check and fix ${files(total)}` : `Fix ${files(total)}`}
+              </Button>
+            )}
+            <Button variant="ghost" onClick={onClose}>{organizing.busy ? 'Close' : 'Cancel'}</Button>
           </Actions>
         </>
       )}
@@ -1312,116 +1337,6 @@ function describeUntimed(plan) {
   return parts.join(', and ')
 }
 
-/* How many names go in one request, and how many files are opened in one. The
-   first is an index write whatever its size. The second is a fetch per file,
-   so a batch is small enough that the bar keeps moving and a stall costs
-   little. */
-const TIMES_PER_REQUEST = 200
-const READS_PER_REQUEST = 8
-
-/* The plan in the pieces it is sent in: the names first, since they are
-   certain and instant, then the files to open. */
-function timeSteps(plan, reading) {
-  const steps = []
-  for (let i = 0; i < plan.fixes.length; i += TIMES_PER_REQUEST) {
-    const rows = plan.fixes.slice(i, i + TIMES_PER_REQUEST)
-    steps.push({
-      set: rows.map((fix) => ({ id: fix.id, modified: fix.to })),
-      read: [],
-      span: rows.length,
-      label: rows[0].name,
-      name: rows.length > 1 ? `${rows.length} files` : rows[0].name,
-    })
-  }
-  const opened = reading ? plan.readable : []
-  for (let i = 0; i < opened.length; i += READS_PER_REQUEST) {
-    const rows = opened.slice(i, i + READS_PER_REQUEST)
-    steps.push({
-      set: [],
-      read: rows.map((file) => file.id),
-      span: rows.length,
-      label: rows[0].name,
-      name: rows.length > 1 ? `${rows.length} files` : rows[0].name,
-    })
-  }
-  return steps
-}
-
-/* The run, and what it came to. Counted from the answers rather than from the
-   steps, because a batch that lands can still hold a file that could not be
-   read, and a file opened and found right is not a file fixed. */
-function TimeRun({ title, subtitle, steps, onClose, onDone }) {
-  const tally = useRef({ fixed: 0, settled: 0, undated: 0, failed: [] })
-  const total = useMemo(() => steps.reduce((sum, step) => sum + step.span, 0), [steps])
-
-  const run = useRun(steps, async (step) => {
-    const resp = await api.fixTimes({ set: step.set, read: step.read })
-    const t = tally.current
-    t.fixed += resp?.fixed || 0
-    t.settled += resp?.settled || 0
-    t.undated += resp?.undated || 0
-    t.failed.push(...(resp?.failed || []))
-    const gone = (resp?.missing || []).length
-    if (gone > 0) t.failed.push(`${gone} file${gone === 1 ? ' is' : 's are'} no longer in the vault`)
-    return null
-  }, onDone)
-
-  const began = useRef(false)
-  useEffect(() => {
-    if (began.current) return
-    began.current = true
-    run.start()
-    // Taken once when the dialog mounts, as the other runs are.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  const reached = steps.slice(0, Math.max(0, run.at)).reduce((sum, step) => sum + step.span, 0)
-  const step = steps[Math.max(0, run.at)]
-  const t = tally.current
-  const lines = run.done ? [...run.done.failures, ...t.failed] : []
-
-  return (
-    <Modal title={title} subtitle={subtitle} onClose={run.done ? onClose : undefined} width={480}>
-      {run.done ? (
-        <>
-          <Banner tone={lines.length > 0 ? 'warn' : 'success'}>
-            {t.fixed === 0
-              ? 'No timestamp needed changing.'
-              : `${t.fixed} timestamp${t.fixed === 1 ? '' : 's'} fixed.`}
-            {t.settled > 0 && ` ${t.settled} already agreed with the date inside.`}
-            {t.undated > 0 && ` ${t.undated} carr${t.undated === 1 ? 'ies' : 'y'} no date inside and ${t.undated === 1 ? 'was' : 'were'} left alone.`}
-            {lines.length > 0 && ' The rest are untouched — fixing again picks up exactly what is left.'}
-          </Banner>
-          {lines.length > 0 && (
-            <div style={{ maxHeight: '180px', overflowY: 'auto', marginBottom: '4px' }}>
-              <Banner tone="error">{lines.map((line, i) => <div key={i}>{line}</div>)}</Banner>
-            </div>
-          )}
-          <Actions>
-            <Button variant="primary" onClick={onClose}>Done</Button>
-          </Actions>
-        </>
-      ) : (
-        <>
-          <Meter
-            count={Math.min(total, reached + 1)}
-            total={total}
-            verb={step?.read.length ? 'Reading' : 'Fixing'}
-            label={step?.label}
-          />
-          <p style={{
-            margin: 0, fontFamily: FONT.sans, fontSize: '11.5px',
-            color: COLORS.textMuted, lineHeight: 1.6,
-          }}>
-            Only each file's modified date changes. Each batch is whole once
-            it answers, so nothing is left half done.
-          </p>
-        </>
-      )}
-    </Modal>
-  )
-}
-
 /* --- Empty folders ---------------------------------------------------- */
 
 /* The folders holding nothing at all.
@@ -1440,7 +1355,7 @@ function TimeRun({ title, subtitle, steps, onClose, onDone }) {
    of them for what a phone's camera folders leave behind. So the button
    hands over the folder and closes, as filing by date and flattening do. */
 function PruneEmpty({ survey, vault, onClose }) {
-  const organizing = useOrganizing()
+  const organizing = useOrganizing('prune')
   const [starting, setStarting] = useState(false)
 
   const base = survey.path

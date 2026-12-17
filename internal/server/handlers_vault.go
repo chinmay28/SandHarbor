@@ -259,6 +259,7 @@ func (s *Server) handleVaultLock(w http.ResponseWriter, r *http.Request) {
 	s.dateFiles.stopAll()
 	s.flattens.stopAll()
 	s.prunes.stopAll()
+	s.timeFixes.stopAll()
 	s.checks.stopAll()
 	s.repairs.stopAll()
 	s.checksums.stopAll()

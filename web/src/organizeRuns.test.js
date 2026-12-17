@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   dateFilingOutcomeText, describeOrganizeRun, describePrune, flattenOutcomeText, organizeRunChanged,
-  organizeRunTone, pruneOutcomeText,
+  organizeRunTone, pruneOutcomeText, describeTimeFix, timeFixOutcomeText, timeFixTone, timeFixChanged,
 } from './organizeRuns.js'
 
 test('a run with no plan yet says it is reading, on a bar with no end', () => {
@@ -155,4 +155,37 @@ test('a prune that failed says nothing was removed', () => {
 
 test('the prune bar has no end to fill', () => {
   assert.deepEqual(describePrune('2s'), { label: 'Removing the empty folders…', detail: '2s', fraction: null })
+})
+
+test('a time fix going counts the files checked and names the folder being read', () => {
+  const { label, fraction } = describeTimeFix({ files: 40, done: 10, fixed: 6, current: '2019' }, '1m')
+  assert.equal(label, '10 of 40 files checked · 2019 · 1m')
+  assert.equal(fraction, 0.25)
+  assert.equal(describeTimeFix({ files: 0, current: 'setting the dates the names state' }).label,
+    'Setting the dates the names state…')
+})
+
+test('a finished time fix says what it fixed and what it left', () => {
+  const run = { result: { path: '/roll', files: 5, done: 5, fixed: 3, settled: 1, undated: 1 } }
+  assert.equal(timeFixOutcomeText(run),
+    '3 timestamps in /roll fixed. 1 already agreed with its date. 1 carries no date inside and was left alone.')
+  assert.equal(timeFixTone(run), 'success')
+  assert.equal(timeFixChanged(run), true)
+})
+
+test('a time fix that changed nothing says so and leaves the listing alone', () => {
+  const run = { result: { path: '/roll', files: 2, done: 2, fixed: 0, settled: 2 } }
+  assert.equal(timeFixOutcomeText(run), 'No timestamp in /roll needed changing. 2 already agreed with their date.')
+  assert.equal(timeFixChanged(run), false)
+})
+
+test('a time fix names what it could not read, and a stopped one what is left', () => {
+  const failed = { result: { path: '/r', files: 3, done: 3, fixed: 2, failed: 1, notes: ['/r/a.mp4: gone'] } }
+  assert.equal(timeFixOutcomeText(failed), '2 timestamps in /r fixed. 1 could not be read — /r/a.mp4: gone.')
+  assert.equal(timeFixTone(failed), 'warn')
+
+  const stopped = { result: { path: '/r', files: 10, done: 4, fixed: 4, stopped: true } }
+  assert.equal(timeFixOutcomeText(stopped),
+    '4 timestamps in /r fixed. Stopped with 6 files still to check — fixing again picks up exactly what is left.')
+  assert.equal(timeFixTone(stopped), 'info')
 })

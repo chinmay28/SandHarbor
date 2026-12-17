@@ -818,11 +818,25 @@ export const api = {
     request(`/api/folders/timestamps?path=${encodeURIComponent(path)}`
       + `${deep ? '&deep=1' : ''}&offset=${offset}${vaultParam(vault)}`),
 
-  /* One batch of that plan. `set` is rows of `fixes` as {id, modified}; `read`
-     is IDs from `readable`, which the server opens — the first part of each,
-     from its clouds — and corrects where the date inside is more than a day
-     from the one stored. Resolves {fixed, settled, undated, missing, failed}.
-     Only a file's modified time changes. */
+  /* That plan, carried out as a job on the server, made again there from the
+     same questions: every date a name states set at once, then with `read`
+     the pictures and videos opened — the first part of each, from its clouds
+     — and corrected where the date inside is more than a day from the one
+     stored, written a few times over the run rather than per batch. The page
+     can be closed; a camera roll is hours of reading. Status is {progress,
+     result} of {path, deep, read, files, done, named, fixed, settled,
+     undated, failed, notes, current, stopped}; stop ends it after the files
+     being opened, writing what was read. Refused with ORGANIZE_BUSY while a
+     filing by date runs, since that plans from these dates. Only a file's
+     modified time changes. */
+  timeFixStart: (path, { deep = false, read = false, offset = -new Date().getTimezoneOffset(), vault = '' } = {}) =>
+    request(`/api/folders/timestamps/run${vault ? `?vault=${encodeURIComponent(vault)}` : ''}`,
+      { method: 'POST', body: { path, deep, read, offset } }),
+  timeFixStatus: () => request('/api/folders/timestamps/run'),
+  timeFixStop: () => request('/api/folders/timestamps/run', { method: 'DELETE' }),
+  /* Times set outright, in one request: `set` is {id, modified} a row, as
+     "Set a date myself" sends them (SetDate.jsx), and `read` IDs to open as
+     above, at most 32. Resolves {fixed, settled, undated, missing, failed}. */
   fixTimes: ({ set = [], read = [], offset = -new Date().getTimezoneOffset() } = {}) =>
     request('/api/folders/timestamps', { method: 'POST', body: { set, read, offset } }),
 
