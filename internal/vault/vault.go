@@ -2380,6 +2380,12 @@ type Listing struct {
 	// never from a cloud, so it costs the listing nothing. Absent on a vault
 	// that runs on one machine. See reach.go.
 	Unreachable map[string]Reach `json:"unreachable,omitempty"`
+
+	// Page is set when only part of the folder's files were asked for: where
+	// this part starts, and what the folder holds as a whole. Files then
+	// carries that part alone, and Folders and what is said about them come
+	// with the first page only. See ListPage.
+	Page *ListingPage `json:"page,omitempty"`
 }
 
 // List returns the contents of a folder in one of the vaults inside the file.
@@ -2389,6 +2395,19 @@ type Listing struct {
 // filtering to get wrong and no path in one that can shadow a path in the
 // other.
 func (v *Vault) List(scope Scope, dir string) (*Listing, error) {
+	return v.ListPage(scope, dir, ListOptions{})
+}
+
+// ListPage is List for a part of a folder's files: the ones opts cuts from it,
+// in the order it names (see listpage.go). The folders are only sent with the
+// first page — they are the top of the listing, and every later page is more
+// of the files below them — and everything a listing says per file is said
+// for the files on the page and no others. The zero ListOptions is List.
+func (v *Vault) ListPage(scope Scope, dir string, opts ListOptions) (*Listing, error) {
+	if err := opts.Validate(); err != nil {
+		return nil, err
+	}
+
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 
@@ -2402,10 +2421,32 @@ func (v *Vault) List(scope Scope, dir string) (*Listing, error) {
 		return nil, fmt.Errorf("no such folder: %s", dir)
 	}
 
-	folders, files := m.Children(dir)
+	folders, all := m.Children(dir)
 	active, err := v.dataKeyIDForLocked(scope)
 	if err != nil {
 		return nil, err
+	}
+
+	files := all
+	var page *ListingPage
+	if opts.Paged() {
+		files = pageFiles(all, opts)
+		bytes, clouds := folderTotals(all)
+		sortKey := opts.Sort
+		if sortKey == "" {
+			sortKey = SortByName
+		}
+		page = &ListingPage{
+			Offset: opts.Offset, Total: len(all), Bytes: bytes, Clouds: clouds,
+			Sort: sortKey, Desc: opts.Desc,
+		}
+		if opts.Offset > 0 {
+			// A later page is more files under folders already sent.
+			folders = nil
+		}
+	} else if opts.Sort != "" || opts.Desc {
+		// The whole folder in an order other than the index's own.
+		files = pageFiles(all, opts)
 	}
 	// Always hand back arrays rather than nil, so JSON consumers never have to
 	// distinguish "empty folder" from "null".
@@ -2435,6 +2476,7 @@ func (v *Vault) List(scope Scope, dir string) (*Listing, error) {
 	return &Listing{
 		Path:         dir,
 		Parent:       parent,
+		Page:         page,
 		Folders:      folders,
 		Files:        append([]*Entry{}, files...),
 		Thumbs:       thumbs,
@@ -2444,9 +2486,14 @@ func (v *Vault) List(scope Scope, dir string) (*Listing, error) {
 		FolderArt:    v.folderArtForLocked(m, paths),
 		Repos:        countReposUnder(m, dir),
 		TrackedRepos: trackedIDs(m, files),
-		PreviousKey:  previousKeyUnder(m, active, dir, folders),
-		Replicate:    replicateForListing(scope, m, dir),
-		Unreachable:  v.outOfReachLocked(scope, files),
+		PreviousKey: func() map[string]int {
+			if len(folders) == 0 {
+				return nil
+			}
+			return previousKeyUnder(m, active, dir, folders)
+		}(),
+		Replicate:   replicateForListing(scope, m, dir),
+		Unreachable: v.outOfReachLocked(scope, files),
 		ReplicatedFolders: func() map[string]bool {
 			if scope != MainScope {
 				return nil

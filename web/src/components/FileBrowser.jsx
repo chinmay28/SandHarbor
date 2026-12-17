@@ -6,6 +6,7 @@ import { ActionSheet, Banner, Button, Empty, Modal, Spinner } from './ui'
 import { UploadDestination, RelocateClouds } from './CloudSelect'
 import { makeThumbnails } from '../thumbs'
 import { useScreenAwake } from '../hooks'
+import { folderTotals, isPartial } from '../paging'
 import {
   batchBytes, batchPicks, describeFailure, goesInPieces, describePicks, describeRetimes, describeSkips, emptyDirs,
   picksFromDrop, picksFromInput, totalBytes,
@@ -33,7 +34,7 @@ const SEARCH_DEBOUNCE_MS = 180
 const TILE_MIN_PX = { mobile: 108, desktop: 132 }
 
 export default function FileBrowser({
-  nav, listing, loading, error, providers, defaultAccounts, defaultScheme, mobile,
+  nav, listing, loading, loadingMore = false, onLoadMore, viewPrefs, error, providers, defaultAccounts, defaultScheme, mobile,
   subVaults = [], shownSubVaults = [], onOpenSubVault, pendingRekey = 0,
   onRefresh, onPreview, onInspect, onFilm, onError,
 }) {
@@ -50,7 +51,10 @@ export default function FileBrowser({
   const [results, setResults] = useState(null)
   const [searching, setSearching] = useState(false)
   const [searchError, setSearchError] = useState(null)
-  const [prefs, view] = useViewPrefs()
+  /* The order comes from the app when it lists by pages — the server cuts
+     them in it — and is kept here otherwise. */
+  const ownPrefs = useViewPrefs()
+  const [prefs, view] = viewPrefs || ownPrefs
   const [selecting, setSelecting] = useState(false)
   const [selected, setSelected] = useState(() => new Set())
   const [bulk, setBulk] = useState(null)
@@ -185,7 +189,10 @@ export default function FileBrowser({
         path: joinPath(path, name),
         art: art[joinPath(path, name)],
       })),
-      ...sortFiles(listing?.files, prefs).map((file) => ({
+      /* A folder still arriving is in the order its pages were cut in; it
+         is listed again from the top when that order changes. One that is
+         all here is sorted here, without a round trip. */
+      ...(isPartial(listing) ? (listing.files || []) : sortFiles(listing?.files, prefs)).map((file) => ({
         kind: 'file', key: `file:${file.id}`, name: file.name, file,
       })),
     ]
@@ -203,30 +210,24 @@ export default function FileBrowser({
      Null until the listing arrives, so the line is blank for that moment
      rather than reading a zero that is about to be wrong. */
   const stats = useMemo(() => {
-    if (!listing) return null
-
-    const folders = listing.folders?.length || 0
-    const files = listing.files || []
-    const bytes = files.reduce((total, file) => total + (file.size || 0), 0)
-    const clouds = new Set()
-    for (const file of files) {
-      for (const shard of file.shards || []) {
-        if (shard.provider_id) clouds.add(shard.provider_id)
-      }
-    }
+    /* A large folder arrives a page at a time, so the totals are the
+       server's — counted over every file, not the ones that have arrived. */
+    const totals = folderTotals(listing)
+    if (!totals) return null
+    const { folders, files: fileCount, bytes } = totals
 
     /* What is worth a line here is what the listing underneath cannot say for
        itself. Folders are countable at a glance in the rows below, so they are
        named only when they are all there is; what a row cannot tell you is how
        much this folder comes to and how far it is spread — and on a 390px
        screen a fourth number is a fourth number that gets cut off. */
-    const counted = files.length > 0
-      ? [`${files.length} file${files.length === 1 ? '' : 's'}`, formatBytes(bytes)]
+    const counted = fileCount > 0
+      ? [`${fileCount} file${fileCount === 1 ? '' : 's'}`, formatBytes(bytes)]
       : folders > 0 ? [`${folders} folder${folders === 1 ? '' : 's'}`] : []
 
     return {
       summary: counted.length ? counted.join(' · ') : 'Empty',
-      clouds: clouds.size,
+      clouds: totals.clouds,
     }
   }, [listing])
 
@@ -632,6 +633,9 @@ export default function FileBrowser({
        do: what a row's menu needs to say "replicate" or "stop". */
     replicate: listing?.replicate,
     replicatedFolders: listing?.replicated_folders,
+    /* Some of the folder is still to arrive, so "everything here" is
+       everything shown, and the tick that picks it says so. */
+    partial: !searchTerm && isPartial(listing),
     entries,
     thumbs,
     tracked,
@@ -932,7 +936,18 @@ export default function FileBrowser({
             )}
           </Empty>
         ) : (
-          <EntryList {...listProps} onSelectAll={selectAll} onSelectNone={() => setSelected(new Set())} />
+          <>
+            <EntryList {...listProps} onSelectAll={selectAll} onSelectNone={() => setSelected(new Set())} />
+            {isPartial(listing) && (
+              <MoreRows
+                loaded={listing.files.length}
+                total={listing.page.total}
+                loading={loadingMore}
+                mobile={mobile}
+                onMore={onLoadMore}
+              />
+            )}
+          </>
         )}
       </div>
 
@@ -1181,6 +1196,61 @@ function SearchResults({ term, results, searching, error, path, scoped, mobile, 
   )
 }
 
+/* The end of what has arrived of a large folder, and the trigger for the
+   next page.
+
+   The trigger is an invisible line well above the end of the rows, so the
+   next page is asked for while there is still a screen or two to scroll
+   through and arrives before it is needed. Watched rather than measured on
+   every scroll event, and watched afresh after each page: a page that still
+   leaves the line in view — a tall screen, a short page — asks for the next
+   one straight away, until the screen is full. The button is for whatever
+   the watching cannot do: an old WebView, or somebody who would rather ask. */
+const PREFETCH_PX = 1600
+
+function MoreRows({ loaded, total, loading, mobile, onMore }) {
+  const trigger = useRef(null)
+  // The foot of the rows too: on a page shorter than the head start, the
+  // line above it is above the rows altogether.
+  const foot = useRef(null)
+
+  useEffect(() => {
+    const lines = [trigger.current, foot.current].filter(Boolean)
+    if (!lines.length || loading || typeof IntersectionObserver === 'undefined') return undefined
+    const watcher = new IntersectionObserver((seen) => {
+      if (seen.some((entry) => entry.isIntersecting)) onMore?.()
+    })
+    lines.forEach((el) => watcher.observe(el))
+    return () => watcher.disconnect()
+  }, [loaded, loading, onMore])
+
+  return (
+    <div style={{ position: 'relative' }}>
+      <div
+        ref={trigger}
+        aria-hidden="true"
+        style={{ position: 'absolute', top: `-${PREFETCH_PX}px`, left: 0, width: '1px', height: '1px' }}
+      />
+      <div ref={foot} style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: '12px',
+        padding: mobile ? '14px 10px' : '16px',
+        fontFamily: FONT.mono,
+        fontSize: '11px',
+        color: COLORS.textMuted,
+      }}>
+        {loading ? <Spinner size={12} /> : null}
+        <span>{loaded.toLocaleString()} of {total.toLocaleString()} files</span>
+        {!loading && (
+          <Button variant="ghost" size="sm" onClick={() => onMore?.()}>Show more</Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
 /* Whether this listing is being read as films — which decides the shape of a
    tile and the width of a row's controls.
 
@@ -1214,7 +1284,7 @@ function EntryList(props) {
 
 function EntryTable({
   entries, thumbs, tracked, movies, films, mobile, providers, selecting, selected,
-  onToggle, onSelectAll, onSelectNone,
+  onToggle, onSelectAll, onSelectNone, partial = false,
   onNavigate, onPreview, onInspect, onFilm, onRefresh, onError,
   vault, subVaults, previousKey, replicate, replicatedFolders, unreachable,
 }) {
@@ -1252,12 +1322,14 @@ function EntryTable({
             <SelectBox
               mobile={mobile}
               checked={all}
-              label={all ? 'Select none' : 'Select everything here'}
+              label={all ? 'Select none' : partial ? `Select the ${entries.length} shown` : 'Select everything here'}
               onChange={(checked) => (checked ? onSelectAll?.() : onSelectNone?.())}
             />
           )}
           {mobile ? (
-            <span>{all ? 'Everything here is selected' : 'Select everything here'}</span>
+            <span>{partial
+              ? (all ? `The ${entries.length} shown are selected` : `Select the ${entries.length} shown`)
+              : (all ? 'Everything here is selected' : 'Select everything here')}</span>
           ) : (
             <div style={{
               display: 'grid', gridTemplateColumns: columns, gap: '12px',

@@ -22,6 +22,8 @@ import { Brand, DevMark } from './components/Brand'
 import { Banner, Button } from './components/ui'
 import { UnlockSubVault } from './components/SubVaults'
 import { setCurrentKey } from './keys'
+import { useViewPrefs } from './view'
+import { PAGE_SIZE, isPartial, mergePage, nextOffset, reloadLimit } from './paging'
 
 /* Where the sub vault view preference lives in this browser: the blanket
    answer, and the sub vaults that have been decided one at a time. Neither is
@@ -211,11 +213,39 @@ export default function App() {
   const showing = useRef({ vault: '', path: '/' })
   useEffect(() => { showing.current = { vault: nav.vault, path } }, [nav.vault, path])
 
-  const refreshListing = useCallback(async (target = path, inVault = nav.vault) => {
+  /* How the browser orders a folder. Kept here rather than in the file
+     browser because the server cuts a large folder's pages in this order, so
+     it is part of the question the listing asks. Read through a ref by the
+     listing calls, so a change of order is not by itself a new listing. */
+  const viewPrefs = useViewPrefs()
+  const [prefs] = viewPrefs
+  const prefsRef = useRef(prefs)
+  prefsRef.current = prefs
+
+  /* The listing on screen, for the calls that build on it, and a count that
+     moves on every fresh listing so a page still in flight for the old one
+     is dropped rather than joined onto the new. */
+  const listingRef = useRef(null)
+  useEffect(() => { listingRef.current = listing }, [listing])
+  const listingGen = useRef(0)
+  const moreInFlight = useRef(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+
+  const refreshListing = useCallback(async (target = path, inVault = nav.vault, { fresh = false } = {}) => {
     setLoadingList(true)
+    const gen = ++listingGen.current
+    /* Listing the folder already on screen again — after an upload, a delete
+       — brings back as many rows as were drawn, so the place somebody had
+       scrolled to is still there. Anywhere else starts at the first page. */
+    const current = listingRef.current
+    const again = !fresh && current?.path === target && showing.current.vault === inVault
     try {
-      const resp = await api.list(target, inVault)
+      const { key: sort, dir } = prefsRef.current
+      const resp = await api.listPage(target, inVault, {
+        limit: again ? reloadLimit(current) : PAGE_SIZE, sort, dir,
+      })
       if (showing.current.vault !== inVault || showing.current.path !== target) return
+      if (gen !== listingGen.current) return
       setListing(resp)
       setError(null)
     } catch (err) {
@@ -241,6 +271,44 @@ export default function App() {
       setLoadingList(false)
     }
   }, [path, nav])
+
+  /* The next page of a large folder, asked for when the rows drawn so far
+     are nearly scrolled through. One at a time: the page after this one
+     starts where this one ends. */
+  const loadMore = useCallback(async () => {
+    const current = listingRef.current
+    if (!isPartial(current) || moreInFlight.current) return
+    const gen = listingGen.current
+    const inVault = showing.current.vault
+    moreInFlight.current = true
+    setLoadingMore(true)
+    try {
+      const resp = await api.listPage(current.path, inVault, {
+        offset: nextOffset(current),
+        limit: PAGE_SIZE,
+        sort: current.page.sort,
+        dir: current.page.desc ? 'desc' : 'asc',
+      })
+      if (gen !== listingGen.current) return
+      setListing((l) => mergePage(l, resp))
+    } catch (err) {
+      if (gen === listingGen.current) setError(err.message)
+    } finally {
+      moreInFlight.current = false
+      setLoadingMore(false)
+    }
+  }, [])
+
+  /* A folder that arrived whole is re-sorted in the browser when the order
+     changes. One that has only partly arrived cannot be — the rows it has are
+     the first ones in the old order — so it is listed again from the top. */
+  useEffect(() => {
+    if (!unlocked || !isPartial(listingRef.current)) return
+    refreshListing(path, nav.vault, { fresh: true })
+    // Only a change of order is the question here; the folder changing has
+    // its own listing below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefs.key, prefs.dir])
 
   const refreshAll = useCallback(async () => {
     const fresh = await api.vaultStatus().catch(() => null)
@@ -660,6 +728,9 @@ export default function App() {
             nav={nav}
             listing={listing}
             loading={loadingList}
+            loadingMore={loadingMore}
+            onLoadMore={loadMore}
+            viewPrefs={viewPrefs}
             error={error}
             providers={providers}
             defaultAccounts={status.stats?.default_accounts || []}

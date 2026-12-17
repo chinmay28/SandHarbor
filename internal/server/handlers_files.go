@@ -8,6 +8,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,13 +59,53 @@ func (s *Server) handleFilesList(w http.ResponseWriter, r *http.Request) {
 		path = "/"
 	}
 
+	opts, err := listOptions(r.URL.Query())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error(), "BAD_REQUEST")
+		return
+	}
+
 	v, _ := s.Vault()
-	listing, err := v.List(requestScope(r), path)
+	listing, err := v.ListPage(requestScope(r), path, opts)
 	if err != nil {
 		vaultErrorResponse(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, listing)
+}
+
+// listOptions reads which part of a folder a listing asks for: offset and
+// limit cut a page of its files, sort (name, size, modified or kind) and
+// order (asc or desc) say in what order. None of them is the whole folder by
+// name, which is what the listing always was. See vault.ListPage.
+func listOptions(q url.Values) (vault.ListOptions, error) {
+	var opts vault.ListOptions
+	for _, f := range []struct {
+		name string
+		into *int
+	}{{"offset", &opts.Offset}, {"limit", &opts.Limit}} {
+		raw := q.Get(f.name)
+		if raw == "" {
+			continue
+		}
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return vault.ListOptions{}, fmt.Errorf("%s must be a whole number", f.name)
+		}
+		*f.into = n
+	}
+	opts.Sort = vault.ListSort(q.Get("sort"))
+	switch order := q.Get("order"); order {
+	case "", "asc":
+	case "desc":
+		opts.Desc = true
+	default:
+		return vault.ListOptions{}, fmt.Errorf("order must be asc or desc, not %q", order)
+	}
+	if err := opts.Validate(); err != nil {
+		return vault.ListOptions{}, err
+	}
+	return opts, nil
 }
 
 // handleSearch answers a query against the file index. Only the vault can:
