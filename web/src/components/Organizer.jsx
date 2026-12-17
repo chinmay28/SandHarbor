@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { COLORS, FONT, formatBytes, formatDate, formatDay } from '../theme'
 import { api } from '../api'
-import { useDateFiling, useIsMobile } from '../hooks'
+import { useDateFiling, useFlattening, useIsMobile } from '../hooks'
 import { ActionSheet, Banner, Button, IconButton, Modal, Spinner } from './ui'
 import { BulkDelete, Meter, useRun } from './BulkActions'
 import { DuplicatesTool } from './Duplicates'
@@ -391,9 +391,10 @@ export function OrganizerTool({ tool, path, vault, providers = [], onClose, onDo
   }
 
   /* And so does the flatten, for the same reason: which folders survive, where
-     same-named ones land and what that leaves empty is the server's answer. */
+     same-named ones land and what that leaves empty is the server's answer.
+     Its run is the server's too, and closes the dialog the same way. */
   if (flatten) {
-    return <Flatten path={path} vault={vault} onClose={onClose} onDone={onDone} />
+    return <Flatten path={path} vault={vault} onClose={onClose} />
   }
 
   /* And the timestamps: which names state a date, and which files would have
@@ -465,11 +466,16 @@ const TITLES = {
    whenever a choice changes, and the last answer stays on screen until the next
    arrives so the controls do not jump about under the pointer.
 
-   The run is the three passes filing by date takes on the server, here taken
-   from the page: make the folders, move the files, remove what was emptied,
-   deepest first — and one that is not empty refuses to be removed rather than
-   taking anything with it. */
-function Flatten({ path, vault, onClose, onDone }) {
+   The run is the server's, as filing by date's is and for the same reason — a
+   tree of a hundred thousand files is no dialog to hold open — and the same
+   run: make the folders, move the files a batch to an index write, remove
+   what was emptied, deepest first, and one that is not empty refuses to be
+   removed rather than taking anything with it. Pressing the button hands the
+   plan's own questions over and closes; the strip above the file list carries
+   it from there. A stopped flatten is not idempotent the way a stopped filing
+   is — what has come up is now at the top, and flattening again plans from
+   there — but nothing is lost: every file is in one folder or the other. */
+function Flatten({ path, vault, onClose }) {
   const [keep, setKeep] = useState(0)
   const [from, setFrom] = useState('top')
   const [merge, setMerge] = useState(false)
@@ -482,7 +488,8 @@ function Flatten({ path, vault, onClose, onDone }) {
   const [plan, setPlan] = useState(null)
   const [stale, setStale] = useState(false)
   const [error, setError] = useState(null)
-  const [started, setStarted] = useState(null)
+  const organizing = useOrganizing()
+  const [starting, setStarting] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -496,36 +503,16 @@ function Flatten({ path, vault, onClose, onDone }) {
 
   const moves = plan?.moves || []
   const emptied = plan?.emptied || []
-  const items = useMemo(() => {
-    if (!plan) return []
-    return [
-      ...plan.folders.filter((f) => !f.exists).map((f) => ({
-        kind: 'mkdir', path: f.path, name: f.label,
-      })),
-      ...plan.moves.map((m) => ({
-        kind: 'file', id: m.id, dir: m.to, to: m.as,
-        name: relative(`${m.dir}/${m.name}`, plan.path),
-      })),
-      ...(prune ? plan.emptied.map((folder) => ({
-        kind: 'folder', path: folder, name: relative(folder, plan.path),
-      })) : []),
-    ]
-  }, [plan, prune])
 
-  if (started) {
-    return (
-      <Run
-        title="Flatten this folder"
-        subtitle={path}
-        items={started}
-        verb="Moving"
-        done="tidied"
-        vault={vault}
-        base={path}
-        onClose={onClose}
-        onDone={onDone}
-      />
-    )
+  /* The questions the plan on screen was asked, so what the server moves is
+     what was shown; clearing up only when the plan has something to clear. */
+  const begin = async () => {
+    setStarting(true)
+    const began = await organizing.flatten.start(path, {
+      keep, from, merge, prefix, prune: prune && emptied.length > 0, vault,
+    })
+    if (began) onClose()
+    else setStarting(false)
   }
 
   const here = path === '/' ? 'The root of the vault' : path
@@ -637,9 +624,12 @@ function Flatten({ path, vault, onClose, onDone }) {
             />
           )}
 
+          {organizing.flatten.error && <Banner tone="error">{organizing.flatten.error}</Banner>}
+          {(moves.length > 0 || (only && prune)) && <RunsOnServer busy={organizing.busy} path={path} />}
+
           <Actions>
-            {(moves.length > 0 || (only && prune)) && (
-              <Button variant="primary" disabled={stale} onClick={() => setStarted(items)}>
+            {(moves.length > 0 || (only && prune)) && !organizing.busy && (
+              <Button variant="primary" disabled={stale || starting} onClick={begin}>
                 {moves.length > 0
                   ? `Flatten ${moves.length} file${moves.length === 1 ? '' : 's'}`
                   : `Remove ${emptied.length} folder${emptied.length === 1 ? '' : 's'}`}
@@ -650,6 +640,45 @@ function Flatten({ path, vault, onClose, onDone }) {
         </div>
       )}
     </Modal>
+  )
+}
+
+/* Filing by date and flattening, the two runs that move a whole tree, of
+   which the server takes one at a time — and the one going may not be this
+   dialog's: a run somebody started and closed the dialog on is still going.
+   `busy` is the run in the way, if there is one: {path, what}. */
+function useOrganizing() {
+  const dateFiling = useDateFiling()
+  const flatten = useFlattening()
+  let busy = null
+  if (dateFiling.status?.running) {
+    busy = { path: dateFiling.status.progress?.path || '', what: 'filed by date' }
+  } else if (flatten.status?.running) {
+    busy = { path: flatten.status.progress?.path || '', what: 'flattened' }
+  }
+  return { dateFiling, flatten, busy }
+}
+
+/* Under a run's button: where it runs, or what it is waiting for. */
+function RunsOnServer({ busy, path }) {
+  if (busy) {
+    return (
+      <Banner tone="info">
+        {busy.path === path ? 'This folder' : busy.path || 'Another folder'} is already being
+        {' '}{busy.what}. It shows above the file list, where it can be stopped; start this
+        once it is done.
+      </Banner>
+    )
+  }
+  return (
+    <p style={{
+      margin: '0 0 16px', fontFamily: FONT.sans, fontSize: '11.5px',
+      color: COLORS.textMuted, lineHeight: 1.6,
+    }}>
+      It runs on the server: this closes, and you can close the page or let the phone
+      sleep — the bar above the file list says where it has got to, and can stop it.
+      No account is contacted, and whatever it has moved when it stops stays moved.
+    </p>
   )
 }
 
@@ -867,7 +896,7 @@ function ByDate({ path, vault, onClose }) {
   const [showing, setShowing] = useState(false)
   const [plan, setPlan] = useState(null)
   const [error, setError] = useState(null)
-  const { status, start, error: startError } = useDateFiling()
+  const organizing = useOrganizing()
   const [starting, setStarting] = useState(false)
 
   /* Asked again whenever either choice changes, because either changes the
@@ -892,15 +921,10 @@ function ByDate({ path, vault, onClose }) {
      the plan says it would clear. */
   const begin = async () => {
     setStarting(true)
-    const began = await start(path, { grain, deep, prune: prune && emptied.length > 0, vault })
+    const began = await organizing.dateFiling.start(path, { grain, deep, prune: prune && emptied.length > 0, vault })
     if (began) onClose()
     else setStarting(false)
   }
-
-  /* One filing at a time, and it may not be this dialog's: a run somebody
-     started and closed the dialog on is still going on the server. */
-  const busy = !!status?.running
-  const busyWith = status?.progress?.path || ''
 
   const here = path === '/' ? 'The root of the vault' : path
   if (error || !plan) {
@@ -974,32 +998,16 @@ function ByDate({ path, vault, onClose }) {
             />
           )}
 
-          {startError && <Banner tone="error">{startError}</Banner>}
-
-          {busy ? (
-            <Banner tone="info">
-              {busyWith === path ? 'This folder' : busyWith || 'Another folder'} is already being
-              filed by date. It shows above the file list, where it can be stopped; start this
-              once it is done.
-            </Banner>
-          ) : (
-            <p style={{
-              margin: '0 0 16px', fontFamily: FONT.sans, fontSize: '11.5px',
-              color: COLORS.textMuted, lineHeight: 1.6,
-            }}>
-              It runs on the server: this closes, and you can close the page or let the phone
-              sleep — the bar above the file list says where it has got to, and can stop it.
-              No account is contacted, and whatever it has filed when it stops stays filed.
-            </p>
-          )}
+          {organizing.dateFiling.error && <Banner tone="error">{organizing.dateFiling.error}</Banner>}
+          <RunsOnServer busy={organizing.busy} path={path} />
 
           <Actions>
-            {!busy && (
+            {!organizing.busy && (
               <Button variant="primary" disabled={starting} onClick={begin}>
                 File {plan.moves.length} file{plan.moves.length === 1 ? '' : 's'}
               </Button>
             )}
-            <Button variant="ghost" onClick={onClose}>{busy ? 'Close' : 'Cancel'}</Button>
+            <Button variant="ghost" onClick={onClose}>{organizing.busy ? 'Close' : 'Cancel'}</Button>
           </Actions>
         </>
       )}

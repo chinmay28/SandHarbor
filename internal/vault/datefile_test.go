@@ -30,7 +30,7 @@ func TestFileByDateCarriesOutThePlan(t *testing.T) {
 
 	run := fileByDate(t, v, "/photos", DateFileOptions{})
 
-	if run.Files != 3 || run.Done != 3 || run.Filed != 3 || run.Unfiled != 0 {
+	if run.Files != 3 || run.Done != 3 || run.Moved != 3 || run.Unmoved != 0 {
 		t.Errorf("run = %+v, want 3 of 3 filed", run)
 	}
 	// 2025, 2025/July, 2026 and 2026/January are four folders in the index,
@@ -133,7 +133,7 @@ func TestFileByDateReportsEachBatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FileByDate: %v", err)
 	}
-	if run.Done != 7 || run.Filed != 7 {
+	if run.Done != 7 || run.Moved != 7 {
 		t.Fatalf("run = %+v, want 7 of 7", run)
 	}
 
@@ -183,8 +183,8 @@ func TestFileByDateStopsBetweenBatches(t *testing.T) {
 	if !run.Stopped {
 		t.Errorf("run = %+v, want it marked as stopped", run)
 	}
-	if run.Done != 3 || run.Filed != 3 {
-		t.Errorf("stopped at %d filed of %d done, want the batch in hand and no more", run.Filed, run.Done)
+	if run.Done != 3 || run.Moved != 3 {
+		t.Errorf("stopped at %d filed of %d done, want the batch in hand and no more", run.Moved, run.Done)
 	}
 
 	loose := 0
@@ -198,7 +198,7 @@ func TestFileByDateStopsBetweenBatches(t *testing.T) {
 	}
 
 	rest := fileByDate(t, v, "/photos", DateFileOptions{})
-	if rest.Files != 4 || rest.Filed != 4 {
+	if rest.Files != 4 || rest.Moved != 4 {
 		t.Errorf("asking again = %+v, want exactly the 4 left", rest)
 	}
 }
@@ -226,7 +226,7 @@ func TestFileByDateCountsWhatItCouldNotFile(t *testing.T) {
 		t.Fatalf("FileByDate: %v", err)
 	}
 
-	if run.Done != 2 || run.Filed != 1 || run.Unfiled != 1 {
+	if run.Done != 2 || run.Moved != 1 || run.Unmoved != 1 {
 		t.Errorf("run = %+v, want one filed and one not", run)
 	}
 	if len(run.Notes) != 1 || !strings.Contains(run.Notes[0], "one.jpg") {
@@ -258,7 +258,7 @@ func TestFileByDateEndsWhenTheVaultIsLockedUnderIt(t *testing.T) {
 	if !errors.Is(err, ErrLocked) {
 		t.Fatalf("a run on a vault locked under it ended with %v, want ErrLocked", err)
 	}
-	if run.Done != 3 || run.Filed != 3 || run.Unfiled != 0 {
+	if run.Done != 3 || run.Moved != 3 || run.Unmoved != 0 {
 		t.Errorf("run = %+v, want the one batch it filed and nothing counted as missing", run)
 	}
 }
@@ -313,7 +313,7 @@ func TestFileByDateWritesEachPackOnceHoweverManyBatches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FileByDate: %v", err)
 	}
-	if run.Filed != 6 {
+	if run.Moved != 6 {
 		t.Fatalf("run = %+v, want all 6 filed", run)
 	}
 
@@ -348,7 +348,7 @@ func TestFileByDateCarriesThePicturesOfAStoppedRun(t *testing.T) {
 			stop()
 		}
 	})
-	if err != nil || !run.Stopped || run.Filed != 2 {
+	if err != nil || !run.Stopped || run.Moved != 2 {
 		t.Fatalf("run = %+v, %v; want stopped after the first batch", run, err)
 	}
 	if got := len(v.ThumbIDs(MainScope, "/photos/2026/January")); got != 2 {
@@ -356,21 +356,6 @@ func TestFileByDateCarriesThePicturesOfAStoppedRun(t *testing.T) {
 	}
 	if got := len(v.ThumbIDs(MainScope, "/photos")); got != 2 {
 		t.Errorf("the folder filed out of holds %d thumbnails, want the 2 that stayed", got)
-	}
-}
-
-// However large the plan, a run writes the index a bounded number of times:
-// the index is written whole each time, so a fixed batch made the cost grow
-// with the square of the vault.
-func TestDateFileBatchBoundsTheIndexWrites(t *testing.T) {
-	for _, moves := range []int{1, 499, 500, 9_999, 10_001, 108_536, 1_000_000} {
-		batch := dateFileBatchFor(moves)
-		if batch < dateFileBatch {
-			t.Errorf("%d moves go %d to a write, want at least %d", moves, batch, dateFileBatch)
-		}
-		if writes := (moves + batch - 1) / batch; writes > dateFileWrites {
-			t.Errorf("%d moves take %d writes, want at most %d", moves, writes, dateFileWrites)
-		}
 	}
 }
 

@@ -173,13 +173,15 @@ holding nothing directly can still have something below it; a folder is safe to
 remove exactly when the deep count is zero. Folders never used are included
 (`Manifest.AllFolders`), since those are what the empty-folder tool looks for.
 
-**No organizer endpoint writes.** A flatten is a `POST /api/files/{id}/move` per
-file then a `DELETE /api/folders` per emptied folder; a date sort adds a
-`POST /api/folders` per date folder first; a purge is a `DELETE /api/files/{id}`
-per match. The loop runs **in the browser, one item at a time**: a run that stalls
-on the fortieth of two hundred has moved thirty-nine things and can name the one
-that refused. A single server-side "flatten" call could half-succeed with no way
-to say which half, and could not show progress.
+**The planners do not write.** Pruning is a `DELETE /api/folders` per empty
+folder and a purge a `DELETE /api/files/{id}` per match, run **in the browser,
+one item at a time**: a run that stalls on the fortieth of two hundred has done
+thirty-nine things and can name the one that refused. Flattening and filing by
+date are the exceptions, carried out on the server as a job (see
+[below](#carrying-out-a-flatten-or-a-filing)): at a hundred thousand files a
+request per batch held a dialog open for hundreds of index writes. The job keeps
+what the browser loop gave — progress, a count of what moved, and the reason for
+each file that did not.
 
 Two invariants make that composition safe without the server knowing an
 organizer exists:
@@ -225,6 +227,12 @@ function over a list of files and a list of folders.
 - **Names are never freed by the moves that vacate them**, so the plan holds in
   any order, including the order a stalled run left behind.
 
+`Vault.RunFlatten` (`flattenrun.go`, `/api/folders/flatten/run`) carries the plan
+out exactly as filing by date is carried out below. A stopped flatten is not
+idempotent the way a stopped filing is — what came up is now near the top, and
+flattening again plans from there — but nothing is lost, and with `keep` 0 a
+second run brings up the rest.
+
 ### Filing by date
 
 A plan that is not a rearrangement of the survey either:
@@ -233,17 +241,26 @@ modified time, a calendar and a simulation of the tree afterwards, and returns t
 finished plan: folders to make, which file goes where under what name, and which
 folders the moves leave empty.
 
-The server carries it out. `Vault.FileByDate` (`datefile.go`) takes the plan
-again as the run starts, makes the folders in one write (`Mkdirs`), moves the
-files in batches, carries their thumbnails between packs once, and removes what
-the moves emptied in one more write (`RemoveEmptyFolders`, which cannot take a
-file with it). The server runs it as a job (`date_file_run.go`,
-`/api/folders/date-sort/run`), so the page that asked can be closed.
+The server carries it out: `Vault.FileByDate` (`datefile.go`, job in
+`date_file_run.go`, `/api/folders/date-sort/run`).
+
+### Carrying out a flatten or a filing
+
+Both plans end as the same three things — folders to make, files to move under a
+planned name, folders the moves leave empty — and `carryOut` (`organizerun.go`)
+does them for both: it makes the folders in one write (`Mkdirs`), moves the files
+in batches, carries their thumbnails between packs once, and removes what the
+moves emptied in one more write (`RemoveEmptyFolders`, which cannot take a file
+with it). The plan is made again as the run starts, from the same answers the
+dialog showed. Each is a job on the server (`date_file_run.go`,
+`flatten_run.go`), so the page that asked can be closed, and only one of the two
+runs at a time: both move whole trees, and a flatten under a filing would plan
+against a tree the filing is rearranging.
 
 What it costs is the number of times it writes the index and each pack, never the
 moves themselves, which are a field on each record:
 
-- **At most 20 index writes for the moves** (`dateFileBatchFor`: at least 500 to
+- **At most 20 index writes for the moves** (`organizeBatchFor`: at least 500 to
   a batch, more as the plan grows). The index is written whole each time, and at
   108,000 files that is a 150 MB file and about two seconds. A fixed batch of 500
   was 217 writes; the browser's 200 to a request, 543.
@@ -253,8 +270,10 @@ moves themselves, which are a field on each record:
   out of once per batch. Until the run ends, a moved file's picture is still in
   its old folder's pack.
 
-Measured at 108,536 files with a full pack, the run went from about eleven
-minutes to one.
+Measured filing 108,536 files with a full pack, the run went from about eleven
+minutes to one; a flatten of the same tree is the same writes.
+
+Particular to filing by date:
 
 - **A file already in the folder its date names is *settled*, not moved.** The
   tool is idempotent, and a run that was stopped — by its Stop, a lock or the

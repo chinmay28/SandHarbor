@@ -1,0 +1,111 @@
+/* What the organizer's two server jobs say for themselves.
+
+   Filing a folder by date and flattening one both run on the server (see
+   api.dateFilingStart and api.flattenStart), and two places draw each: the
+   strip above the file list while it goes, and the line it leaves there when
+   it lands. Both read the same counts — {path, files, done, moved, unmoved,
+   folders, removed, kept, notes, current, stopped} — and the sentences are
+   here, apart from anything that draws, so they can be held to what they
+   should say. */
+
+const count = (n) => (n || 0).toLocaleString()
+const plural = (n, one, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`
+
+/* The bar's sentence and how full it is, for a run going. `past` is what a
+   moved file has had done to it — "filed", "moved". The first moment has no
+   denominator: the server is making the plan, and saying so beats a bar
+   pretending to know. */
+export function describeOrganizeRun(at, elapsed = '', past = 'moved') {
+  if (!at || !at.files) {
+    return { label: at?.current ? `${capital(at.current)}…` : 'Reading the folder…', detail: elapsed, fraction: null }
+  }
+  const parts = [`${count(at.done)} of ${plural(at.files, 'file')} ${past}`]
+  if (at.current) parts.push(at.current)
+  if (at.unmoved > 0) parts.push(`${count(at.unmoved)} left where ${at.unmoved === 1 ? 'it was' : 'they were'}`)
+  if (elapsed) parts.push(elapsed)
+  return {
+    label: parts.join(' · '),
+    detail: '',
+    fraction: Math.min(1, at.done / at.files),
+  }
+}
+
+const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1)
+
+/* What a finished filing by date came to: what was filed first, then what was
+   not and why, then what is left if it was stopped. `run` is the job as the
+   server answers it — {result, error}. */
+export function dateFilingOutcomeText(run) {
+  return outcome(run, {
+    tool: 'Filing by date',
+    again: 'filing again',
+    nothing: (r) => `Nothing in ${r.path} needed filing.`,
+    done: (r) => `${plural(r.moved, 'file')} in ${r.path} filed by date`
+      + (r.folders > 0 ? `, into ${plural(r.folders, 'new folder')}` : '') + '.',
+    left: 'still to file',
+  })
+}
+
+/* What a finished flatten came to, the same way. A flatten with nothing to move
+   is still a run when it was asked to clear up, and says what it removed. */
+export function flattenOutcomeText(run) {
+  return outcome(run, {
+    tool: 'Flattening',
+    again: 'flattening again',
+    nothing: (r) => (r.removed > 0 ? '' : `Nothing in ${r.path} needed flattening.`),
+    done: (r) => `${plural(r.moved, 'file')} in ${r.path} brought up`
+      + (r.folders > 0 ? `, into ${plural(r.folders, 'new folder')}` : '') + '.',
+    left: 'still to move',
+  })
+}
+
+function outcome(run, say) {
+  if (run?.error) {
+    return `${say.tool} did not finish: ${run.error}. What it moved stays moved — ${say.again} picks up exactly what is left.`
+  }
+  const r = run?.result
+  if (!r) return `${say.tool} did not finish.`
+
+  const parts = []
+  if (r.files) parts.push(say.done(r))
+  else {
+    const nothing = say.nothing(r)
+    if (nothing) parts.push(nothing)
+  }
+  if (r.removed > 0) {
+    parts.push(`${plural(r.removed, 'folder')} left holding nothing ${r.removed === 1 ? 'was' : 'were'} removed.`)
+  }
+  if (r.unmoved > 0) {
+    parts.push(`${count(r.unmoved)} could not be moved and ${r.unmoved === 1 ? 'is where it was' : 'are where they were'}`
+      + (r.notes?.length ? ` — ${r.notes[0]}.` : '.'))
+  }
+  if (r.kept > 0) {
+    parts.push(`${plural(r.kept, 'folder')} could not be removed.`)
+  }
+  if (r.stopped) {
+    const left = Math.max(0, r.files - r.done)
+    parts.push(left > 0
+      ? `Stopped with ${plural(left, 'file')} ${say.left} — ${say.again} picks up exactly what is left.`
+      : `Stopped before the emptied folders were cleared up — ${say.again} finishes that.`)
+  }
+  return parts.join(' ')
+}
+
+/* How the finished line is coloured. A stopped run is not a failure and not a
+   success either; one that left files or folders behind is worth a second
+   look. */
+export function organizeRunTone(run) {
+  if (run?.error) return 'error'
+  const r = run?.result
+  if (r?.unmoved > 0 || r?.kept > 0) return 'warn'
+  if (r?.stopped) return 'info'
+  return 'success'
+}
+
+/* Whether the run changed what a page is showing. A run that failed part-way
+   has no counts to go by and may have moved anything, so it counts. */
+export function organizeRunChanged(run) {
+  if (run?.error) return true
+  const r = run?.result
+  return (r?.moved || 0) + (r?.folders || 0) + (r?.removed || 0) > 0
+}

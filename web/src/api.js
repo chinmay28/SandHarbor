@@ -800,15 +800,30 @@ export const api = {
      plan on screen showed, and starts a run or joins the one going for the
      same filing; another folder's is refused until this one is done.
      dateFilingStatus is the job, with its counts under `progress` while it
-     runs and `result` once it is done — {path, files, done, filed, unfiled,
+     runs and `result` once it is done — {path, files, done, moved, unmoved,
      folders, removed, kept, notes, current, stopped}. dateFilingStop ends it
      after the batch in hand: what was filed stays filed, and filing again
-     picks up exactly what is left. Locking the vault ends it the same way. */
+     picks up exactly what is left. Locking the vault ends it the same way.
+     Only one folder is organized at a time: a start while a flatten runs is
+     refused with ORGANIZE_BUSY. */
   dateFilingStart: (path, { grain = 'month', deep = false, prune = false, offset = -new Date().getTimezoneOffset(), vault = '' } = {}) =>
     request(`/api/folders/date-sort/run${vault ? `?vault=${encodeURIComponent(vault)}` : ''}`,
       { method: 'POST', body: { path, grain, deep, prune, offset } }),
   dateFilingStatus: () => request('/api/folders/date-sort/run'),
   dateFilingStop: () => request('/api/folders/date-sort/run', { method: 'DELETE' }),
+
+  /* Flattening a folder, as a job on the server, exactly as dateFilingStart
+     files one: flattenStart takes flattenPlan's own questions and `prune`,
+     the status and stop are the same shape — {path, files, done, moved,
+     unmoved, folders, removed, kept, notes, current, stopped} — and only one
+     of the two jobs runs at a time: a start while the other is going is
+     refused with ORGANIZE_BUSY. With nothing to move and `prune`, the run is
+     the clearing up alone. */
+  flattenStart: (path, { keep = 0, from = 'top', merge = false, prefix = false, prune = false, vault = '' } = {}) =>
+    request(`/api/folders/flatten/run${vault ? `?vault=${encodeURIComponent(vault)}` : ''}`,
+      { method: 'POST', body: { path, keep, from, merge, prefix, prune } }),
+  flattenStatus: () => request('/api/folders/flatten/run'),
+  flattenStop: () => request('/api/folders/flatten/run', { method: 'DELETE' }),
 
   /* Which files under a folder are dated the day they arrived rather than the
      day they were made. `fixes` are the ones whose name states a date their
@@ -828,7 +843,8 @@ export const api = {
   fixTimes: ({ set = [], read = [], offset = -new Date().getTimezoneOffset() } = {}) =>
     request('/api/folders/timestamps', { method: 'POST', body: { set, read, offset } }),
 
-  /* Where everything under a folder would go if it were flattened. `keep` is
+  /* Where everything under a folder would go if it were flattened — the plan
+     the dialog shows; flattenStart above carries it out. `keep` is
      how many levels of folders survive — none is every file into the folder
      itself — counted `from` the 'top' (nearest the folder) or the 'leaf'
      (nearest each file). `merge` lets same-named folders brought side by side

@@ -213,6 +213,9 @@ type Server struct {
 	// for a large one, which must not need a dialog held open for all of
 	// them. See date_file_run.go.
 	dateFiles *dateFileWatch
+	// flattens is the run flattening a folder, the same way. See
+	// flatten_run.go.
+	flattens *flattenWatch
 	// mkvs is the run converting a disc image's film to a Matroska file.
 	// See disc_mkv.go.
 	mkvs *mkvWatch
@@ -393,6 +396,9 @@ func (s *Server) Handler() (http.Handler, error) {
 	}
 	if s.dateFiles == nil {
 		s.dateFiles = newDateFileWatch()
+	}
+	if s.flattens == nil {
+		s.flattens = newFlattenWatch()
 	}
 	if s.mkvs == nil {
 		s.mkvs = newJobWatch[mkvProgress, mkvResult]()
@@ -873,9 +879,12 @@ func (s *Server) Handler() (http.Handler, error) {
 		"GET /api/folders/date-sort/run":    s.handleDateFileStatus,
 		"DELETE /api/folders/date-sort/run": s.handleDateFileStop,
 		// Where everything under a folder would go if it were flattened, all
-		// the way or keeping some levels of folders. Read-only, and run by the
-		// browser the same way.
-		"GET /api/folders/flatten": s.handleFolderFlatten,
+		// the way or keeping some levels of folders. Read-only like the date
+		// sort, and carried out the same way, as a job; see flatten_run.go.
+		"GET /api/folders/flatten":        s.handleFolderFlatten,
+		"POST /api/folders/flatten/run":   s.handleFlattenStart,
+		"GET /api/folders/flatten/run":    s.handleFlattenStatus,
+		"DELETE /api/folders/flatten/run": s.handleFlattenStop,
 		// The files under a folder dated the day they arrived rather than the
 		// day they were made, by the date in their name or the one inside
 		// them. The GET plans from the index; the POST sets a batch of times
@@ -1272,7 +1281,7 @@ func (s *Server) autoLockLoop() {
 		// A stray-parts scan somebody started and walked away from is use
 		// too: it says so as each cloud answers, but says nothing while it
 		// waits on the slowest one, and that wait is the whole of it.
-		if s.strayScans.running() || s.reattaches.running() || s.sweeps.running() || s.movieScans.running() || s.thumbMakes.running() || s.dateFiles.running() || s.mkvs.running() ||
+		if s.strayScans.running() || s.reattaches.running() || s.sweeps.running() || s.movieScans.running() || s.thumbMakes.running() || s.dateFiles.running() || s.flattens.running() || s.mkvs.running() ||
 			s.checks.running() || s.repairs.running() || s.checksums.busy() ||
 			s.lostScans.running() || s.lostRestores.running() || s.snapshots.running() {
 			continue
@@ -1296,6 +1305,7 @@ func (s *Server) autoLockLoop() {
 		s.sweeps.stopAll()
 		s.movieScans.stopAll()
 		s.dateFiles.stopAll()
+		s.flattens.stopAll()
 		s.checks.stopAll()
 		s.repairs.stopAll()
 		s.checksums.stopAll()

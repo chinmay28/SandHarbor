@@ -56,8 +56,8 @@ func TestDateFilingRunsOnTheServer(t *testing.T) {
 		t.Errorf("a different run finished: %v, started %v", done["id"], started["id"])
 	}
 	result, _ := done["result"].(map[string]any)
-	if result["files"] != float64(3) || result["done"] != float64(3) || result["filed"] != float64(3) ||
-		result["unfiled"] != float64(0) || result["folders"] != float64(2) {
+	if result["files"] != float64(3) || result["done"] != float64(3) || result["moved"] != float64(3) ||
+		result["unmoved"] != float64(0) || result["folders"] != float64(2) {
 		t.Fatalf("result: %v", result)
 	}
 	if result["path"] != "/roll" || result["grain"] != "month" {
@@ -96,7 +96,7 @@ func TestDateFilingTakesThePlansOptions(t *testing.T) {
 		t.Fatalf("start: %d %v", w.Code, body)
 	}
 	result, _ := awaitDateFiling(t, c, finished)["result"].(map[string]any)
-	if result["filed"] != float64(3) || result["removed"] != float64(1) || result["deep"] != true {
+	if result["moved"] != float64(3) || result["removed"] != float64(1) || result["deep"] != true {
 		t.Fatalf("result: %v", result)
 	}
 
@@ -157,8 +157,8 @@ func TestDateFilingIsOneAtATime(t *testing.T) {
 	}
 
 	w, busy := c.json(http.MethodPost, dateFileRun, map[string]any{"path": "/other"})
-	if w.Code != http.StatusConflict || busy["code"] != "DATE_FILING_BUSY" {
-		t.Errorf("another folder's filing: %d %v, want 409 DATE_FILING_BUSY", w.Code, busy)
+	if w.Code != http.StatusConflict || busy["code"] != "ORGANIZE_BUSY" {
+		t.Errorf("another folder's filing: %d %v, want 409 ORGANIZE_BUSY", w.Code, busy)
 	}
 	// And the same folder asked a different question is a different filing.
 	w, busy = c.json(http.MethodPost, dateFileRun, map[string]any{"path": "/roll", "grain": "year"})
@@ -239,12 +239,12 @@ func holdDateFiling(t *testing.T, c *testClient, dir string) (release func()) {
 	gate := make(chan struct{})
 	_, outcome := c.server.dateFiles.start(scope,
 		func(ctx context.Context, onProgress func(vault.DateFiling)) (*vault.DateFiling, error) {
-			onProgress(vault.DateFiling{Path: dir, Files: 3})
+			onProgress(vault.DateFiling{OrganizeRun: vault.OrganizeRun{Path: dir, Files: 3}})
 			select {
 			case <-gate:
 			case <-ctx.Done():
 			}
-			return &vault.DateFiling{Path: dir, Files: 3, Stopped: true}, nil
+			return &vault.DateFiling{OrganizeRun: vault.OrganizeRun{Path: dir, Files: 3, Stopped: true}}, nil
 		}, time.Minute)
 	if outcome != jobStarted {
 		t.Fatalf("could not hold a run: outcome %d", outcome)

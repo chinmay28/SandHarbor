@@ -2348,12 +2348,16 @@ class TestFlattenKeepingLevels:
         dialog.get_by_label("Merge folders that have the same name").check()
         expect(dialog.get_by_text(re.compile(r"^1 folder joins another"))).to_be_visible(timeout=20000)
 
-        # Two folders made, four files moved, five folders left empty.
+        # Two folders made, four files moved, five folders left empty — on the
+        # server, so the dialog goes as the run starts and the page says what
+        # it came to.
         dialog.get_by_role("button", name="Flatten 4 files").click()
-        app.wait_for_selector("text=11 tidied", timeout=60000)
-        app.get_by_role("dialog").get_by_role("button", name="Done").click()
+        expect(app.get_by_role("dialog")).to_have_count(0, timeout=20000)
+        expect(app.get_by_text(
+            "4 files in /gui-discs brought up, into 2 new folders."
+            " 5 folders left holding nothing were removed."
+        )).to_be_visible(timeout=60000)
 
-        app.wait_for_timeout(500)
         expect(app.locator('button[title="Open folder"]', has_text="cd1")).to_have_count(1, timeout=20000)
         expect(app.locator('button[title="Open folder"]', has_text="cd2")).to_have_count(1)
         expect(app.locator('button[title="Open folder"]', has_text="abba")).to_have_count(0)
