@@ -3,6 +3,7 @@
    plaintext — the browser never touches encryption keys. */
 
 import { isArchive, sendInPieces } from './upload.js'
+import { pageQuery } from './paging.js'
 
 class ApiError extends Error {
   constructor(message, code, status) {
@@ -556,6 +557,16 @@ export const api = {
      server resolves it against whatever is open. */
   list: (path, vault = '') =>
     request(`/api/files?path=${encodeURIComponent(path)}${vaultParam(vault)}`),
+  /* One page of a folder's files, in the order it is shown, with what the
+     folder holds as a whole. What the file browser draws from: a folder of a
+     hundred thousand files is a few pages fetched as they are scrolled to,
+     not one listing nobody waits for. See paging.js. */
+  listPage: (path, vault = '', { offset = 0, limit, sort, dir } = {}) => {
+    const params = pageQuery({ offset, limit, sort, dir })
+    params.set('path', path)
+    if (vault) params.set('vault', vault)
+    return request(`/api/files?${params.toString()}`)
+  },
   /* Only the server can answer this: the file index is encrypted everywhere
      else, so there is nothing on any cloud account to ask. */
   search: (query, { path = '/', type, limit, vault = '', signal } = {}) => {
