@@ -235,18 +235,33 @@ folders the moves leave empty.
 
 The server carries it out. `Vault.FileByDate` (`datefile.go`) takes the plan
 again as the run starts, makes the folders in one write (`Mkdirs`), moves the
-files 500 to an index write (`MoveMany`), and removes what that emptied in one
-more (`RemoveEmptyFolders`, which cannot take a file with it). The server runs it
-as a job (`date_file_run.go`, `/api/folders/date-sort/run`), so the page that
-asked can be closed. It was the browser's to run, a batch to a request, until a
-camera roll of a hundred thousand files made that a dialog held open for hundreds
-of index writes.
+files in batches, carries their thumbnails between packs once, and removes what
+the moves emptied in one more write (`RemoveEmptyFolders`, which cannot take a
+file with it). The server runs it as a job (`date_file_run.go`,
+`/api/folders/date-sort/run`), so the page that asked can be closed.
+
+What it costs is the number of times it writes the index and each pack, never the
+moves themselves, which are a field on each record:
+
+- **At most 20 index writes for the moves** (`dateFileBatchFor`: at least 500 to
+  a batch, more as the plan grows). The index is written whole each time, and at
+  108,000 files that is a 150 MB file and about two seconds. A fixed batch of 500
+  was 217 writes; the browser's 200 to a request, 543.
+- **Each folder's thumbnail pack is written once**, after the last batch. A pack
+  is one stored object of up to 2,048 pictures (some 30 MB, sent to every
+  account), and carrying pictures with each batch rewrote the folder being filed
+  out of once per batch. Until the run ends, a moved file's picture is still in
+  its old folder's pack.
+
+Measured at 108,536 files with a full pack, the run went from about eleven
+minutes to one.
 
 - **A file already in the folder its date names is *settled*, not moved.** The
   tool is idempotent, and a run that was stopped — by its Stop, a lock or the
   process ending — is finished by running it again.
 - **A batch begun is finished.** Stop takes effect between batches, so every file
-  the run counted is in the index, pictures and all.
+  the run counted is in the index, and the pictures of what it moved are carried
+  before it ends.
 - **Names are never freed by the moves that vacate them.** Every landing name is
   checked against the destination now and everything else arriving, and a name
   being moved out of stays taken. The plan holds in any order, including the order

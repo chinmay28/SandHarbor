@@ -42,7 +42,7 @@ type DateFileOptions struct {
 	// turns out to still hold something is kept rather than taken.
 	Prune bool
 
-	// batch is how many moves go to one index write; zero is dateFileBatch.
+	// batch is how many moves go to one index write; zero is dateFileBatchFor.
 	// Here for tests, which want a run of several batches without storing
 	// thousands of files to get one.
 	batch int
@@ -86,15 +86,19 @@ type DateFiling struct {
 }
 
 const (
-	// dateFileBatch is how many moves go to one index write.
+	// dateFileBatch is the fewest moves that go to one index write, and
+	// dateFileWrites the most index writes a run of moves takes: a batch is
+	// whichever is larger, a fixed count or a fixed share of the plan.
 	//
-	// Larger than the browser's two hundred, because the reason that figure
-	// was small has gone: a batch is no longer a request somebody is waiting
-	// on. What is left to balance is that the index is written once per batch
-	// — and it is the whole index, so on a vault of a hundred thousand files
-	// that write is most of the cost — against how often the count moves and
-	// how much is in hand when a run is stopped.
-	dateFileBatch = 500
+	// The index is written whole every time, so its cost grows with the vault
+	// rather than with the batch. On a vault of 108,000 files one write is a
+	// 150 MB file and seconds of work, and a fixed batch of 500 was 217 of
+	// them — most of an hour on a small home server, for a change to one
+	// field of each record. Twenty writes bounds that to twenty whatever the
+	// size of the folder, and still moves the bar every five percent and
+	// stops within one batch of Stop being pressed.
+	dateFileBatch  = 500
+	dateFileWrites = 20
 
 	// maxDateFileNotes is how many reasons a run keeps.
 	maxDateFileNotes = 20
@@ -152,15 +156,35 @@ func (v *Vault) FileByDate(ctx context.Context, scope Scope, dir string, opts Da
 
 	batch := opts.batch
 	if batch <= 0 {
-		batch = dateFileBatch
+		batch = dateFileBatchFor(len(plan.Moves))
 	}
 	// A batch begun is a batch finished: its index write is not the context's
-	// to interrupt, and its pictures follow it whether or not somebody has
-	// pressed Stop in the meantime.
+	// to interrupt, and nor is carrying its pictures once somebody has pressed
+	// Stop.
 	whole := context.WithoutCancel(ctx)
+
+	// The pictures are carried once, after the last batch, rather than with
+	// each one: a folder's pack is a single stored object, so carrying a
+	// batch's worth rewrites the whole pack — up to 2,048 pictures, some
+	// 30 MB, sent to every account — and the folder being filed out of loses
+	// pictures in every batch. Once at the end, each pack is read once and
+	// written once. Until then a moved file's picture is still in its old
+	// folder's pack, which only means its new folder lists it without one for
+	// the length of the run; whichever way the run ends, carry is called.
+	var carried []thumbCarry
+	carry := func() {
+		if len(carried) == 0 {
+			return
+		}
+		run.Current = "moving the thumbnails"
+		report()
+		v.carryThumbs(whole, carried)
+		carried = nil
+	}
 
 	for start := 0; start < len(plan.Moves); start += batch {
 		if ctx.Err() != nil {
+			carry()
 			run.Stopped = true
 			run.Current = ""
 			return run, nil
@@ -170,6 +194,9 @@ func (v *Vault) FileByDate(ctx context.Context, scope Scope, dir string, opts Da
 		// run would otherwise read as a batch of files that had all gone
 		// missing, one after another to the end of the plan.
 		if err := v.scopeOpen(scope); err != nil {
+			// No carry: the pictures are sealed under keys that have just
+			// left memory. They stay in the old folder's pack, which is
+			// cosmetic, and are drawn again where they are missing.
 			return run, fmt.Errorf("stopped after %d of %d files: %w", run.Done, run.Files, err)
 		}
 		moves := plan.Moves[start:min(start+batch, len(plan.Moves))]
@@ -183,10 +210,12 @@ func (v *Vault) FileByDate(ctx context.Context, scope Scope, dir string, opts Da
 		run.Current = relativeTo(moves[0].To, plan.Path)
 		report()
 
-		moved, err := v.MoveMany(whole, orders)
+		moved, batchCarried, err := v.moveMany(orders)
 		if err != nil {
+			carry()
 			return run, fmt.Errorf("stopped after %d of %d files: %w", run.Done, run.Files, err)
 		}
+		carried = append(carried, batchCarried...)
 		run.Done += len(moves)
 		run.Filed += moved.Moved
 		run.Unfiled += len(moved.Refused) + len(moved.Missing)
@@ -198,6 +227,10 @@ func (v *Vault) FileByDate(ctx context.Context, scope Scope, dir string, opts Da
 		}
 		report()
 	}
+
+	// Before the clearing up, which drops the packs of the folders it removes
+	// — and those are where the pictures are coming from.
+	carry()
 
 	// And then what the moves emptied, in one write. Nothing here can take a
 	// file with it: a folder a refused move left something in is kept, and
@@ -224,6 +257,12 @@ func (v *Vault) FileByDate(ctx context.Context, scope Scope, dir string, opts Da
 
 	run.Current = ""
 	return run, nil
+}
+
+// dateFileBatchFor is how many of a plan's moves go to one index write: at
+// least dateFileBatch, and enough that the plan takes at most dateFileWrites.
+func dateFileBatchFor(moves int) int {
+	return max(dateFileBatch, (moves+dateFileWrites-1)/dateFileWrites)
 }
 
 // scopeOpen reports whether a vault's index can be read and written now: nil,

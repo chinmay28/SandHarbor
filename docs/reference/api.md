@@ -1116,7 +1116,7 @@ and folder endpoints, except the date-sort plan, which the server carries out:
 
 `POST /api/folders/date-sort/run?vault=` `{path, grain?: "month"|"year", deep?, offset?, prune?}` files the
 folder by date as a job on the server: it makes the date-sort plan for those answers again and carries it
-out — the folders, the moves 500 to an index write, and with `prune` the folders that leaves holding
+out — the folders, the moves in at most 20 index writes, and with `prune` the folders that leaves holding
 nothing. → `202` with the job, `200` joining the run already going for the same filing, or
 `409 DATE_FILING_BUSY` when a different one is running; a folder or grain the plan refuses is refused here.
 `GET` is the job — `{id, running, scope, started_at, finished_at?, progress?, result?, error?}` — with

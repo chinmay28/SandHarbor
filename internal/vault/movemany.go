@@ -84,9 +84,25 @@ type MoveReport struct {
 // move: a picture in the wrong pack is cosmetic, and the file is where it was
 // asked to be either way.
 func (v *Vault) MoveMany(ctx context.Context, orders []MoveOrder) (*MoveReport, error) {
+	report, carried, err := v.moveMany(orders)
+	if err != nil {
+		return nil, err
+	}
+	// After the index write, so a pack that will not save cannot keep a file
+	// from having moved — and a folder at a time, not a file at a time.
+	v.carryThumbs(ctx, carried)
+	return report, nil
+}
+
+// moveMany is MoveMany without the thumbnails: the moves, in one index write,
+// and which pictures now sit in the wrong folder's pack. A caller running many
+// batches carries those once at the end (see FileByDate), because carrying
+// them a batch at a time rewrites the same folder's pack once per batch — for
+// a camera roll, its whole 30 MB pack hundreds of times.
+func (v *Vault) moveMany(orders []MoveOrder) (*MoveReport, []thumbCarry, error) {
 	report := &MoveReport{Missing: []string{}, Refused: []string{}}
 	if len(orders) == 0 {
-		return report, nil
+		return report, nil, nil
 	}
 
 	// Where each moved file's picture has to follow it to, gathered under the
@@ -107,7 +123,7 @@ func (v *Vault) MoveMany(ctx context.Context, orders []MoveOrder) (*MoveReport, 
 
 	if v.dataKey == nil {
 		v.mu.Unlock()
-		return nil, ErrLocked
+		return nil, nil, ErrLocked
 	}
 
 	// The manifest is a slice, and ByID and ByPath walk it. A batch of ten
@@ -180,13 +196,9 @@ func (v *Vault) MoveMany(ctx context.Context, orders []MoveOrder) (*MoveReport, 
 	v.mu.Unlock()
 
 	if err != nil {
-		return nil, fmt.Errorf("could not record the moves: %w", err)
+		return nil, nil, fmt.Errorf("could not record the moves: %w", err)
 	}
-
-	// After the index write, so a pack that will not save cannot keep a file
-	// from having moved — and a folder at a time, not a file at a time.
-	v.carryThumbs(ctx, carried)
-	return report, nil
+	return report, carried, nil
 }
 
 // Mkdirs records a set of folders in one index write.

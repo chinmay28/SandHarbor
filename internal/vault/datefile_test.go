@@ -297,6 +297,83 @@ func TestFileByDateCarriesTheThumbnails(t *testing.T) {
 	}
 }
 
+// The cost that made filing a camera roll take hours: a folder's pack is one
+// stored object, and carrying pictures a batch at a time wrote the folder
+// being filed out of once per batch. A run of many batches writes each pack
+// once, whatever the batch size.
+func TestFileByDateWritesEachPackOnceHoweverManyBatches(t *testing.T) {
+	v, counts := countingVault(t)
+	for i := range 6 {
+		e := fileDated(t, v, "/photos", fmt.Sprintf("img-%d.jpg", i), at2026.Add(time.Duration(i)*time.Hour))
+		storeThumb(t, v, e.ID, fmt.Sprintf("picture-%d", i))
+	}
+
+	counts.reset()
+	run, err := v.FileByDate(context.Background(), MainScope, "/photos", DateFileOptions{batch: 2}, nil)
+	if err != nil {
+		t.Fatalf("FileByDate: %v", err)
+	}
+	if run.Filed != 6 {
+		t.Fatalf("run = %+v, want all 6 filed", run)
+	}
+
+	// The folder gaining the pictures and the folder losing them, three parts
+	// each — where a pack carried per batch was three batches of both.
+	if stored := counts.puts(); stored > 2*3 || stored == 0 {
+		t.Errorf("filing in 3 batches stored %d parts, want one pack per folder: at most %d", stored, 2*3)
+	}
+	if got := len(v.ThumbIDs(MainScope, "/photos/2026/January")); got != 6 {
+		t.Errorf("the folder filed into holds %d thumbnails, want all 6", got)
+	}
+	if got := v.ThumbIDs(MainScope, "/photos"); len(got) != 0 {
+		t.Errorf("the folder filed out of still holds thumbnails %v", got)
+	}
+}
+
+// A stopped run still carries the pictures of what it moved: a file filed is
+// a file whose picture is where it is.
+func TestFileByDateCarriesThePicturesOfAStoppedRun(t *testing.T) {
+	v, _ := newTestVault(t, 3)
+	var ids []string
+	for i := range 4 {
+		e := fileDated(t, v, "/photos", fmt.Sprintf("img-%d.jpg", i), at2026.Add(time.Duration(i)*time.Hour))
+		storeThumb(t, v, e.ID, fmt.Sprintf("picture-%d", i))
+		ids = append(ids, e.ID)
+	}
+
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	run, err := v.FileByDate(ctx, MainScope, "/photos", DateFileOptions{batch: 2}, func(at DateFiling) {
+		if at.Done == 2 {
+			stop()
+		}
+	})
+	if err != nil || !run.Stopped || run.Filed != 2 {
+		t.Fatalf("run = %+v, %v; want stopped after the first batch", run, err)
+	}
+	if got := len(v.ThumbIDs(MainScope, "/photos/2026/January")); got != 2 {
+		t.Errorf("the folder filed into holds %d thumbnails, want the 2 that moved", got)
+	}
+	if got := len(v.ThumbIDs(MainScope, "/photos")); got != 2 {
+		t.Errorf("the folder filed out of holds %d thumbnails, want the 2 that stayed", got)
+	}
+}
+
+// However large the plan, a run writes the index a bounded number of times:
+// the index is written whole each time, so a fixed batch made the cost grow
+// with the square of the vault.
+func TestDateFileBatchBoundsTheIndexWrites(t *testing.T) {
+	for _, moves := range []int{1, 499, 500, 9_999, 10_001, 108_536, 1_000_000} {
+		batch := dateFileBatchFor(moves)
+		if batch < dateFileBatch {
+			t.Errorf("%d moves go %d to a write, want at least %d", moves, batch, dateFileBatch)
+		}
+		if writes := (moves + batch - 1) / batch; writes > dateFileWrites {
+			t.Errorf("%d moves take %d writes, want at most %d", moves, writes, dateFileWrites)
+		}
+	}
+}
+
 var at2026 = at("2026-01-02T09:00:00Z")
 
 // manyDated is a folder of n files, all dated January 2026, so a filing of it
