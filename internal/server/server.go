@@ -1501,12 +1501,27 @@ func isSecureRequest(r *http.Request) bool {
 	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
+// maxJSONBody is how much of a JSON request body is read before it is
+// refused: room for any settings form, and no more.
+const maxJSONBody = 1 << 20
+
 // decodeJSON reads a JSON request body into out.
 func decodeJSON(r *http.Request, out any) error {
+	return decodeJSONLimit(r, out, maxJSONBody)
+}
+
+// decodeJSONLimit reads a JSON request body of at most limit bytes into out.
+// A body past the limit is refused as too large, said in so many words,
+// rather than cut off and reported as JSON that ended early.
+func decodeJSONLimit(r *http.Request, out any, limit int64) error {
 	defer r.Body.Close()
-	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	body := &io.LimitedReader{R: r.Body, N: limit + 1}
+	dec := json.NewDecoder(body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
+		if body.N <= 0 {
+			return fmt.Errorf("invalid request body: larger than %d bytes", limit)
+		}
 		return fmt.Errorf("invalid request body: %w", err)
 	}
 	return nil

@@ -1205,6 +1205,14 @@ true}`, or a single `id` / `path` (+ `vault`). With `detach` it answers `202
 otherwise it holds and answers `{status, deleted, folders, missing, warnings}`.
 `404` when a single target does not exist.
 
+By type instead: `{"kinds": {"path", "vault?", "exts": [".jpg", ""], "deep"},
+"detach": true}` deletes every file of those extensions in `path` (or, with
+`deep`, at any depth below it), found from the index on the server. `""` means
+files with no extension, and `jpg` or `.JPG` mean the same as `.jpg`. No `exts`
+is `400`, and a folder that does not exist is `404`. When nothing matches, the
+answer is `200` with `deleted: 0` and no run is started. The request body may be
+up to 32 MiB, enough for a list of tens of thousands of IDs.
+
 #### GET /api/delete/runs · DELETE /api/delete/runs/{run}
 
 `{"runs": [run]}` (waiting, running and recently finished). `DELETE` stops a run

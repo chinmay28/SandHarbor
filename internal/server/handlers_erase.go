@@ -35,9 +35,62 @@ type eraseRequest struct {
 	// one run, one answer. When it is given, ID, Path and Vault are ignored.
 	Targets []relocateTarget `json:"targets,omitempty"`
 
+	// Kinds is a selection by type: every file of the named kinds under a
+	// folder, read off the index here rather than listed by the page, so
+	// tens of thousands of photographs are one short request. When it is
+	// given, everything else but Detach is ignored.
+	Kinds *eraseKinds `json:"kinds,omitempty"`
+
 	// Detach asks for the delete to run with no request behind it: the answer
 	// is the run, and how it comes out is read from GET /api/delete/runs.
 	Detach bool `json:"detach"`
+}
+
+// eraseKinds names files by type: Exts as vault.Extension writes them (".jpg",
+// or "" for a file with none), under Path in Vault, directly in it or, Deep,
+// at any depth below.
+type eraseKinds struct {
+	Path  string   `json:"path"`
+	Vault string   `json:"vault,omitempty"`
+	Exts  []string `json:"exts"`
+	Deep  bool     `json:"deep"`
+}
+
+// maxEraseBody is how large a delete's request may be. A selection is a list
+// of IDs the page picked, and forty thousand of them is a couple of
+// megabytes: the general 1 MiB cap cut such a list off part-way.
+const maxEraseBody = 32 << 20
+
+// planEraseKinds reads a by-type selection against the index: the files it
+// names, as a plan of IDs. A folder that is not there is an error, as it is
+// for the survey the dialog was drawn from.
+func planEraseKinds(v *vault.Vault, k *eraseKinds) (*erasePlan, error) {
+	ids, err := v.FilesOfKind(vault.Scope(k.Vault), k.Path, k.Exts, k.Deep)
+	if err != nil {
+		return nil, err
+	}
+	return &erasePlan{ids: ids, total: len(ids), missing: []string{}}, nil
+}
+
+// kindsLabel names a by-type run for its card: "every .jpg and .png under
+// /Photos".
+func kindsLabel(k *eraseKinds) string {
+	names := make([]string, 0, len(k.Exts))
+	for _, ext := range k.Exts {
+		if ext = vault.NormalizeExtension(ext); ext == "" {
+			ext = "file with no extension"
+		}
+		names = append(names, ext)
+	}
+	what := strings.Join(names, ", ")
+	if n := len(names); n > 1 {
+		what = strings.Join(names[:n-1], ", ") + " and " + names[n-1]
+	}
+	where := "in"
+	if k.Deep {
+		where = "under"
+	}
+	return fmt.Sprintf("every %s %s %s", what, where, vault.CleanDir(k.Path))
 }
 
 // targets normalizes the request into the selection it means.
@@ -220,8 +273,12 @@ func eraseLabel(v *vault.Vault, targets []relocateTarget) string {
 // endpoints do.
 func (s *Server) handleErase(w http.ResponseWriter, r *http.Request) {
 	var req eraseRequest
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSONLimit(r, &req, maxEraseBody); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error(), "BAD_REQUEST")
+		return
+	}
+	if req.Kinds != nil {
+		s.eraseKinds(w, r, req)
 		return
 	}
 	targets := req.targets()
@@ -250,8 +307,41 @@ func (s *Server) handleErase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	label := eraseLabel(v, targets)
-	if req.Detach {
+	s.erasePlanned(w, r, v, eraseLabel(v, targets), plan, req.Detach)
+}
+
+// eraseKinds deletes a by-type selection. Nothing of the kinds named is not
+// an error but an answer: the delete was already done, or there was nothing
+// to do.
+func (s *Server) eraseKinds(w http.ResponseWriter, r *http.Request, req eraseRequest) {
+	k := req.Kinds
+	if len(k.Exts) == 0 {
+		writeError(w, http.StatusBadRequest, "name the kinds of file to delete", "BAD_REQUEST")
+		return
+	}
+	v, _ := s.Vault()
+	plan, err := planEraseKinds(v, k)
+	if err != nil {
+		if errors.Is(err, vault.ErrLocked) {
+			vaultErrorResponse(w, err)
+			return
+		}
+		writeError(w, http.StatusNotFound, err.Error(), "NOT_FOUND")
+		return
+	}
+	if len(plan.ids) == 0 {
+		writeJSON(w, http.StatusOK, eraseAnswer("deleted", &eraseReport{
+			Missing: []string{}, Warnings: []string{},
+		}))
+		return
+	}
+	s.erasePlanned(w, r, v, kindsLabel(k), plan, req.Detach)
+}
+
+// erasePlanned carries out a plan: detached, it answers 202 with the run;
+// otherwise it holds the request open and answers with what came of it.
+func (s *Server) erasePlanned(w http.ResponseWriter, r *http.Request, v *vault.Vault, label string, plan *erasePlan, detach bool) {
+	if detach {
 		s.startDetachedErase(w, v, label, plan)
 		return
 	}

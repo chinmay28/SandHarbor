@@ -90,7 +90,17 @@ export function eraseRunsLoaded() {
    nothing picked was there to delete — a selection deleted twice, which is
    not an error. */
 export async function startErase(targets) {
-  const resp = await api.erase({ targets, detach: true })
+  return started(await api.erase({ targets, detach: true }))
+}
+
+/* Hand a delete by type to the machine: `{ path, vault, exts, deep }`, every
+   file of those extensions under the folder, found there rather than listed
+   from here. Answers as startErase does. */
+export async function startEraseKinds(kinds) {
+  return started(await api.erase({ kinds, detach: true }))
+}
+
+function started(resp) {
   if (!resp.run) return null
   publish([...runs.filter((run) => run.id !== resp.run.id), resp.run])
   schedule()

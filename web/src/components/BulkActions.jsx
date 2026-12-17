@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { COLORS, FONT, formatBytes } from '../theme'
 import { api } from '../api'
 import { downloadFile } from '../download'
-import { claimEraseRun, releaseEraseRun, startErase, stopErase, useEraseRuns } from '../erase'
+import { claimEraseRun, releaseEraseRun, startErase, startEraseKinds, stopErase, useEraseRuns } from '../erase'
 import { EraseRunCard, FinishedErase } from './EraseRuns'
 import { Banner, Button, Modal, Spinner } from './ui'
 
@@ -146,8 +146,13 @@ function Outcome({ done, total, verb }) {
    read it. Nothing here holds a connection open. The dialog watches its own
    run for as long as it is up, and can be closed partway: the run carries on,
    the strip takes over drawing it, and the listing refreshes when it ends.
-   See erase.js. */
-export function BulkDelete({ items, vault = '', onClose, onDone }) {
+   See erase.js.
+
+   `kinds`, when given, is what the items were picked by — every file of some
+   extensions under a folder — and is what the server is sent in their place,
+   so a delete of forty thousand photographs is a short request naming the
+   kind rather than one naming each photograph. */
+export function BulkDelete({ items, kinds = null, vault = '', onClose, onDone }) {
   /* Taken once, when the dialog opens, for the reason useRun gives: a
      finished run clears the selection it came from, and a dialog still
      reading it would say "0 deleted" over the two things it just deleted. */
@@ -176,7 +181,9 @@ export function BulkDelete({ items, vault = '', onClose, onDone }) {
     setStarting(true)
     setError(null)
     try {
-      const started = await startErase(eraseTargets(batch, vault))
+      const started = kinds
+        ? await startEraseKinds(kinds)
+        : await startErase(eraseTargets(batch, vault))
       // Nothing picked was there to delete — a selection deleted twice.
       if (!started) setGone(true)
       else setRunId(started.id)
