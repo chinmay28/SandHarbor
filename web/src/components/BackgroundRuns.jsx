@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { COLORS, FONT, formatBytes } from '../theme'
-import { useDateFiling, useFilmScan, useLostRestore, useMkvConvert, useOrphanSweep, useReattach, useThumbMaking } from '../hooks'
+import { useDateFiling, useFilmScan, useFlattening, usePruning, useTimeFixing, useLostRestore, useMkvConvert, useOrphanSweep, useReattach, useThumbMaking } from '../hooks'
 import { api } from '../api'
 import { isRunClaimed } from '../runClaims'
 import { Banner, Button, Spinner } from './ui'
@@ -9,13 +9,17 @@ import { describeRestore, restoreOutcomeText } from './LostParts'
 import { describeFilmScan, filmScanOutcomeText } from './FilmDetails'
 import { describeThumbMaking, thumbOutcomeText } from './ThumbBackfill'
 import { describeMkv, mkvOutcomeText } from './ConvertDisc'
-import { dateFilingChanged, dateFilingOutcomeText, dateFilingTone, describeDateFiling } from '../dateFiling'
+import {
+  dateFilingOutcomeText, describeOrganizeRun, describePrune, flattenOutcomeText, organizeRunChanged,
+  organizeRunTone, pruneOutcomeText, describeTimeFix, timeFixOutcomeText, timeFixTone, timeFixChanged,
+} from '../organizeRuns'
 
 /* The housekeeping that carries on after its dialog is closed, drawn above
    the file list — and what each run came to, until that is dismissed.
 
    Putting mislaid parts back, erasing abandoned ones, remaking lost ones,
-   looking a folder's films up and filing a folder by date all run on the
+   looking a folder's films up, and filing a folder by date, flattening it,
+   removing the empty folders under it or fixing its timestamps all run on the
    server (see useServerJob), so closing their dialog, or the page, stops
    nothing. This is where they show from then on: a bar while they go, and a
    line saying what they did once they land, on this page or the next one
@@ -102,14 +106,56 @@ export default function BackgroundRuns({ mobile, onChanged }) {
         kind="date-filing"
         useJob={useDateFiling}
         title={(status) => `Filing ${status.progress?.path || 'a folder'} by date`}
-        describe={(status, elapsed) => describeDateFiling(status.progress, elapsed)}
+        describe={(status, elapsed) => describeOrganizeRun(status.progress, elapsed, 'filed')}
         outcome={dateFilingOutcomeText}
-        tone={dateFilingTone}
+        tone={organizeRunTone}
         /* The folders fill as the batches land, not all at the end. */
         progressKey={(status) => status.progress?.done || 0}
-        changed={dateFilingChanged}
+        changed={organizeRunChanged}
         action={() => (
           <Button size="sm" variant="ghost" onClick={() => { api.dateFilingStop().catch(() => {}) }}>Stop</Button>
+        )}
+        mobile={mobile}
+        onChanged={onChanged}
+      />
+      <JobStrip
+        kind="flatten"
+        useJob={useFlattening}
+        title={(status) => `Flattening ${status.progress?.path || 'a folder'}`}
+        describe={(status, elapsed) => describeOrganizeRun(status.progress, elapsed, 'moved')}
+        outcome={flattenOutcomeText}
+        tone={organizeRunTone}
+        progressKey={(status) => status.progress?.done || 0}
+        changed={organizeRunChanged}
+        action={() => (
+          <Button size="sm" variant="ghost" onClick={() => { api.flattenStop().catch(() => {}) }}>Stop</Button>
+        )}
+        mobile={mobile}
+        onChanged={onChanged}
+      />
+      <JobStrip
+        kind="prune"
+        useJob={usePruning}
+        title={(status) => `Removing the empty folders under ${status.progress?.path || 'a folder'}`}
+        describe={(status, elapsed) => describePrune(elapsed)}
+        outcome={pruneOutcomeText}
+        tone={organizeRunTone}
+        changed={organizeRunChanged}
+        mobile={mobile}
+        onChanged={onChanged}
+      />
+      <JobStrip
+        kind="time-fix"
+        useJob={useTimeFixing}
+        title={(status) => `Fixing the timestamps in ${status.progress?.path || 'a folder'}`}
+        describe={(status, elapsed) => describeTimeFix(status.progress, elapsed)}
+        outcome={timeFixOutcomeText}
+        tone={timeFixTone}
+        /* The dates change as each handful is written, not all at the end. */
+        progressKey={(status) => status.progress?.fixed || 0}
+        changed={timeFixChanged}
+        action={() => (
+          <Button size="sm" variant="ghost" onClick={() => { api.timeFixStop().catch(() => {}) }}>Stop</Button>
         )}
         mobile={mobile}
         onChanged={onChanged}

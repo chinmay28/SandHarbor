@@ -1,36 +1,10 @@
 package vault
 
-import (
-	"context"
-	"fmt"
-	"strings"
-)
+import "context"
 
-// Filing a folder by date, carried out here rather than by whoever asked.
-//
-// DateSort plans and changes nothing (see datesort.go), and for a long time
-// the browser ran what it planned: a request to make the folders, a request
-// per few hundred moves, a request per folder left empty. That is the right
-// shape for a plan of a few hundred rows and the wrong one for a camera roll
-// of a hundred thousand, because the run then lives in a page — a dialog that
-// cannot be closed, a phone that must not sleep, a connection that must not
-// drop for as long as the index takes to be rewritten five hundred times.
-//
-// FileByDate is the same three passes in the same order — make the folders,
-// move the files into them, remove what the moves emptied — taken by the
-// machine holding the index, so nothing has to stay open for them. It is built
-// from the pieces the browser was calling and keeps what made those safe:
-//
-//   - The plan is DateSort's, taken once as the run starts. Filing is
-//     idempotent, so a run that is stopped, or that dies with the process, is
-//     finished by asking again: what it filed is settled and the rest is the
-//     new plan.
-//   - Moves go a batch to an index write (MoveMany), and every batch that has
-//     been counted is committed. A batch begun is finished, pictures and all,
-//     even when the run is stopped under it.
-//   - A row the vault will not apply is counted and named, and the rows around
-//     it go ahead. Only a fault of the vault as a whole — locked, an index that
-//     will not write — ends the run with an error.
+// Filing a folder by date, carried out here rather than by whoever asked: the
+// plan is DateSort's (datesort.go), and carrying it out is carryOut's
+// (organizerun.go), which says why both halves are shaped as they are.
 
 // DateFileOptions is what to file and how finely, and whether to clear up
 // afterwards.
@@ -42,204 +16,53 @@ type DateFileOptions struct {
 	// turns out to still hold something is kept rather than taken.
 	Prune bool
 
-	// batch is how many moves go to one index write; zero is dateFileBatch.
-	// Here for tests, which want a run of several batches without storing
-	// thousands of files to get one.
+	// batch is how many moves go to one index write; zero is
+	// organizeBatchFor. Here for tests, which want a run of several batches
+	// without storing thousands of files to get one.
 	batch int
 }
 
-// DateFiling is where a run has got to, and, once it is done, what it came to.
+// DateFiling is where a filing has got to, and, once it is done, what it came
+// to: what carrying out the plan did, and what the plan was asked.
 type DateFiling struct {
-	Path  string `json:"path"`
+	OrganizeRun
 	Grain string `json:"grain"`
 	Deep  bool   `json:"deep"`
-
-	// Files is how many files the plan moves, and Done how many of them the
-	// run has got through — filed or not. The bar is one over the other.
-	Files int `json:"files"`
-	Done  int `json:"done"`
-
-	// Filed is how many are now in the folder their date names, and Unfiled
-	// how many the vault would not move: a name taken since the plan was made,
-	// a file deleted from under it. Filed + Unfiled is Done.
-	Filed   int `json:"filed"`
-	Unfiled int `json:"unfiled"`
-
-	// Folders is how many folders the run made, and Removed how many it took
-	// away afterwards for holding nothing. Kept counts the ones it was to
-	// remove and could not.
-	Folders int `json:"folders"`
-	Removed int `json:"removed"`
-	Kept    int `json:"kept"`
-
-	// Notes keeps the first few reasons, one per file not filed or folder not
-	// removed, each naming what it is about.
-	Notes []string `json:"notes,omitempty"`
-
-	// Current is the folder being filed into, as it reads from Path —
-	// "2019/July" — or, once the moves are over, that it is clearing up.
-	Current string `json:"current,omitempty"`
-
-	// Stopped says the run was ended before it got through the plan. What it
-	// did stands, and filing again picks up exactly what is left.
-	Stopped bool `json:"stopped,omitempty"`
 }
-
-const (
-	// dateFileBatch is how many moves go to one index write.
-	//
-	// Larger than the browser's two hundred, because the reason that figure
-	// was small has gone: a batch is no longer a request somebody is waiting
-	// on. What is left to balance is that the index is written once per batch
-	// — and it is the whole index, so on a vault of a hundred thousand files
-	// that write is most of the cost — against how often the count moves and
-	// how much is in hand when a run is stopped.
-	dateFileBatch = 500
-
-	// maxDateFileNotes is how many reasons a run keeps.
-	maxDateFileNotes = 20
-)
 
 // FileByDate files dir by the date each file was last modified — plans it with
 // DateSort and carries the plan out — and says how it went. onProgress is
-// called as the run starts, after the folders are made, around each batch of
-// moves and before the clearing up; it may be nil.
+// called as the run goes (see carryOut); it may be nil.
 //
-// ctx done is a stop, not a failure: the batch in hand is finished, and the
-// run returns what it did with Stopped set. An error means the run could not
-// start (no such folder, a grain it does not know) or the vault as a whole
-// failed part-way, and then the DateFiling returned beside it is still what
-// was done before it did.
+// ctx done is a stop, not a failure: the run returns what it did with Stopped
+// set. An error means the run could not start (no such folder, a grain it does
+// not know) or the vault as a whole failed part-way, and then the DateFiling
+// returned beside it is still what was done before it did.
 func (v *Vault) FileByDate(ctx context.Context, scope Scope, dir string, opts DateFileOptions, onProgress func(DateFiling)) (DateFiling, error) {
 	plan, err := v.DateSort(scope, dir, opts.DateSortOptions)
 	if err != nil {
 		return DateFiling{}, err
 	}
 
-	run := DateFiling{Path: plan.Path, Grain: plan.Grain, Deep: plan.Deep, Files: len(plan.Moves)}
-	report := func() {
-		if onProgress == nil {
-			return
-		}
-		at := run
-		at.Notes = append([]string(nil), run.Notes...)
-		onProgress(at)
-	}
-	note := func(line string) {
-		if len(run.Notes) < maxDateFileNotes {
-			run.Notes = append(run.Notes, line)
-		}
-	}
-	report()
-
-	if len(plan.Moves) == 0 {
-		return run, nil
-	}
-
-	// The folders first, in one write: nothing can be moved into a folder that
-	// is not there, and all of them or none is the only answer worth having.
-	var missing []string
+	steps := organizePlan{path: plan.Path, emptied: plan.Emptied, was: make(map[string]string, len(plan.Moves))}
 	for _, f := range plan.Folders {
 		if !f.Exists {
-			missing = append(missing, f.Path)
+			steps.folders = append(steps.folders, f.Path)
 		}
 	}
-	if err := v.Mkdirs(scope, missing); err != nil {
-		return run, fmt.Errorf("could not make the folders to file into: %w", err)
-	}
-	run.Folders = len(missing)
-	report()
-
-	batch := opts.batch
-	if batch <= 0 {
-		batch = dateFileBatch
-	}
-	// A batch begun is a batch finished: its index write is not the context's
-	// to interrupt, and its pictures follow it whether or not somebody has
-	// pressed Stop in the meantime.
-	whole := context.WithoutCancel(ctx)
-
-	for start := 0; start < len(plan.Moves); start += batch {
-		if ctx.Err() != nil {
-			run.Stopped = true
-			run.Current = ""
-			return run, nil
-		}
-		// The vault this is filing has to still be open. MoveMany finds its
-		// files by ID across every open vault, so a sub vault locked under a
-		// run would otherwise read as a batch of files that had all gone
-		// missing, one after another to the end of the plan.
-		if err := v.scopeOpen(scope); err != nil {
-			return run, fmt.Errorf("stopped after %d of %d files: %w", run.Done, run.Files, err)
-		}
-		moves := plan.Moves[start:min(start+batch, len(plan.Moves))]
-
-		orders := make([]MoveOrder, len(moves))
-		names := make(map[string]string, len(moves))
-		for i, m := range moves {
-			orders[i] = MoveOrder{ID: m.ID, Dir: m.To, Name: m.As}
-			names[m.ID] = JoinPath(m.Dir, m.Name)
-		}
-		run.Current = relativeTo(moves[0].To, plan.Path)
-		report()
-
-		moved, err := v.MoveMany(whole, orders)
-		if err != nil {
-			return run, fmt.Errorf("stopped after %d of %d files: %w", run.Done, run.Files, err)
-		}
-		run.Done += len(moves)
-		run.Filed += moved.Moved
-		run.Unfiled += len(moved.Refused) + len(moved.Missing)
-		for _, line := range moved.Refused {
-			note(line)
-		}
-		for _, id := range moved.Missing {
-			note(names[id] + ": no longer in the vault")
-		}
-		report()
+	steps.moves = make([]MoveOrder, len(plan.Moves))
+	for i, m := range plan.Moves {
+		steps.moves[i] = MoveOrder{ID: m.ID, Dir: m.To, Name: m.As}
+		steps.was[m.ID] = JoinPath(m.Dir, m.Name)
 	}
 
-	// And then what the moves emptied, in one write. Nothing here can take a
-	// file with it: a folder a refused move left something in is kept, and
-	// named.
-	if opts.Prune && len(plan.Emptied) > 0 {
-		if ctx.Err() != nil {
-			run.Stopped = true
-			run.Current = ""
-			return run, nil
-		}
-		run.Current = "clearing up the folders left empty"
-		report()
-
-		cleared, err := v.RemoveEmptyFolders(whole, scope, plan.Emptied)
-		if err != nil {
-			return run, fmt.Errorf("the files are filed, but the folders left empty are still there: %w", err)
-		}
-		run.Removed = len(cleared.Removed)
-		run.Kept = len(cleared.Kept)
-		for _, line := range cleared.Kept {
-			note(line)
-		}
+	as := func(run OrganizeRun) DateFiling {
+		return DateFiling{OrganizeRun: run, Grain: plan.Grain, Deep: plan.Deep}
 	}
-
-	run.Current = ""
-	return run, nil
-}
-
-// scopeOpen reports whether a vault's index can be read and written now: nil,
-// or why not — locked, or a sub vault that is.
-func (v *Vault) scopeOpen(scope Scope) error {
-	v.mu.RLock()
-	defer v.mu.RUnlock()
-	_, err := v.manifestForLocked(scope)
-	return err
-}
-
-// relativeTo is a path as it reads from the folder being worked on, which is
-// the only part of it worth showing beside that folder's name.
-func relativeTo(full, base string) string {
-	if base == "/" {
-		return strings.TrimPrefix(full, "/")
+	var progress func(OrganizeRun)
+	if onProgress != nil {
+		progress = func(at OrganizeRun) { onProgress(as(at)) }
 	}
-	return strings.TrimPrefix(strings.TrimPrefix(full, base), "/")
+	run, err := v.carryOut(ctx, scope, steps, opts.Prune, opts.batch, progress)
+	return as(run), err
 }

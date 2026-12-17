@@ -20,14 +20,16 @@ import (
 // and carried out by vault.FileByDate, and the strip over the file list says
 // where it has got to, on this page or the next one opened.
 //
-// One at a time. A second ask for the same filing joins the run going; any
-// other is refused with 409 until it is done. Locking the vault ends it, like
+// One at a time, and not beside a flatten either (see flatten_run.go). A
+// second ask for the same filing joins the run going; any other is refused
+// with 409 until it is done. Locking the vault ends it, like
 // every job that writes the index: what it filed is filed, and filing again
 // picks up exactly what is left.
 
-// dateFileTimeout bounds a run. It is index work and a pack of pictures per
-// folder, so even a very large one is hours; a day is a run that has hung.
-const dateFileTimeout = 24 * time.Hour
+// organizeTimeout bounds a run of either of the organizer's jobs. It is twenty
+// index writes and a pack of pictures per folder, so even a very large one is
+// minutes; a day is a run that has hung.
+const organizeTimeout = 24 * time.Hour
 
 // dateFileWatch holds the run that is going, or the last one that ran.
 type dateFileWatch = jobWatch[vault.DateFiling, vault.DateFiling]
@@ -85,6 +87,10 @@ func (s *Server) handleDateFileStart(w http.ResponseWriter, r *http.Request) {
 		vaultErrorResponse(w, err)
 		return
 	}
+	if s.flattens.running() || s.prunes.running() || s.timeFixes.running() {
+		organizeBusy(w)
+		return
+	}
 
 	status, outcome := s.dateFiles.start(dateFileScope(scope, dir, opts),
 		func(ctx context.Context, onProgress func(vault.DateFiling)) (*vault.DateFiling, error) {
@@ -96,7 +102,7 @@ func (s *Server) handleDateFileStart(w http.ResponseWriter, r *http.Request) {
 				return nil, err
 			}
 			return &run, nil
-		}, dateFileTimeout)
+		}, organizeTimeout)
 
 	switch outcome {
 	case jobStarted:
@@ -104,8 +110,7 @@ func (s *Server) handleDateFileStart(w http.ResponseWriter, r *http.Request) {
 	case jobJoined:
 		writeJSON(w, http.StatusOK, status)
 	default:
-		writeError(w, http.StatusConflict,
-			"another folder is already being filed by date — wait for that to finish", "DATE_FILING_BUSY")
+		organizeBusy(w)
 	}
 }
 

@@ -214,14 +214,16 @@ func (v *Vault) SetThumbs(ctx context.Context, scope Scope, dir string, thumbs m
 		v.mu.RUnlock()
 		return err
 	}
+	// One walk of the index for the lot. ByID per picture walks it once each,
+	// which for a pack's worth carried into a folder of a camera roll is two
+	// thousand walks of a hundred thousand rows.
 	wanted := make(map[string][]byte, len(thumbs))
-	for id, data := range thumbs {
-		if len(data) == 0 || len(data) > MaxThumbBytes {
+	for _, entry := range m.Entries {
+		data, ok := thumbs[entry.ID]
+		if !ok || entry.Dir != dir || len(data) == 0 || len(data) > MaxThumbBytes {
 			continue
 		}
-		if entry := m.ByID(id); entry != nil && entry.Dir == dir {
-			wanted[id] = data
-		}
+		wanted[entry.ID] = data
 	}
 	v.mu.RUnlock()
 

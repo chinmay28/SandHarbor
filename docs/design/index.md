@@ -173,13 +173,13 @@ holding nothing directly can still have something below it; a folder is safe to
 remove exactly when the deep count is zero. Folders never used are included
 (`Manifest.AllFolders`), since those are what the empty-folder tool looks for.
 
-**No organizer endpoint writes.** A flatten is a `POST /api/files/{id}/move` per
-file then a `DELETE /api/folders` per emptied folder; a date sort adds a
-`POST /api/folders` per date folder first; a purge is a `DELETE /api/files/{id}`
-per match. The loop runs **in the browser, one item at a time**: a run that stalls
-on the fortieth of two hundred has moved thirty-nine things and can name the one
-that refused. A single server-side "flatten" call could half-succeed with no way
-to say which half, and could not show progress.
+**The planners do not write.** What changes the tree — flattening, filing by
+date and removing empty folders — is carried out on the server as a job (see
+[below](#carrying-out-a-flatten-or-a-filing)); they ran in the browser once, a
+request per batch, and at a hundred thousand files that held a dialog open for
+hundreds of index writes. The job keeps what the browser loop gave — progress, a
+count of what moved, and the reason for each file or folder that did not. A
+purge is the ordinary delete, a `DELETE /api/files/{id}` per match.
 
 Two invariants make that composition safe without the server knowing an
 organizer exists:
@@ -225,6 +225,12 @@ function over a list of files and a list of folders.
 - **Names are never freed by the moves that vacate them**, so the plan holds in
   any order, including the order a stalled run left behind.
 
+`Vault.RunFlatten` (`flattenrun.go`, `/api/folders/flatten/run`) carries the plan
+out exactly as filing by date is carried out below. A stopped flatten is not
+idempotent the way a stopped filing is — what came up is now near the top, and
+flattening again plans from there — but nothing is lost, and with `keep` 0 a
+second run brings up the rest.
+
 ### Filing by date
 
 A plan that is not a rearrangement of the survey either:
@@ -233,20 +239,54 @@ modified time, a calendar and a simulation of the tree afterwards, and returns t
 finished plan: folders to make, which file goes where under what name, and which
 folders the moves leave empty.
 
-The server carries it out. `Vault.FileByDate` (`datefile.go`) takes the plan
-again as the run starts, makes the folders in one write (`Mkdirs`), moves the
-files 500 to an index write (`MoveMany`), and removes what that emptied in one
-more (`RemoveEmptyFolders`, which cannot take a file with it). The server runs it
-as a job (`date_file_run.go`, `/api/folders/date-sort/run`), so the page that
-asked can be closed. It was the browser's to run, a batch to a request, until a
-camera roll of a hundred thousand files made that a dialog held open for hundreds
-of index writes.
+The server carries it out: `Vault.FileByDate` (`datefile.go`, job in
+`date_file_run.go`, `/api/folders/date-sort/run`).
+
+### Carrying out a flatten or a filing
+
+Both plans end as the same three things — folders to make, files to move under a
+planned name, folders the moves leave empty — and `carryOut` (`organizerun.go`)
+does them for both: it makes the folders in one write (`Mkdirs`), moves the files
+in batches, carries their thumbnails between packs once, and removes what the
+moves emptied in one more write (`RemoveEmptyFolders`, which cannot take a file
+with it). The plan is made again as the run starts, from the same answers the
+dialog showed. Each is a job on the server (`date_file_run.go`,
+`flatten_run.go`), so the page that asked can be closed, and only one runs at a
+time: both move whole trees, and a flatten under a filing would plan against a
+tree the filing is rearranging.
+
+Removing the empty folders under one is the last of those passes on its own:
+`Vault.RunPrune` (`prunerun.go`, job in `prune_run.go`,
+`/api/folders/prune/run`) finds every folder below that holds no file at any
+depth, as the run starts, and hands them to `carryOut` deepest first — one index
+write where the browser's loop was one per folder. It is the third of the jobs
+only one of which runs at a time: a flatten or a filing makes its folders before
+it fills them, and a prune in between would take them away.
+
+What it costs is the number of times it writes the index and each pack, never the
+moves themselves, which are a field on each record:
+
+- **At most 20 index writes for the moves** (`organizeBatchFor`: at least 500 to
+  a batch, more as the plan grows). The index is written whole each time, and at
+  108,000 files that is a 150 MB file and about two seconds. A fixed batch of 500
+  was 217 writes; the browser's 200 to a request, 543.
+- **Each folder's thumbnail pack is written once**, after the last batch. A pack
+  is one stored object of up to 2,048 pictures (some 30 MB, sent to every
+  account), and carrying pictures with each batch rewrote the folder being filed
+  out of once per batch. Until the run ends, a moved file's picture is still in
+  its old folder's pack.
+
+Measured filing 108,536 files with a full pack, the run went from about eleven
+minutes to one; a flatten of the same tree is the same writes.
+
+Particular to filing by date:
 
 - **A file already in the folder its date names is *settled*, not moved.** The
   tool is idempotent, and a run that was stopped — by its Stop, a lock or the
   process ending — is finished by running it again.
 - **A batch begun is finished.** Stop takes effect between batches, so every file
-  the run counted is in the index, pictures and all.
+  the run counted is in the index, and the pictures of what it moved are carried
+  before it ends.
 - **Names are never freed by the moves that vacate them.** Every landing name is
   checked against the destination now and everything else arriving, and a name
   being moved out of stays taken. The plan holds in any order, including the order
@@ -287,8 +327,19 @@ Three decisions:
 - **Only `ModifiedAt` changes.** `CreatedAt` is when the file landed here, which
   the import's re-fetch guard reads.
 - **The date inside cannot be previewed**, since reading it is the cost. So the
-  name half is a plan the browser shows row by row, and the content half is a
-  batch whose answer says what it found.
+  name half is a plan the browser shows row by row, and the content half is
+  counted afterwards.
+
+`Vault.RunTimeFix` (`timefixrun.go`, job in `time_fix_run.go`,
+`/api/folders/timestamps/run`) carries the plan out on the server. The page used
+to send it a batch to a request, eight files opened to each, and every request
+was a write of the whole index: a hundred thousand photographs was twelve
+thousand writes over hours of reading. The run sets every named date in one
+write, then reads the files a few at a time (`readDates`, the reading half of
+`FixTimesFromContent`) and writes what they said every `timeFlushFor` reads, at
+most about twenty writes. A run stopped or lost forgets at most the reads since
+the last write, and those are settled or read again next time. It waits only on
+filing by date, the one job that reads these dates.
 
 ### Duplicates
 

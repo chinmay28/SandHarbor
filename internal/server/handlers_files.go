@@ -1870,8 +1870,9 @@ func (s *Server) handleFolderDateSort(w http.ResponseWriter, r *http.Request) {
 // (`from=leaf`). `merge=1` lets same-named folders brought side by side become
 // one, and `prefix=1` names each moved file after the folders it loses.
 //
-// Read-only, like the date sort above and for the same reason: the browser
-// runs the plan over the endpoints that already existed. See vault.Flatten.
+// Read-only, like the date sort above: it is the plan a page shows before
+// anything is done. Carrying it out is a job the server runs, asked for with
+// the same questions — see flatten_run.go. See vault.Flatten.
 func (s *Server) handleFolderFlatten(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	dir := q.Get("path")

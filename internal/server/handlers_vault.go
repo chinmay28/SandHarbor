@@ -257,6 +257,9 @@ func (s *Server) handleVaultLock(w http.ResponseWriter, r *http.Request) {
 	// A filing by date stops between batches: every one it counted is in the
 	// index, and filing again picks up exactly what is left.
 	s.dateFiles.stopAll()
+	s.flattens.stopAll()
+	s.prunes.stopAll()
+	s.timeFixes.stopAll()
 	s.checks.stopAll()
 	s.repairs.stopAll()
 	s.checksums.stopAll()

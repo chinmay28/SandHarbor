@@ -29,10 +29,10 @@ none of them acts on rows you picked one by one.
 
 | Entry | What it does |
 |---|---|
-| **Flatten into this folder** | Every file below comes up to here, or only part of the way: see [Flattening part of the way](#flattening-part-of-the-way). Name collisions are planned before anything moves: numbered the way a desktop file manager numbers them, or, with **Name each file after the folders it came from**, `2023/corfu/IMG_0001.jpg` becomes `2023 - corfu - IMG_0001.jpg`. **Show all N moves** lists every `old → new` with the renamed ones highlighted. **Remove the folders left behind** (on by default) drops the emptied folders afterwards. |
-| **File into folders by date** | The reverse of a flatten, for a camera roll or ten years of statements: files go into `2026/January` (or just `2026`) by the date each was last modified, read in your local time. **This folder** files only what is loose here; **Everything under it** takes the lot and then offers to remove what the moves emptied. The filing runs on the server: see [below](#filing-by-date-runs-on-the-server). |
+| **Flatten into this folder** | Every file below comes up to here, or only part of the way: see [Flattening part of the way](#flattening-part-of-the-way). Name collisions are planned before anything moves: numbered the way a desktop file manager numbers them, or, with **Name each file after the folders it came from**, `2023/corfu/IMG_0001.jpg` becomes `2023 - corfu - IMG_0001.jpg`. **Show all N moves** lists every `old → new` with the renamed ones highlighted. **Remove the folders left behind** (on by default) drops the emptied folders afterwards. The flatten runs on the server: see [below](#filing-flattening-and-removing-empty-folders-run-on-the-server). |
+| **File into folders by date** | The reverse of a flatten, for a camera roll or ten years of statements: files go into `2026/January` (or just `2026`) by the date each was last modified, read in your local time. **This folder** files only what is loose here; **Everything under it** takes the lot and then offers to remove what the moves emptied. The filing runs on the server: see [below](#filing-flattening-and-removing-empty-folders-run-on-the-server). |
 | **Fix timestamps** | Gives each file back the date it was made: the one in its name, or the one a camera wrote inside a photo or video. See [below](#fixing-timestamps). |
-| **Remove empty folders** | Every folder under here that holds no file at any depth, deepest first. Each is removed on its own, never recursively, so a folder that turns out to hold something is refused rather than emptied. |
+| **Remove empty folders** | Every folder under here that holds no file at any depth, deepest first. Each is removed on its own, never recursively, so a folder that turns out to hold something is refused rather than emptied. It runs on the server: see [below](#filing-flattening-and-removing-empty-folders-run-on-the-server). |
 | **Remove files by type** | Pick the kinds (`.nfo`, `.txt`…, each with a count and size) and erase them, through the same confirmation the delete button uses. |
 | **Select files by type** | Pick kinds and select them instead. Files deeper down join the selection as *"N from folders below"*, and every selection button acts on them. Selecting every `.srt` under a films folder and moving it to `/Subtitles` is two clicks and a folder pick. |
 | **Find duplicates** | See [below](#finding-duplicates). |
@@ -71,21 +71,30 @@ stopped partway is finished by pressing it again. Files with no modified date ar
 counted and left alone. Destination names are planned first, so nothing lands on
 an existing file.
 
-### Filing by date runs on the server
+### Filing, flattening and removing empty folders run on the server
 
-Pressing **File N files** closes the dialog. The server does the filing, so you
+Pressing **File N files** or **Flatten N files** closes the dialog. The server does the moving, so you
 can close the page or let the phone sleep: a hundred thousand photos is hundreds
 of rewrites of the index, and none of them needs a page held open. A bar above
 the file list says how far it has got and which folder it is filling, and the
 listing fills in as it goes. When it is done the bar becomes one line saying how
-many files were filed, how many folders were made and removed, and anything that
-could not be moved and why.
+many files were filed or brought up, how many folders were made and removed, and
+anything that could not be moved and why.
 
-- **Stop** on the bar ends it after the batch in hand. What was filed stays
-  filed; press **File into folders by date** again to finish the rest.
+- **Stop** on the bar ends it after the batch in hand. What was moved stays
+  moved. Press **File into folders by date** again to file the rest; a flatten
+  pressed again plans from the tree as it now is, so with no levels kept it
+  brings up the rest.
 - Locking the vault ends it the same way.
-- One folder is filed at a time. Opening the dialog while a run is going shows
-  the plan but no button until that run is done.
+- One folder is filed or flattened at a time. Opening either dialog while a run
+  is going shows the plan but no button until that run is done.
+
+**Remove empty folders** runs on the server the same way: pressing **Remove N**
+closes the dialog, and the line above the file list says how many went. The
+server looks again as it starts, so a folder something has landed in since is
+left where it is and named. It takes them all in one rewrite of the index, so
+there is nothing to watch for long, and it waits its turn behind a filing or a
+flatten — whose new folders are empty until they are filled.
 
 **Nothing here touches a cloud account except deleting**, and reading the date
 inside a photo, which only reads. A file's parts are named after the file, not
@@ -95,11 +104,10 @@ rename.
 **A run that stalls tells you where.** Each tool reads the folder once
 (`GET /api/folders/survey`, or `GET /api/folders/flatten` and
 `GET /api/folders/date-sort` for those two, and `GET /api/folders/timestamps`
-for the timestamps; all walk the index and contact nothing). Filing by date is
-then the server's, as above. For the others the browser runs the moves, a batch
-to a request, through the ordinary endpoints, so their dialog stays open until
-they are done. Either way a run that stops partway has moved exactly what it
-says and names what refused, and running the tool again picks up what is left.
+for the timestamps; all walk the index and contact nothing). Filing by date,
+flattening, removing empty folders and fixing timestamps are then the server's,
+as above. A run that stops partway has done exactly what it says and names what
+refused, and running the tool again picks up what is left.
 
 ## Fixing timestamps
 
@@ -138,6 +146,11 @@ what is loose here, **Everything under it** at the lot.
 - **It is safe to press twice.** A file put right agrees with itself, so a second
   press finds nothing to do, and a run that stopped is finished by pressing it
   again.
+- **It runs on the server.** Pressing the button closes the dialog, and the bar
+  above the file list counts the files checked, with a Stop. Opening a camera
+  roll is about a second a photo, so you can close the page or let the phone
+  sleep. It waits for a filing by date to finish, and a filing waits for it,
+  since filing reads these dates.
 
 Fix the timestamps first, then file by date.
 

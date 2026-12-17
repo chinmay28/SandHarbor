@@ -94,6 +94,24 @@ export function useDateFiling() {
   return useServerJob(api.dateFilingStatus, api.dateFilingStart, 'sand:date-filing')
 }
 
+/* Flattening a folder, on the server; see Organizer.jsx's Flatten. `start`
+   takes (path, {keep, from, merge, prefix, prune, vault}). */
+export function useFlattening() {
+  return useServerJob(api.flattenStatus, api.flattenStart, 'sand:flattening')
+}
+
+/* Removing the empty folders under one, on the server; see Organizer.jsx's
+   PruneEmpty. `start` takes (path, {vault}). */
+export function usePruning() {
+  return useServerJob(api.pruneStatus, api.pruneStart, 'sand:pruning')
+}
+
+/* Fixing a folder's timestamps, on the server; see Organizer.jsx's FixTimes.
+   `start` takes (path, {deep, read, offset, vault}). */
+export function useTimeFixing() {
+  return useServerJob(api.timeFixStatus, api.timeFixStart, 'sand:time-fixing')
+}
+
 /* Converting a disc image's film to an MKV, on the server; see
    ConvertDisc.jsx. `start` takes the image's file id. The status carries
    `available` as well: whether the server's machine has the ffmpeg it needs. */

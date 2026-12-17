@@ -2348,12 +2348,16 @@ class TestFlattenKeepingLevels:
         dialog.get_by_label("Merge folders that have the same name").check()
         expect(dialog.get_by_text(re.compile(r"^1 folder joins another"))).to_be_visible(timeout=20000)
 
-        # Two folders made, four files moved, five folders left empty.
+        # Two folders made, four files moved, five folders left empty — on the
+        # server, so the dialog goes as the run starts and the page says what
+        # it came to.
         dialog.get_by_role("button", name="Flatten 4 files").click()
-        app.wait_for_selector("text=11 tidied", timeout=60000)
-        app.get_by_role("dialog").get_by_role("button", name="Done").click()
+        expect(app.get_by_role("dialog")).to_have_count(0, timeout=20000)
+        expect(app.get_by_text(
+            "4 files in /gui-discs brought up, into 2 new folders."
+            " 5 folders left holding nothing were removed."
+        )).to_be_visible(timeout=60000)
 
-        app.wait_for_timeout(500)
         expect(app.locator('button[title="Open folder"]', has_text="cd1")).to_have_count(1, timeout=20000)
         expect(app.locator('button[title="Open folder"]', has_text="cd2")).to_have_count(1)
         expect(app.locator('button[title="Open folder"]', has_text="abba")).to_have_count(0)
@@ -2362,6 +2366,53 @@ class TestFlattenKeepingLevels:
         app.get_by_text("cd1", exact=True).first.click()
         app.wait_for_selector("text=one (2).txt", timeout=20000)
         assert listed_files(app) == ["one (2).txt", "one.txt", "two.txt"]
+
+
+class TestRemoveEmptyFolders:
+    """The empty folders under one, removed by the server.
+
+    Which folders count as empty is the vault's (vault.RunPrune and the API
+    tests over it). What only the page can show is that the dialog hands the
+    run over and goes, and the strip says what it came to.
+    """
+
+    def test_the_empty_folders_go_and_the_one_holding_a_file_stays(self, app):
+        make_folder(app, "leftovers")
+        app.evaluate(
+            """async () => {
+                 for (const path of ['/leftovers/a/b', '/leftovers/c', '/leftovers/kept']) {
+                   const made = await fetch('/api/folders', {
+                     method: 'POST', headers: { 'Content-Type': 'application/json' },
+                     body: JSON.stringify({ path }),
+                   })
+                   if (!made.ok) throw new Error(await made.text())
+                 }
+                 const form = new FormData()
+                 form.append('files[]', new Blob([new TextEncoder().encode('words')], { type: 'text/plain' }), 'note.txt')
+                 form.append('path', '/leftovers/kept')
+                 const resp = await fetch('/api/files', { method: 'POST', body: form })
+                 if (!resp.ok) throw new Error(await resp.text())
+               }"""
+        )
+        app.get_by_text("leftovers", exact=True).first.click()
+        app.wait_for_load_state("networkidle")
+
+        app.locator('button[aria-label="Organize and automate this folder"]').click()
+        app.get_by_role("button", name=re.compile("Remove empty folders")).click()
+        dialog = app.get_by_role("dialog", name="Remove empty folders")
+        dialog.wait_for(timeout=20000)
+
+        # a/b, a and c; kept holds a file.
+        dialog.get_by_role("button", name="Remove 3").click()
+        expect(app.get_by_role("dialog")).to_have_count(0, timeout=20000)
+        expect(app.get_by_text("3 empty folders under /leftovers removed.")).to_be_visible(timeout=60000)
+
+        expect(app.locator('button[title="Open folder"]', has_text="kept")).to_have_count(1, timeout=20000)
+        left = app.evaluate(
+            """async () => (await (await fetch('/api/folders/survey?path=/leftovers')).json())
+                 .folders.map((f) => f.path)"""
+        )
+        assert left == ["/leftovers/kept"]
 
 
 class TestFileIntoFoldersByDate:
@@ -2535,9 +2586,11 @@ class TestFixTimestamps:
         dialog.get_by_role("button", name=re.compile("Show all 1 date")).click()
         expect(dialog.get_by_text(re.compile(r"IMG_20190704_101502\.txt"))).to_be_visible()
 
+        # The run is the server's: the dialog goes as it starts, and the
+        # strip above the file list says what it came to.
         dialog.get_by_role("button", name="Check and fix 2 files").click()
-        app.wait_for_selector("text=2 timestamps fixed.", timeout=60000)
-        app.get_by_role("dialog").get_by_role("button", name="Done").click()
+        expect(app.get_by_role("dialog")).to_have_count(0, timeout=20000)
+        expect(app.get_by_text("2 timestamps in /arrived fixed.")).to_be_visible(timeout=60000)
 
         # The index says what the files said: 2019, both of them, and the one
         # with no date still the day it arrived.
@@ -2556,9 +2609,10 @@ class TestFixTimestamps:
         dialog = self._open_tool(app)
         expect(dialog.get_by_text("1 file", exact=True)).to_have_count(0, timeout=20000)
         dialog.get_by_role("button", name="Check and fix 1 file").click()
-        app.wait_for_selector("text=No timestamp needed changing.", timeout=60000)
-        expect(app.get_by_text("1 already agreed with the date inside.", exact=False)).to_be_visible()
-        app.get_by_role("dialog").get_by_role("button", name="Done").click()
+        expect(app.get_by_role("dialog")).to_have_count(0, timeout=20000)
+        expect(app.get_by_text(
+            "No timestamp in /arrived needed changing. 1 already agreed with its date."
+        )).to_be_visible(timeout=60000)
 
     def test_names_alone_contact_nothing_and_say_so(self, app, tmp_path):
         make_folder(app, "named-only")
@@ -2570,8 +2624,8 @@ class TestFixTimestamps:
         # No photo to open, so no tick to offer and a plain button.
         expect(dialog.get_by_role("checkbox")).to_have_count(0)
         dialog.get_by_role("button", name="Fix 1 file").click()
-        app.wait_for_selector("text=1 timestamp fixed.", timeout=60000)
-        app.get_by_role("dialog").get_by_role("button", name="Done").click()
+        expect(app.get_by_role("dialog")).to_have_count(0, timeout=20000)
+        expect(app.get_by_text("1 timestamp in /named-only fixed.")).to_be_visible(timeout=60000)
 
         app.wait_for_timeout(500)
         dialog = self._open_tool(app)
