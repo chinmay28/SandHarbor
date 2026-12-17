@@ -258,6 +258,7 @@ func (s *Server) handleVaultLock(w http.ResponseWriter, r *http.Request) {
 	// index, and filing again picks up exactly what is left.
 	s.dateFiles.stopAll()
 	s.flattens.stopAll()
+	s.prunes.stopAll()
 	s.checks.stopAll()
 	s.repairs.stopAll()
 	s.checksums.stopAll()

@@ -696,18 +696,6 @@ export const api = {
      rather than after where it sits, so they never move. */
   moveFile: (id, dir, name) =>
     request(`/api/files/${encodeURIComponent(id)}/move`, { method: 'POST', body: { dir, name } }),
-  /* A batch of moves in one request and one index write — what a plan of
-     thousands needs, where moveFile that many times over re-seals the whole
-     index for each one and carries each thumbnail between its two folders'
-     packs on its own, which is quadratic in the size of the folder.
-
-     `moves` is `{ id, dir, name }` a row, the same three fields moveFile
-     takes, and an empty `dir` or `name` leaves that half alone. They are
-     applied in the order given, so a batch means exactly what the same rows
-     would have meant one at a time. The answer says how many moved, which IDs
-     named nothing, and one line per row that could not be applied — so a
-     caller running a plan in pieces always knows which of its rows landed. */
-  moveFiles: (moves) => request('/api/files/move', { method: 'POST', body: { moves } }),
 
   /* Move a file, or a folder and everything under it, onto other clouds.
      Only the parts that are not already on one of the chosen accounts are
@@ -734,22 +722,6 @@ export const api = {
 
   createFolder: (path, vault = '') =>
     request('/api/folders', { method: 'POST', body: { path, vault } }),
-  /* Several folders in one request and one index write, for the same reason
-     moveFiles exists: filing a decade of photographs into months makes a
-     hundred and twenty folders before it moves anything. Missing parents are
-     created along the way, a folder already there is not an error, and either
-     every one of them is there afterwards or none is. */
-  createFolders: (paths, vault = '') =>
-    request('/api/folders', { method: 'POST', body: { paths, vault } }),
-  /* Remove a folder in the foreground: with `recursive` everything under it
-     goes, and the request holds open until it has. The organizer uses it
-     for the empty folders a tidy-up leaves behind, which is index work and
-     over at once; anything with files in it goes through erase() instead,
-     where it runs on the machine. */
-  deleteFolder: (path, recursive, vault = '') =>
-    request(`/api/folders?path=${encodeURIComponent(path)}${recursive ? '&recursive=1' : ''}${vaultParam(vault)}`,
-      { method: 'DELETE' }),
-
   /* Every folder in the vault, root first — the whole tree in one answer,
      which is what picking a destination needs. Folder paths and nothing else:
      no file names, no sizes, no placements. */
@@ -765,12 +737,11 @@ export const api = {
      below it with its kind, its size and how deep it sits, and every folder
      below it with what that folder is holding.
 
-     This is what the organizer plans from. It reads and nothing else — the
-     tidying itself runs over moveFiles, deleteFile and deleteFolder above, a
-     few hundred moves to a request, so a run that stalls halfway has moved
-     exactly what its progress said it had and the rest is untouched. No
-     account is contacted: the index is already open on the server, and this is
-     a walk of it. */
+     This is what the organizer plans from. It reads and nothing else — what
+     the organizer then does to a tree runs on the server (dateFilingStart,
+     flattenStart, pruneStart), and erasing by kind goes through the ordinary
+     delete. No account is contacted: the index is already open on the server,
+     and this is a walk of it. */
   survey: (path, vault = '') =>
     request(`/api/folders/survey?path=${encodeURIComponent(path)}${vaultParam(vault)}`),
 
@@ -824,6 +795,18 @@ export const api = {
       { method: 'POST', body: { path, keep, from, merge, prefix, prune } }),
   flattenStatus: () => request('/api/folders/flatten/run'),
   flattenStop: () => request('/api/folders/flatten/run', { method: 'DELETE' }),
+
+  /* Removing every folder under `path` that holds nothing at any depth, as a
+     job on the server: the folders are found as it starts and removed deepest
+     first in one index write, and one that holds something by then is left
+     and named. Status and stop as above, with only {path, removed, kept,
+     notes, current, stopped} worth reading; one of the three organizer jobs at
+     a time, so a start while another is going is refused with ORGANIZE_BUSY. */
+  pruneStart: (path, { vault = '' } = {}) =>
+    request(`/api/folders/prune/run${vault ? `?vault=${encodeURIComponent(vault)}` : ''}`,
+      { method: 'POST', body: { path } }),
+  pruneStatus: () => request('/api/folders/prune/run'),
+  pruneStop: () => request('/api/folders/prune/run', { method: 'DELETE' }),
 
   /* Which files under a folder are dated the day they arrived rather than the
      day they were made. `fixes` are the ones whose name states a date their

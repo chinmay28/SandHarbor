@@ -338,6 +338,7 @@ unlocked vault; **quiet** is a session check that does not count as use;
 | GET | `/api/folders/survey` · `/flatten` · `/date-sort` · `/timestamps` · `/stats` · `/duplicates` | session | Read-only folder analyses |
 | POST · GET · DELETE | `/api/folders/date-sort/run` | session | File a folder by date (server job) · status · stop |
 | POST · GET · DELETE | `/api/folders/flatten/run` | session | Flatten a folder (server job) · status · stop |
+| POST · GET · DELETE | `/api/folders/prune/run` | session | Remove the empty folders under one (server job) · status · stop |
 | POST | `/api/folders/timestamps` | session | Set modified times, or read them from inside photos and videos |
 | POST | `/api/folders/zip` | session | Mint a folder zip link |
 | GET | `/zip/{token}/{name}` | ticket | Download the zip |
@@ -1112,14 +1113,14 @@ it is gone.
 | `POST /api/folders/zip` | `{path, vault?}` | `201 {url: "/zip/<token>/<name>.zip", name, files, folders, bytes, expires_at, expires_in}`; `409 NEEDS_CONVERSION` if anything under it is in the old format |
 
 The survey, flatten, date-sort, timestamps (`GET`) and duplicates endpoints are
-read-only planners. The browser carries out their plans over the move, delete
-and folder endpoints, except the date-sort and flatten plans, which the server carries out:
+read-only planners. What changes the tree is carried out by the server, as one of three jobs of which only one
+runs at a time — a start while another is going is `409 ORGANIZE_BUSY`:
 
 `POST /api/folders/date-sort/run?vault=` `{path, grain?: "month"|"year", deep?, offset?, prune?}` files the
 folder by date as a job on the server: it makes the date-sort plan for those answers again and carries it
 out — the folders, the moves in at most 20 index writes, and with `prune` the folders that leaves holding
 nothing. → `202` with the job, `200` joining the run already going for the same filing, or
-`409 ORGANIZE_BUSY` when a different filing, or any flatten, is running; a folder or grain the plan refuses is refused here.
+`409 ORGANIZE_BUSY` when a different filing, or a flatten or prune, is running; a folder or grain the plan refuses is refused here.
 `GET` is the job — `{id, running, scope, started_at, finished_at?, progress?, result?, error?}` — with
 `progress` and `result` both `{path, grain, deep, files, done, moved, unmoved, folders, removed, kept,
 notes?: ["path: reason"], current?, stopped?}`: `files` is how many the plan moves, `done` how many the run
@@ -1131,10 +1132,17 @@ ends it. Whatever it filed stays filed, and asking again files what is left.
 `POST /api/folders/flatten/run?vault=` `{path, keep?, from?: "top"|"leaf", merge?, prefix?, prune?}` flattens
 the folder the same way: the flatten plan for those answers, made again and carried out in the same writes.
 With nothing to move and `prune`, the run is the clearing up alone. → `202`, `200` joining the same flatten,
-or `409 ORGANIZE_BUSY` when a different one, or any filing by date, is running; answers the plan refuses
+or `409 ORGANIZE_BUSY` when a different one, or a filing or prune, is running; answers the plan refuses
 (a negative `keep`, an unknown `from`) are refused here. `GET` and `DELETE` are as above, with `progress` and
 `result` `{path, keep, from, merge, prefix, files, done, moved, unmoved, folders, removed, kept, notes?,
 current?, stopped?}`. Whatever it moved stays moved; flattening again plans from the tree as it now is.
+
+`POST /api/folders/prune/run?vault=` `{path}` removes every folder strictly below `path` that holds no file at
+any depth: found as the run starts, removed deepest first in one index write, each non-recursively, so one
+that holds something by then is kept and named. `path` itself stays. → `202`, `200` joining the same
+folder's, `409 ORGANIZE_BUSY` while another of the three is running, or `404` for a folder that is not there.
+`GET` and `DELETE` are as above, with `progress` and `result` `{path, files: 0, removed, kept, notes?,
+current?, stopped?}`; `DELETE` stops it only before its write, after which the write is finished.
 
 `GET /api/folders/timestamps` lists, from the index alone, the files whose name
 states a date more than a day from their modified time (`fixes`, each with the

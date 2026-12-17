@@ -87,7 +87,7 @@ func (s *Server) handleDateFileStart(w http.ResponseWriter, r *http.Request) {
 		vaultErrorResponse(w, err)
 		return
 	}
-	if s.flattens.running() {
+	if s.flattens.running() || s.prunes.running() {
 		organizeBusy(w)
 		return
 	}

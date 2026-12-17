@@ -2368,6 +2368,53 @@ class TestFlattenKeepingLevels:
         assert listed_files(app) == ["one (2).txt", "one.txt", "two.txt"]
 
 
+class TestRemoveEmptyFolders:
+    """The empty folders under one, removed by the server.
+
+    Which folders count as empty is the vault's (vault.RunPrune and the API
+    tests over it). What only the page can show is that the dialog hands the
+    run over and goes, and the strip says what it came to.
+    """
+
+    def test_the_empty_folders_go_and_the_one_holding_a_file_stays(self, app):
+        make_folder(app, "leftovers")
+        app.evaluate(
+            """async () => {
+                 for (const path of ['/leftovers/a/b', '/leftovers/c', '/leftovers/kept']) {
+                   const made = await fetch('/api/folders', {
+                     method: 'POST', headers: { 'Content-Type': 'application/json' },
+                     body: JSON.stringify({ path }),
+                   })
+                   if (!made.ok) throw new Error(await made.text())
+                 }
+                 const form = new FormData()
+                 form.append('files[]', new Blob([new TextEncoder().encode('words')], { type: 'text/plain' }), 'note.txt')
+                 form.append('path', '/leftovers/kept')
+                 const resp = await fetch('/api/files', { method: 'POST', body: form })
+                 if (!resp.ok) throw new Error(await resp.text())
+               }"""
+        )
+        app.get_by_text("leftovers", exact=True).first.click()
+        app.wait_for_load_state("networkidle")
+
+        app.locator('button[aria-label="Organize and automate this folder"]').click()
+        app.get_by_role("button", name=re.compile("Remove empty folders")).click()
+        dialog = app.get_by_role("dialog", name="Remove empty folders")
+        dialog.wait_for(timeout=20000)
+
+        # a/b, a and c; kept holds a file.
+        dialog.get_by_role("button", name="Remove 3").click()
+        expect(app.get_by_role("dialog")).to_have_count(0, timeout=20000)
+        expect(app.get_by_text("3 empty folders under /leftovers removed.")).to_be_visible(timeout=60000)
+
+        expect(app.locator('button[title="Open folder"]', has_text="kept")).to_have_count(1, timeout=20000)
+        left = app.evaluate(
+            """async () => (await (await fetch('/api/folders/survey?path=/leftovers')).json())
+                 .folders.map((f) => f.path)"""
+        )
+        assert left == ["/leftovers/kept"]
+
+
 class TestFileIntoFoldersByDate:
     """A flat folder given a shape: 2026/January, from each file's own date.
 

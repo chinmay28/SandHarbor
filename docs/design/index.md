@@ -173,15 +173,13 @@ holding nothing directly can still have something below it; a folder is safe to
 remove exactly when the deep count is zero. Folders never used are included
 (`Manifest.AllFolders`), since those are what the empty-folder tool looks for.
 
-**The planners do not write.** Pruning is a `DELETE /api/folders` per empty
-folder and a purge a `DELETE /api/files/{id}` per match, run **in the browser,
-one item at a time**: a run that stalls on the fortieth of two hundred has done
-thirty-nine things and can name the one that refused. Flattening and filing by
-date are the exceptions, carried out on the server as a job (see
-[below](#carrying-out-a-flatten-or-a-filing)): at a hundred thousand files a
-request per batch held a dialog open for hundreds of index writes. The job keeps
-what the browser loop gave — progress, a count of what moved, and the reason for
-each file that did not.
+**The planners do not write.** What changes the tree — flattening, filing by
+date and removing empty folders — is carried out on the server as a job (see
+[below](#carrying-out-a-flatten-or-a-filing)); they ran in the browser once, a
+request per batch, and at a hundred thousand files that held a dialog open for
+hundreds of index writes. The job keeps what the browser loop gave — progress, a
+count of what moved, and the reason for each file or folder that did not. A
+purge is the ordinary delete, a `DELETE /api/files/{id}` per match.
 
 Two invariants make that composition safe without the server knowing an
 organizer exists:
@@ -253,9 +251,17 @@ in batches, carries their thumbnails between packs once, and removes what the
 moves emptied in one more write (`RemoveEmptyFolders`, which cannot take a file
 with it). The plan is made again as the run starts, from the same answers the
 dialog showed. Each is a job on the server (`date_file_run.go`,
-`flatten_run.go`), so the page that asked can be closed, and only one of the two
-runs at a time: both move whole trees, and a flatten under a filing would plan
-against a tree the filing is rearranging.
+`flatten_run.go`), so the page that asked can be closed, and only one runs at a
+time: both move whole trees, and a flatten under a filing would plan against a
+tree the filing is rearranging.
+
+Removing the empty folders under one is the last of those passes on its own:
+`Vault.RunPrune` (`prunerun.go`, job in `prune_run.go`,
+`/api/folders/prune/run`) finds every folder below that holds no file at any
+depth, as the run starts, and hands them to `carryOut` deepest first — one index
+write where the browser's loop was one per folder. It is the third of the jobs
+only one of which runs at a time: a flatten or a filing makes its folders before
+it fills them, and a prune in between would take them away.
 
 What it costs is the number of times it writes the index and each pack, never the
 moves themselves, which are a field on each record:

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { COLORS, FONT, formatBytes, formatDate, formatDay } from '../theme'
 import { api } from '../api'
-import { useDateFiling, useFlattening, useIsMobile } from '../hooks'
+import { useDateFiling, useFlattening, useIsMobile, usePruning } from '../hooks'
 import { ActionSheet, Banner, Button, IconButton, Modal, Spinner } from './ui'
 import { BulkDelete, Meter, useRun } from './BulkActions'
 import { DuplicatesTool } from './Duplicates'
@@ -643,24 +643,29 @@ function Flatten({ path, vault, onClose }) {
   )
 }
 
-/* Filing by date and flattening, the two runs that move a whole tree, of
-   which the server takes one at a time — and the one going may not be this
-   dialog's: a run somebody started and closed the dialog on is still going.
-   `busy` is the run in the way, if there is one: {path, what}. */
+/* Filing by date, flattening and removing empty folders, the three runs that
+   rearrange a whole tree, of which the server takes one at a time — and the
+   one going may not be this dialog's: a run somebody started and closed the
+   dialog on is still going. `busy` is the run in the way, if there is one:
+   {path, what}. */
 function useOrganizing() {
   const dateFiling = useDateFiling()
   const flatten = useFlattening()
+  const prune = usePruning()
   let busy = null
   if (dateFiling.status?.running) {
     busy = { path: dateFiling.status.progress?.path || '', what: 'filed by date' }
   } else if (flatten.status?.running) {
     busy = { path: flatten.status.progress?.path || '', what: 'flattened' }
+  } else if (prune.status?.running) {
+    busy = { path: prune.status.progress?.path || '', what: 'cleared of empty folders' }
   }
-  return { dateFiling, flatten, busy }
+  return { dateFiling, flatten, prune, busy }
 }
 
-/* Under a run's button: where it runs, or what it is waiting for. */
-function RunsOnServer({ busy, path }) {
+/* Under a run's button: where it runs, or what it is waiting for. `after` is
+   what a run stopped part-way leaves. */
+function RunsOnServer({ busy, path, after = 'whatever it has moved when it stops stays moved' }) {
   if (busy) {
     return (
       <Banner tone="info">
@@ -677,7 +682,7 @@ function RunsOnServer({ busy, path }) {
     }}>
       It runs on the server: this closes, and you can close the page or let the phone
       sleep — the bar above the file list says where it has got to, and can stop it.
-      No account is contacted, and whatever it has moved when it stops stays moved.
+      No account is contacted, and {after}.
     </p>
   )
 }
@@ -1427,28 +1432,26 @@ function TimeRun({ title, subtitle, steps, onClose, onDone }) {
    removed on its own, non-recursively, so the only way a parent can go is after
    its children have. A folder that turns out to be holding something is refused
    by the server rather than emptied, which is the guarantee that makes this
-   safe to press without reading the list. */
-function PruneEmpty({ survey, vault, onClose, onDone }) {
-  const [started, setStarted] = useState(null)
+   safe to press without reading the list.
+
+   The list is this survey's; the run is the server's, which finds the empty
+   folders again as it starts and removes them all in one index write — where
+   a request per folder from here was a whole-index write each, a few hundred
+   of them for what a phone's camera folders leave behind. So the button
+   hands over the folder and closes, as filing by date and flattening do. */
+function PruneEmpty({ survey, vault, onClose }) {
+  const organizing = useOrganizing()
+  const [starting, setStarting] = useState(false)
 
   const base = survey.path
   const empty = useMemo(
     () => deepestFirst(survey.folders.filter((f) => f.total === 0)), [survey.folders])
 
-  if (started) {
-    return (
-      <Run
-        title="Remove empty folders"
-        subtitle={base}
-        items={started}
-        verb="Removing"
-        done="removed"
-        vault={vault}
-        base={base}
-        onClose={onClose}
-        onDone={onDone}
-      />
-    )
+  const begin = async () => {
+    setStarting(true)
+    const began = await organizing.prune.start(base, { vault })
+    if (began) onClose()
+    else setStarting(false)
   }
 
   return (
@@ -1480,14 +1483,18 @@ function PruneEmpty({ survey, vault, onClose, onDone }) {
             note="Deepest first, so a folder whose only contents were empty folders goes after them."
           />
 
+          {organizing.prune.error && <Banner tone="error">{organizing.prune.error}</Banner>}
+          <RunsOnServer
+            busy={organizing.busy}
+            path={base}
+            after="a folder that holds something by then is left where it is"
+          />
+
           <Actions>
-            <Button
-              variant="primary"
-              onClick={() => setStarted(empty.map((f) => ({
-                kind: 'folder', path: f.path, name: relative(f.path, base),
-              })))}
-            >Remove {empty.length}</Button>
-            <Button variant="ghost" onClick={onClose}>Cancel</Button>
+            {!organizing.busy && (
+              <Button variant="primary" disabled={starting} onClick={begin}>Remove {empty.length}</Button>
+            )}
+            <Button variant="ghost" onClick={onClose}>{organizing.busy ? 'Close' : 'Cancel'}</Button>
           </Actions>
         </>
       )}
@@ -1692,205 +1699,6 @@ function Scope({ deep, here, all, onChange }) {
    file, by ID. */
 function asItem(file) {
   return { kind: 'file', key: `file:${file.id}`, name: file.name, file }
-}
-
-/* --- The run --------------------------------------------------------- */
-
-/* How many moves go in one request.
-
-   The whole reason a plan is sent in batches at all: a move is a rewrite of
-   the index, and a file changing folder also carries its thumbnail between two
-   folders' packs, which is two more. One request per file made filing a camera
-   roll of ten thousand into months quadratic in the size of the folder — the
-   index re-sealed ten thousand times, and a pack of pictures uploaded twenty
-   thousand — where the whole job is a folder field on ten thousand records.
-
-   A few hundred to a request is the balance. Large enough that the index is
-   written once for hundreds rather than once each; small enough that the bar
-   moves often, that a stall costs at most this many rows, and that what a run
-   says it has done it really has — every batch that has come back is committed,
-   whatever happens to the next one. */
-const MOVES_PER_REQUEST = 200
-
-/* The plan in the pieces it is sent in.
-
-   Consecutive rows of the same kind travel together, which is what makes this
-   worth doing: the folders a flatten makes are one request, its moves are a
-   request per few hundred, and the order between them is untouched — a plan's
-   folders still exist before anything is moved into them. Removing a folder
-   stays one at a time, because each is refused on its own if it turns out to
-   still hold something and there are never many of them. */
-function stepsOf(items, base) {
-  const steps = []
-  for (const item of items) {
-    const last = steps[steps.length - 1]
-    if (item.kind === 'mkdir') {
-      if (last?.kind === 'mkdirs') {
-        last.paths.push(item.path)
-        last.span++
-        continue
-      }
-      steps.push({ kind: 'mkdirs', paths: [item.path], span: 1, label: item.name })
-      continue
-    }
-    if (item.kind === 'file') {
-      if (last?.kind === 'moves' && last.span < MOVES_PER_REQUEST) {
-        last.moves.push({ id: item.id, dir: item.dir || base, name: item.to })
-        last.names[item.id] = item.name
-        last.span++
-        continue
-      }
-      steps.push({
-        kind: 'moves',
-        moves: [{ id: item.id, dir: item.dir || base, name: item.to }],
-        names: { [item.id]: item.name },
-        span: 1,
-        label: item.name,
-      })
-      continue
-    }
-    steps.push({ kind: 'folder', path: item.path, span: 1, label: item.name })
-  }
-  // What a failure of the whole step is reported against — one line for the
-  // batch, because one request either landed or it did not.
-  for (const step of steps) {
-    step.name = step.kind === 'moves' && step.span > 1 ? `${step.span} files`
-      : step.kind === 'mkdirs' && step.span > 1 ? `${step.span} folders`
-        : step.label
-  }
-  return steps
-}
-
-/* Making folders, moving files and removing folders, with somewhere to say how
-   far it has got and what refused.
-
-   One run for all three kinds because each of these tools is more than one of
-   them and the order is the whole of why they work: a flatten's folders can only
-   go once the files in them have come up, and the folders it merges into have
-   to exist before anything can be moved into them. Splitting that into three
-   progress bars would be three dialogs for one decision.
-
-   A file's destination is its own — `item.dir`, falling back to the folder being
-   organized, which is where everything a flatten moves is going anyway. */
-function Run({ title, subtitle, items, verb, done, vault, base, onClose, onDone }) {
-  const steps = useMemo(() => stepsOf(items, base), [items, base])
-
-  /* What actually landed, counted as the answers come back rather than
-     inferred from how many steps failed: a batch is hundreds of rows and a
-     step that throws is hundreds of files that did not move, while a batch
-     that comes back having refused one row is one. Kept in a ref because
-     nothing on screen depends on it until the run is over. */
-  const outcome = useRef({ landed: 0, refused: [] })
-
-  const run = useRun(steps, async (step) => {
-    if (step.kind === 'mkdirs') {
-      // All of them or none, so the count is the whole step either way.
-      await api.createFolders(step.paths, vault)
-      outcome.current.landed += step.span
-      return null
-    }
-    if (step.kind === 'folder') {
-      const resp = await api.deleteFolder(step.path, false, vault)
-      outcome.current.landed += 1
-      return resp?.warnings
-    }
-    const resp = await api.moveFiles(step.moves)
-    outcome.current.landed += resp?.moved || 0
-    // A row the vault would not apply names itself, so it is reported as it
-    // came rather than under the batch it happened to travel in.
-    outcome.current.refused.push(
-      ...(resp?.refused || []),
-      ...(resp?.missing || []).map((id) => `${step.names[id] || id}: no longer in the vault`),
-    )
-    return null
-  }, onDone)
-
-  const started = useRef(false)
-  useEffect(() => {
-    if (started.current) return
-    started.current = true
-    run.start()
-    // Taken once when the dialog mounts; re-running it would move everything
-    // a second time.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  // Where the bar stands: the rows the steps before this one covered, so it
-  // counts files and folders rather than requests.
-  const reached = steps.slice(0, Math.max(0, run.at)).reduce((sum, step) => sum + step.span, 0)
-
-  return (
-    <Modal
-      title={title}
-      subtitle={subtitle}
-      onClose={run.done ? onClose : undefined}
-      width={480}
-    >
-      {run.done ? (
-        <>
-          <Outcome
-            done={run.done}
-            total={items.length}
-            landed={outcome.current.landed}
-            refused={outcome.current.refused}
-            verb={done}
-          />
-          <Actions>
-            <Button variant="primary" onClick={onClose}>Done</Button>
-          </Actions>
-        </>
-      ) : (
-        <>
-          <Meter
-            count={Math.min(items.length, reached + 1)}
-            total={items.length}
-            verb={verb}
-            label={steps[Math.max(0, run.at)]?.label}
-          />
-          <p style={{
-            margin: 0, fontFamily: FONT.sans, fontSize: '11.5px',
-            color: COLORS.textMuted, lineHeight: 1.6,
-          }}>
-            Each batch is a rewrite of the index and nothing more — no account is
-            contacted, and nothing you close this on is left half done.
-          </p>
-        </>
-      )}
-    </Modal>
-  )
-}
-
-/* What a finished run came to. The same shape the bulk actions report, kept
-   here rather than shared because a partial flatten is worth a different
-   sentence: what did not move is still where it was, and running it again picks
-   up exactly that.
-
-   The number that landed is counted rather than worked out from the failures,
-   because a batch is many rows: one request that never answered is hundreds of
-   files still where they were, and one row the vault refused inside a batch
-   that otherwise landed is one. */
-function Outcome({ done, total, landed, refused, verb }) {
-  const lines = [...done.failures, ...refused]
-
-  return (
-    <>
-      <Banner tone={landed < total ? 'warn' : 'success'}>
-        {landed < total
-          ? `${landed} of ${total} ${verb}. The rest are untouched — organizing again picks up exactly what is left.`
-          : `${total} ${verb}.`}
-      </Banner>
-      {(lines.length > 0 || done.warnings.length > 0) && (
-        <div style={{ maxHeight: '180px', overflowY: 'auto', marginBottom: '4px' }}>
-          {lines.length > 0 && (
-            <Banner tone="error">{lines.map((f, i) => <div key={i}>{f}</div>)}</Banner>
-          )}
-          {done.warnings.length > 0 && (
-            <Banner tone="warn">{done.warnings.map((w, i) => <div key={i}>{w}</div>)}</Banner>
-          )}
-        </div>
-      )}
-    </>
-  )
 }
 
 /* --- Small pieces ----------------------------------------------------- */

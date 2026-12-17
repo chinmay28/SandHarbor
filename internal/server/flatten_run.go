@@ -74,7 +74,7 @@ func (s *Server) handleFlattenStart(w http.ResponseWriter, r *http.Request) {
 		vaultErrorResponse(w, err)
 		return
 	}
-	if s.dateFiles.running() {
+	if s.dateFiles.running() || s.prunes.running() {
 		organizeBusy(w)
 		return
 	}

@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  dateFilingOutcomeText, describeOrganizeRun, flattenOutcomeText, organizeRunChanged, organizeRunTone,
+  dateFilingOutcomeText, describeOrganizeRun, describePrune, flattenOutcomeText, organizeRunChanged,
+  organizeRunTone, pruneOutcomeText,
 } from './organizeRuns.js'
 
 test('a run with no plan yet says it is reading, on a bar with no end', () => {
@@ -119,4 +120,39 @@ test('a flatten with nothing at all to do says so', () => {
 test('a stopped flatten says to flatten again', () => {
   const text = flattenOutcomeText({ result: { path: '/f', files: 10, done: 4, moved: 4, stopped: true } })
   assert.match(text, /Stopped with 6 files still to move — flattening again picks up exactly what is left\./)
+})
+
+test('removing empty folders says how many went', () => {
+  const run = { result: { path: '/phone', files: 0, removed: 5, kept: 0 } }
+  assert.equal(pruneOutcomeText(run), '5 empty folders under /phone removed.')
+  assert.equal(organizeRunTone(run), 'success')
+  assert.equal(organizeRunChanged(run), true)
+})
+
+test('a folder that filled up since the dialog is named, not emptied', () => {
+  const run = { result: { path: '/phone', removed: 1, kept: 1, notes: ['/phone/kept is not empty'] } }
+  assert.equal(pruneOutcomeText(run),
+    '1 empty folder under /phone removed. 1 folder had something in it by then and was left — /phone/kept is not empty.')
+  assert.equal(organizeRunTone(run), 'warn')
+})
+
+test('removing empty folders with none left to remove says so and changes nothing', () => {
+  const run = { result: { path: '/phone', removed: 0, kept: 0 } }
+  assert.equal(pruneOutcomeText(run), 'No folder under /phone was empty any more.')
+  assert.equal(organizeRunChanged(run), false)
+})
+
+test('a prune stopped before its write removed nothing', () => {
+  const run = { result: { path: '/phone', removed: 0, kept: 0, stopped: true } }
+  assert.equal(pruneOutcomeText(run), 'Stopped before any folder under /phone was removed.')
+  assert.equal(organizeRunTone(run), 'info')
+})
+
+test('a prune that failed says nothing was removed', () => {
+  assert.equal(pruneOutcomeText({ error: 'the vault is locked' }),
+    'Removing the empty folders did not finish: the vault is locked. None of them was removed.')
+})
+
+test('the prune bar has no end to fill', () => {
+  assert.deepEqual(describePrune('2s'), { label: 'Removing the empty folders…', detail: '2s', fraction: null })
 })

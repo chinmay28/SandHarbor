@@ -1,7 +1,8 @@
-/* What the organizer's two server jobs say for themselves.
+/* What the organizer's three server jobs say for themselves.
 
-   Filing a folder by date and flattening one both run on the server (see
-   api.dateFilingStart and api.flattenStart), and two places draw each: the
+   Filing a folder by date, flattening one and removing the empty folders under
+   one all run on the server (see api.dateFilingStart, api.flattenStart and
+   api.pruneStart), and two places draw each: the
    strip above the file list while it goes, and the line it leaves there when
    it lands. Both read the same counts — {path, files, done, moved, unmoved,
    folders, removed, kept, notes, current, stopped} — and the sentences are
@@ -57,6 +58,37 @@ export function flattenOutcomeText(run) {
       + (r.folders > 0 ? `, into ${plural(r.folders, 'new folder')}` : '') + '.',
     left: 'still to move',
   })
+}
+
+/* What removing the empty folders came to. It moves nothing, so its counts are
+   only `removed` and `kept`, and it is one index write: a run either got to it
+   or did not. */
+export function pruneOutcomeText(run) {
+  if (run?.error) {
+    return `Removing the empty folders did not finish: ${run.error}. None of them was removed.`
+  }
+  const r = run?.result
+  if (!r) return 'Removing the empty folders did not finish.'
+
+  const parts = []
+  if (r.removed > 0) {
+    parts.push(`${plural(r.removed, 'empty folder')} under ${r.path} removed.`)
+  } else if (r.stopped) {
+    parts.push(`Stopped before any folder under ${r.path} was removed.`)
+  } else if (!r.kept) {
+    parts.push(`No folder under ${r.path} was empty any more.`)
+  }
+  if (r.kept > 0) {
+    parts.push(`${plural(r.kept, 'folder')} had something in ${r.kept === 1 ? 'it' : 'them'} by then and ${r.kept === 1 ? 'was' : 'were'} left`
+      + (r.notes?.length ? ` — ${r.notes[0]}.` : '.'))
+  }
+  return parts.join(' ')
+}
+
+/* The bar for removing empty folders, which has no count to fill: it finds the
+   folders and removes them in the one write. */
+export function describePrune(elapsed = '') {
+  return { label: 'Removing the empty folders…', detail: elapsed, fraction: null }
 }
 
 function outcome(run, say) {
