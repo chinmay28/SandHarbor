@@ -165,6 +165,50 @@ func (v *Vault) Survey(scope Scope, dir string) (*Survey, error) {
 	return out, nil
 }
 
+// FilesOfKind names every file under dir whose Extension is one of exts, by
+// ID, in the order Survey lists them. An empty string in exts means the files
+// with no extension at all. With deep false only the files directly in dir are
+// counted; with it true, everything at any depth below.
+//
+// It is the selection "every .nfo under here" read off the index on the
+// machine, so a delete of tens of thousands of files by type is a request
+// naming the kind rather than one naming every file. exts is matched the way
+// Extension writes a kind — lowercased, with its dot — and a kind written
+// without the dot or in capitals is read as the same kind.
+func (v *Vault) FilesOfKind(scope Scope, dir string, exts []string, deep bool) ([]string, error) {
+	want := make(map[string]bool, len(exts))
+	for _, ext := range exts {
+		want[NormalizeExtension(ext)] = true
+	}
+	survey, err := v.Survey(scope, dir)
+	if err != nil {
+		return nil, err
+	}
+	ids := []string{}
+	for _, f := range survey.Files {
+		if !deep && f.Depth != 0 {
+			continue
+		}
+		if want[f.Ext] {
+			ids = append(ids, f.ID)
+		}
+	}
+	return ids, nil
+}
+
+// NormalizeExtension writes a kind the way Extension does: lowercased and with
+// its leading dot. Empty stays empty — the kind of a file with none.
+func NormalizeExtension(ext string) string {
+	ext = strings.ToLower(strings.TrimSpace(ext))
+	if ext == "" || ext == "." {
+		return ""
+	}
+	if !strings.HasPrefix(ext, ".") {
+		ext = "." + ext
+	}
+	return ext
+}
+
 // Extension is a filename's kind, lowercased and with its dot, or empty for a
 // name that has none.
 //

@@ -689,9 +689,14 @@ export const api = {
      open, and how it comes out arrives on eraseRuns(). Without it the
      request holds open and answers with what went, what was already gone,
      and the parts left behind — see erase.js for why the browser always
-     detaches. */
-  erase: ({ targets, detach = true } = {}) =>
-    request('/api/delete', { method: 'POST', body: { targets, detach } }),
+     detaches.
+
+     `kinds` is the other way to name a selection: `{ path, vault, exts, deep }`,
+     every file of those extensions under a folder, found on the machine. A
+     delete by type sends that rather than every ID it came to, which for a
+     camera roll is tens of thousands of them. */
+  erase: ({ targets, kinds, detach = true } = {}) =>
+    request('/api/delete', { method: 'POST', body: { targets, kinds, detach } }),
   /* The deletes waiting, running or lately finished — the same second, short
      request a move's progress bar makes, for the same reason. */
   eraseRuns: ({ signal } = {}) => request('/api/delete/runs', { signal }),

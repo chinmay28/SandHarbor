@@ -228,3 +228,78 @@ func TestExtensionIsTheKindAndNotTheDot(t *testing.T) {
 		}
 	}
 }
+
+// Picking by kind is read off the index: only the kinds named, at the depth
+// asked for, and a name with no extension is a kind of its own.
+func TestFilesOfKindPicksOnlyTheKindsNamed(t *testing.T) {
+	v := tree(t,
+		"/top/a.JPG",
+		"/top/b.txt",
+		"/top/README",
+		"/top/deep/c.jpg",
+		"/top/deep/d.nfo",
+		"/elsewhere/e.jpg",
+	)
+	name := func(ids []string) map[string]bool {
+		out := map[string]bool{}
+		for _, id := range ids {
+			e, err := v.Entry(id)
+			if err != nil {
+				t.Fatalf("Entry %s: %v", id, err)
+			}
+			out[e.Path()] = true
+		}
+		return out
+	}
+
+	for _, tc := range []struct {
+		desc string
+		exts []string
+		deep bool
+		want []string
+	}{
+		{"deep jpg", []string{".jpg"}, true, []string{"/top/a.JPG", "/top/deep/c.jpg"}},
+		{"shallow jpg", []string{".jpg"}, false, []string{"/top/a.JPG"}},
+		{"written loosely", []string{"JPG", "Nfo"}, true, []string{"/top/a.JPG", "/top/deep/c.jpg", "/top/deep/d.nfo"}},
+		{"no extension", []string{""}, true, []string{"/top/README"}},
+		{"nothing named", nil, true, nil},
+		{"kind not there", []string{".mkv"}, true, nil},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			ids, err := v.FilesOfKind(MainScope, "/top", tc.exts, tc.deep)
+			if err != nil {
+				t.Fatalf("FilesOfKind: %v", err)
+			}
+			got := name(ids)
+			if len(got) != len(tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+			for _, p := range tc.want {
+				if !got[p] {
+					t.Errorf("missing %s in %v", p, got)
+				}
+			}
+		})
+	}
+}
+
+func TestFilesOfKindRefusesAFolderThatIsNotThere(t *testing.T) {
+	v := tree(t, "/top/a.jpg")
+	if _, err := v.FilesOfKind(MainScope, "/nowhere", []string{".jpg"}, true); err == nil {
+		t.Fatal("FilesOfKind of a missing folder succeeded")
+	}
+}
+
+func TestNormalizeExtension(t *testing.T) {
+	for in, want := range map[string]string{
+		"":      "",
+		".":     "",
+		"jpg":   ".jpg",
+		".JPG":  ".jpg",
+		" mp4 ": ".mp4",
+	} {
+		if got := NormalizeExtension(in); got != want {
+			t.Errorf("NormalizeExtension(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
