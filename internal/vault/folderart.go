@@ -288,7 +288,7 @@ func (v *Vault) chosenArtLocked(m *Manifest, dir, id string) (FolderArt, bool) {
 // hasThumbLocked reports whether a file's folder pack holds a picture of it.
 func (v *Vault) hasThumbLocked(m *Manifest, e *Entry) bool {
 	pack := m.Thumbs[e.Dir]
-	return pack != nil && pack.holds(e.ID)
+	return pack != nil && pack.holds(e.ID) && !v.hiddenLocked(m, e)
 }
 
 // thumbIndexLocked turns the packs into "does this file have a picture?" in one
@@ -298,12 +298,18 @@ func (v *Vault) hasThumbLocked(m *Manifest, e *Entry) bool {
 // on disk and the wrong one for asking about every file in the vault: the walk
 // below asks once per entry, and a linear scan of a 512-entry pack per question
 // is the difference between a listing costing microseconds and milliseconds.
+//
+// A restricted file's picture is left out while restricted files are closed,
+// so no folder is drawn wearing it and no picker offers it.
 func (v *Vault) thumbIndexLocked(m *Manifest) map[string]map[string]bool {
+	hidden := v.hiddenIDsLocked(m)
 	out := make(map[string]map[string]bool, len(m.Thumbs))
 	for dir, pack := range m.Thumbs {
 		ids := make(map[string]bool, len(pack.IDs))
 		for _, id := range pack.IDs {
-			ids[id] = true
+			if !hidden[id] {
+				ids[id] = true
+			}
 		}
 		out[dir] = ids
 	}

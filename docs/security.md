@@ -101,6 +101,14 @@ ID.
   who can do that already has the login, and with it the files. See
   [design/grind.md](design/grind.md).
 
+- **Restricted files against the vault password.** The
+  [restricted-files](guide/vault-management.md#restricted-files-and-folders)
+  password is checked by SAND before it hands a restricted file out; the file
+  is encrypted under the vault key like any other. It stops someone at an
+  unlocked vault — the browser, the drive, a TV — from opening those files, and
+  nothing more: the vault password, the vault file and code of one's own read
+  them. A sub vault is the cryptographic separation.
+
 ## Binding and exposure
 
 `--bind` defaults to `0.0.0.0`, so a fresh install is reachable from other

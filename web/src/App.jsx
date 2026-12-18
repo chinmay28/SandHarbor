@@ -3,6 +3,7 @@ import { COLORS, FONT, assignAccountColors, formatBytes } from './theme'
 import { useIsMobile } from './hooks'
 import { useNavigator } from './navigation'
 import { api } from './api'
+import { RestrictedButton, RestrictedProvider } from './components/Restricted'
 import LockScreen from './components/LockScreen'
 import { nativeApp, nativeAppMode } from './nativeApp'
 import { useNativeBack } from './useNativeBack'
@@ -519,6 +520,10 @@ export default function App() {
 
   return (
     <Shell>
+      {/* Restricted files: whether they are open, and the password prompt any
+          row can raise before it reads one. Opening or closing them changes
+          which thumbnails the listing has to draw. See Restricted.jsx. */}
+      <RestrictedProvider onChange={() => refreshListing()}>
       {/* dvh rather than vh: a phone's collapsing address bar counts towards
           100vh, which would leave the last row of files under the browser UI. */}
       <div style={{ height: 'var(--app-height)', display: 'flex', flexDirection: 'column' }}>
@@ -607,6 +612,9 @@ export default function App() {
               style={mobile ? { fontSize: '16px', padding: '4px 8px', minWidth: '44px', justifyContent: 'center' } : null}
               title={`App settings — ${nativeAppMode()}`} aria-label="App settings">⚙{mobile ? '' : ' App'}</Button>
           )}
+          {/* Restricted files, once a password for them is set: the state they
+              are in, and the switch. Beside the lock because it is a lock. */}
+          <RestrictedButton mobile={mobile} />
           <Button size="sm" onClick={lock}
             data-icon-button={mobile || undefined}
             style={mobile ? { fontSize: '15px', padding: '4px 8px', minWidth: '44px', justifyContent: 'center' } : null}
@@ -876,6 +884,7 @@ export default function App() {
           onChanged={refreshAll}
         />
       )}
+      </RestrictedProvider>
     </Shell>
   )
 }

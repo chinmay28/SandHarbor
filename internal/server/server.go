@@ -749,6 +749,16 @@ func (s *Server) Handler() (http.Handler, error) {
 		"POST /api/subvaults/{id}/defaults": s.handleSubVaultSetDefaults,
 		"DELETE /api/subvaults/{id}":        s.handleSubVaultDelete,
 
+		// Restricted files: listed like any other, read only once opened with
+		// a password of their own. Setting or changing the password, opening
+		// and closing them, marking and unmarking. The status is registered
+		// below, outside this map, because the page polls it.
+		"POST /api/restricted/password":        s.handleRestrictedPassword,
+		"POST /api/restricted/password/remove": s.handleRestrictedPasswordRemove,
+		"POST /api/restricted/open":            s.handleRestrictedOpen,
+		"POST /api/restricted/close":           s.handleRestrictedClose,
+		"POST /api/restricted/mark":            s.handleRestrictedMark,
+
 		// Moving a file or a folder from one vault inside the file to another.
 		// One endpoint for both directions, because assigning into a sub vault
 		// and taking something back out are the same operation with the two
@@ -1048,6 +1058,10 @@ func (s *Server) Handler() (http.Handler, error) {
 	// Behind the session like the rest, but not counted as use of the vault
 	// — see requireSessionQuietly.
 	mux.HandleFunc("GET /api/providers/health", s.requireSessionQuietly(s.handleCloudHealth))
+	// The page polls this to count down to restricted files closing, and a
+	// poll that kept the vault open would keep it open for as long as a tab
+	// was. It does not keep restricted files open either: asking is not use.
+	mux.HandleFunc("GET /api/restricted", s.requireSessionQuietly(s.handleRestrictedStatus))
 
 	// --- Embedded single-page frontend -----------------------------------
 	distFS, err := fs.Sub(webAssets, "dist")
@@ -1575,6 +1589,17 @@ func vaultErrorResponse(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, err.Error(), "NOT_FOUND")
 	case errors.Is(err, vault.ErrCacheSubVault):
 		writeError(w, http.StatusBadRequest, err.Error(), "SUB_VAULT")
+	case errors.Is(err, vault.ErrRestricted):
+		// 403, and not 401: the session is good and the vault is open, so
+		// nothing must send the browser back to the lock screen. Its own code
+		// is what has the page ask for the restricted-files password.
+		writeError(w, http.StatusForbidden, err.Error(), "RESTRICTED")
+	case errors.Is(err, vault.ErrNoRestrictionPassword):
+		writeError(w, http.StatusConflict, err.Error(), "NO_RESTRICTION_PASSWORD")
+	case errors.Is(err, vault.ErrRestrictedByFolder):
+		writeError(w, http.StatusConflict, err.Error(), "RESTRICTED_BY_FOLDER")
+	case errors.Is(err, vault.ErrRestrictionsRemain):
+		writeError(w, http.StatusConflict, err.Error(), "RESTRICTIONS_REMAIN")
 	case errors.Is(err, vault.ErrNeedsConversion):
 		// 409 rather than 400: nothing about the request is wrong, the file is
 		// simply in a state that has to change before it can be answered for.

@@ -883,6 +883,11 @@ func (v *Vault) Assign(ctx context.Context, from Scope, target string, to Scope,
 			// Deleted since the scope was taken.
 			continue
 		}
+		// Restricted where it was, restricted where it goes, whether by its
+		// own mark or its folder's.
+		if src.restricted(live) {
+			live.Restricted = true
+		}
 		src.remove(live.ID)
 		if name := dst.uniqueName(live.Dir, live.Name); name != live.Name {
 			live.Name = name
@@ -1002,6 +1007,28 @@ func carryFolderSettings(src, dst *Manifest, dir string) {
 	}
 	if len(src.MovieFolders) == 0 {
 		src.MovieFolders = nil
+	}
+
+	// A restricted folder is restricted in its new vault too — including one
+	// that was restricted only by a folder above it, which stays behind.
+	if _, under := src.restrictingFolder(dir); under {
+		if dst.RestrictedFolders == nil {
+			dst.RestrictedFolders = map[string]bool{}
+		}
+		dst.RestrictedFolders[dir] = true
+	}
+	for at := range src.RestrictedFolders {
+		if !within(at) {
+			continue
+		}
+		if dst.RestrictedFolders == nil {
+			dst.RestrictedFolders = map[string]bool{}
+		}
+		dst.RestrictedFolders[at] = true
+		delete(src.RestrictedFolders, at)
+	}
+	if len(src.RestrictedFolders) == 0 {
+		src.RestrictedFolders = nil
 	}
 }
 

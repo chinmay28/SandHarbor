@@ -109,6 +109,10 @@ status each is sent with:
 | `NO_VAULT` | 404 | No vault has been created yet |
 | `NOT_FOUND` | 404 | No such file, folder, account, sub vault, run, code or endpoint |
 | `CROSS_ORIGIN` | 403 | Refused by the same-origin guard |
+| `RESTRICTED` | 403 | The file is restricted and restricted files are not open: open them (`POST /api/restricted/open`) and retry |
+| `NO_RESTRICTION_PASSWORD` | 409 | Marking something restricted before a restricted-files password is set |
+| `RESTRICTED_BY_FOLDER` | 409 | Unmarking something restricted by a folder above it; unmark the folder |
+| `RESTRICTIONS_REMAIN` | 409 | Removing the restricted-files password while something is still restricted |
 | `NEEDS_CONVERSION` | 409 | The file is in the pre-chunking format; convert it first |
 | `NO_REPLICA` | 404 | A read or drop asked for a replica the file does not have |
 | `NO_AUTOMATION` | 404 | The folder has no policy |
@@ -301,6 +305,10 @@ unlocked vault; **quiet** is a session check that does not count as use;
 | POST | `/api/subvaults/{id}/password` · `/migrate` | session | Change password · finish re-key |
 | GET · POST | `/api/subvaults/{id}/defaults` | session | Sub vault upload defaults |
 | POST | `/api/assign` | session | Move between vaults |
+| GET | `/api/restricted` | quiet | Restricted files: password set? open? for how long? |
+| POST | `/api/restricted/password` · `/password/remove` | session | Set or change · remove the restricted-files password |
+| POST | `/api/restricted/open` · `/close` | session | Open · close restricted files |
+| POST | `/api/restricted/mark` | session | Restrict or unrestrict a file or folder |
 | POST | `/api/vaults/import` | session | Import a found vault as a sub vault |
 | DELETE | `/api/vaults/found/{provider}` | session | Erase a found vault's index |
 | GET · POST | `/api/files` | session | List a folder · upload |
@@ -790,6 +798,29 @@ Guide: [vault management](../guide/vault-management.md).
 
 SubVaultInfo is `{id, label, created_at, unlocked, files, stored_bytes,
 pending_migration?, key_id?, defaults?}`.
+
+## Restricted files
+
+Guide: [vault management](../guide/vault-management.md#restricted-files-and-folders).
+A restricted file is listed as usual and carries `"restricted": true`; a
+listing carries `restricted` — the folder restricting the one listed, if any —
+and `restricted_folders`, the marked folders among the ones listed. Its content,
+thumbnail, stream link, zip, snapshot or conversion answers `403 RESTRICTED`
+until restricted files are open, and its thumbnail is left out of `thumbs`.
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `GET /api/restricted` | | RestrictionStatus |
+| `POST /api/restricted/password` | `{password, current?}` (`current` once one is set) | RestrictionStatus; `401 WRONG_PASSWORD` |
+| `POST /api/restricted/password/remove` | `{password}` | RestrictionStatus; `409 RESTRICTIONS_REMAIN` |
+| `POST /api/restricted/open` | `{password, minutes?}`: how long they stay open unused, 1–1440, default 15 | RestrictionStatus; `401 WRONG_PASSWORD` |
+| `POST /api/restricted/close` | | RestrictionStatus |
+| `POST /api/restricted/mark` | `{path, restricted, vault?}` | `{path, folder, restricted, files}`; `409 NO_RESTRICTION_PASSWORD`, `403 RESTRICTED` (unmarking needs them open), `409 RESTRICTED_BY_FOLDER` |
+
+RestrictionStatus is `{configured, open, until?, idle_seconds?, seconds_left?}`.
+Open is vault-wide: while it is, WebDAV and a TV read restricted files too. A
+read while open pushes `until` back by the idle time; locking the vault closes
+them.
 
 ## Files
 

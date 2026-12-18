@@ -1021,7 +1021,7 @@ func (v *Vault) rescatter(ctx context.Context, scope Scope, stale *Entry, sp spr
 		return placed, nil
 	}
 
-	reader, err := v.OpenReader(stale.ID, ReadFrom(from))
+	reader, err := v.OpenReader(stale.ID, ReadFrom(from), internalRead())
 	if err != nil {
 		return placement{}, fmt.Errorf("%s could not be re-encrypted: %w", path, err)
 	}

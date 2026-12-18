@@ -5,6 +5,8 @@ import { downloadFromLink, fetchToBlob, needsShareSheet } from '../download'
 import { SaveSheet } from './SaveSheet'
 import { absoluteURL } from '../stream'
 import { Banner, Button, CopyField, Modal, Spinner } from './ui'
+import { useRestricted } from './Restricted'
+import { isRestrictedError } from '../restricted'
 
 /* A folder handed back as one zip.
 
@@ -45,6 +47,15 @@ export function FolderZip({ path, name, vault = '', onClose }) {
   const [got, setGot] = useState(0)
   const [pending, setPending] = useState(null)
   const sheet = needsShareSheet()
+  /* Bumped to ask for the address again, once restricted files inside the
+     folder have been opened. */
+  const [attempt, setAttempt] = useState(0)
+  const { ensureOpen } = useRestricted()
+  const openRestricted = async () => {
+    if (!(await ensureOpen())) return
+    setError(null)
+    setAttempt((n) => n + 1)
+  }
 
   useEffect(() => {
     let live = true
@@ -52,7 +63,7 @@ export function FolderZip({ path, name, vault = '', onClose }) {
       .then((resp) => { if (live) setLink({ ...resp, address: absoluteURL(resp.url) }) })
       .catch((err) => { if (live) setError(err) })
     return () => { live = false }
-  }, [path, vault])
+  }, [path, vault, attempt])
 
   const save = async () => {
     if (!link) return
@@ -79,7 +90,15 @@ export function FolderZip({ path, name, vault = '', onClose }) {
 
   return (
     <Modal title={`Download ${name}`} subtitle={path} onClose={onClose} width={520}>
-      {error && (
+      {error && isRestrictedError(error) && (
+        <Banner tone="warn">
+          <div>{error.message}</div>
+          <div style={{ marginTop: '8px' }}>
+            <Button variant="primary" onClick={openRestricted}>Open restricted files</Button>
+          </div>
+        </Banner>
+      )}
+      {error && !isRestrictedError(error) && (
         <Banner tone={error.code === 'NEEDS_CONVERSION' ? 'warn' : 'error'}>
           {error.code === 'NEEDS_CONVERSION'
             ? (

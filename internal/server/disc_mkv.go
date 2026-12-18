@@ -137,6 +137,10 @@ func (s *Server) handleMkvStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "Only a disc image can be converted to MKV.", "NOT_A_DISC")
 		return
 	}
+	if err := v.CheckReadable(entry.ID); err != nil {
+		vaultErrorResponse(w, err)
+		return
+	}
 	tools, err := findRemuxTools()
 	if err != nil {
 		writeError(w, http.StatusNotImplemented, s.mkvStatus().Reason, "NO_FFMPEG")
@@ -299,6 +303,15 @@ func (j mkvJob) run(ctx context.Context, onProgress func(mkvProgress)) (*mkvResu
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	// A film made from a restricted disc is the same film: restricted too.
+	// A folder's restriction it gets by being stored there; this is for a
+	// disc marked on its own.
+	if restricted, err := j.v.Restricted(j.entry.ID); err == nil && restricted {
+		if _, err := j.v.SetRestricted(j.scope, made.Path(), true); err != nil {
+			log.Printf("converted %s: could not restrict it like the disc it came from: %v", made.Path(), err)
+		}
 	}
 
 	// The image's film details and poster are the new file's too. Without

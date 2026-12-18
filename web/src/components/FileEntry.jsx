@@ -22,6 +22,8 @@ import MoveToFolder from './MoveToFolder'
 import FolderArtPicker from './FolderArt'
 import RenameDialog from './Rename'
 import SetDateDialog from './SetDate'
+import { RestrictedMark, useRestrictedGuard, useRestrictToggle } from './Restricted'
+import { restrictAction } from '../restricted'
 
 /* One file or one folder, drawn as a row or as a tile.
 
@@ -54,9 +56,14 @@ export const FILM_COLUMNS = 'minmax(0,1fr) 92px 150px 132px 216px'
    once for rows and once for tiles — is how the two views drift apart. */
 export function useFileActions({
   file, providers, film, vault = '', subVaults = [], replicate = null, tracked = false, reach = null,
+  restricted = false, restrictedByFolder = false,
   onPreview, onInspect, onFilm, onRefresh, onError,
 }) {
   const [busy, setBusy] = useState(false)
+  /* Everything that reads the file's contents goes through this: on a
+     restricted file it asks for the restricted-files password first, and does
+     nothing if that is not given. Listing, renaming and moving do not. */
+  const guard = useRestrictedGuard(restricted)
   const [download, downloading, pendingSave, dismissSave, downloadProgress] = useDownload(onError)
   /* What the row's menu says while a download runs: the share of it that
      has landed, once any has. Before that the clouds are still being asked,
@@ -125,6 +132,8 @@ export function useFileActions({
      so inside a sub vault the menu says nothing about it. */
   const replicated = file.replicate ?? !!replicate?.enabled
   const filePath = `${file.dir === '/' ? '' : file.dir}/${file.name}`
+  const toggleRestrict = useRestrictToggle({ path: filePath, vault, onRefresh, onError })
+  const restrictItem = restrictAction({ restricted, byFolder: restrictedByFolder, kind: 'file' })
   const setReplicate = async (enabled) => {
     setBusy(true)
     try {
@@ -149,7 +158,7 @@ export function useFileActions({
     }
   }
 
-  const open = legacy ? () => setConverting('open') : onPreview
+  const open = legacy ? () => setConverting('open') : guard(onPreview)
   const openTitle = dead
     ? 'Too few parts remain to rebuild this file'
     : away ? awayTitle(reach)
@@ -179,7 +188,7 @@ export function useFileActions({
               label: 'Open',
               hint: dead ? 'Too few parts remain to rebuild this file' : 'Gather the parts and rebuild it here',
               disabled: dead,
-              onSelect: onPreview,
+              onSelect: open,
             },
             // Sits under Open because it is the same intent aimed elsewhere:
             // watch this, but in the player that can actually seek it.
@@ -189,7 +198,7 @@ export function useFileActions({
               label: 'Stream in VLC',
               hint: dead ? 'Too few parts remain to rebuild this file' : 'Open it in VLC and start playing',
               disabled: dead,
-              onSelect: () => setStreaming('play'),
+              onSelect: guard(() => setStreaming('play')),
             },
             !legacy && {
               key: 'copy-link',
@@ -197,7 +206,7 @@ export function useFileActions({
               label: 'Copy the address',
               hint: 'A link any player or app can open',
               disabled: dead,
-              onSelect: () => setStreaming('link'),
+              onSelect: guard(() => setStreaming('link')),
             },
             !legacy && {
               key: 'download',
@@ -210,7 +219,7 @@ export function useFileActions({
                 : 'Download',
               hint: 'Save the rebuilt, decrypted file',
               disabled: downloading,
-              onSelect: () => download(file),
+              onSelect: guard(() => download(file)),
             },
             /* Under Download because it is the same thing aimed elsewhere:
                the file leaves the vault whole and readable, but lands on a
@@ -225,7 +234,7 @@ export function useFileActions({
                 ? 'Too few parts remain to rebuild this file'
                 : 'Copy it onto a machine you have a login on — in the clear',
               disabled: dead,
-              onSelect: () => setSending(true),
+              onSelect: guard(() => setSending(true)),
             },
             // Only where it could mean something: a folder that has asked for
             // film details, and a file a player would take. Everywhere else it
@@ -329,6 +338,14 @@ export function useFileActions({
                 ? 'Back into the main vault, where a mounted drive can see it again'
                 : 'Sealed under its own password, and never on a mounted drive',
               onSelect: () => setAssigning(true),
+            },
+            {
+              key: 'restrict',
+              glyph: '🔏',
+              label: restrictItem.label,
+              hint: restrictItem.hint,
+              disabled: restrictItem.disabled,
+              onSelect: () => toggleRestrict(restrictItem.on),
             },
             {
               key: 'delete',
@@ -460,15 +477,16 @@ export function useFileActions({
   )
 
   return {
-    busy, downloading, download, legacy, degraded, dead, away, playable, open, openTitle, dialogs,
+    busy, downloading, legacy, degraded, dead, away, playable, open, openTitle, dialogs, restricted,
+    download: guard(download),
     openMenu: () => setMenu(true),
     convert: () => setConverting('open'),
-    stream: (mode) => setStreaming(mode),
+    stream: guard((mode) => setStreaming(mode)),
     confirmDelete: () => setConfirming(true),
     relocate: () => setRelocating(true),
     moveTo: () => setMoving(true),
     rename: () => setRenaming(true),
-    send: () => setSending(true),
+    send: guard(() => setSending(true)),
   }
 }
 
@@ -548,7 +566,7 @@ export function Row({ children, mobile, columns = COLUMNS, check, selected }) {
    height, so opening a file means hitting the row rather than the glyph.
    `location` is the folder the row was found in, which only a search result
    has to say. */
-function NameButton({ mobile, icon, label, location, chevron, disabled, muted, title, onClick }) {
+function NameButton({ mobile, icon, label, location, chevron, disabled, muted, restricted, title, onClick }) {
   return (
     <button
       onClick={onClick}
@@ -577,6 +595,7 @@ function NameButton({ mobile, icon, label, location, chevron, disabled, muted, t
         : <span style={{ width: '12px', flexShrink: 0 }} />}
       <span style={{ flexShrink: 0 }}>{icon}</span>
       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
+      {restricted && <span style={{ flexShrink: 0 }}><RestrictedMark /></span>}
       {location && (
         /* Shrinks before the name does: a truncated name is worse than a
            truncated path. */
@@ -740,9 +759,11 @@ export function FileRow({
   file, location, mobile, providers, hasThumb, film, columns, selecting, selected,
   onSelect, onPreview, onInspect, onFilm, onRefresh, onError,
   vault = '', subVaults = [], replicate = null, tracked = false, reach = null,
+  restricted = false, restrictedByFolder = false,
 }) {
   const a = useFileActions({
     file, providers, film, vault, subVaults, replicate, tracked, reach,
+    restricted, restrictedByFolder,
     onPreview, onInspect, onFilm, onRefresh, onError,
   })
   const icon = fileIcon(file.mime, file.name)
@@ -761,6 +782,7 @@ export function FileRow({
       location={location}
       disabled={a.dead || a.away}
       muted={a.away}
+      restricted={restricted}
       title={a.openTitle}
       onClick={a.open}
     />
@@ -1020,8 +1042,14 @@ function folderNote(held) {
    into, moved onto other clouds wholesale, or deleted with what is inside it. */
 function useFolderActions({
   name, path, art, providers, vault = '', subVaults = [], replicated = false, replicate = null,
+  restricted = false, restrictedByFolder = false,
   onNavigate, onRefresh, onError,
 }) {
+  /* Opening a restricted folder only lists it, which needs nothing; what
+     reads the files in it — the zip, a TV, a send — asks first. */
+  const guard = useRestrictedGuard(restricted)
+  const toggleRestrict = useRestrictToggle({ path, vault, onRefresh, onError })
+  const restrictItem = restrictAction({ restricted, byFolder: restrictedByFolder, kind: 'folder' })
   const [menu, setMenu] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [replicating, setReplicating] = useState(false)
@@ -1103,7 +1131,7 @@ function useFolderActions({
               glyph: '↓',
               label: 'Download as zip',
               hint: 'Everything inside it as one archive, built as it downloads',
-              onSelect: () => setZipping(true),
+              onSelect: guard(() => setZipping(true)),
             },
             /* A TV gets a code for this folder and nothing else in the
                vault — see WatchOnTV. */
@@ -1112,14 +1140,14 @@ function useFolderActions({
               glyph: '▶',
               label: 'Watch on TV',
               hint: 'A four-character code that opens its videos on a TV for a while',
-              onSelect: () => setWatching(true),
+              onSelect: guard(() => setWatching(true)),
             },
             {
               key: 'send',
               glyph: '⇡',
               label: 'Send to a machine',
               hint: 'Copy it onto a machine you have a login on — in the clear',
-              onSelect: () => setSending(true),
+              onSelect: guard(() => setSending(true)),
             },
             /* The second copy, for the folder and everything under it. Main
                vault only: a replica is a main-vault placement. */
@@ -1189,6 +1217,14 @@ function useFolderActions({
                 ? 'The folder and everything in it, back into the main vault'
                 : 'The folder and everything in it, at the path it already has',
               onSelect: () => setAssigning(true),
+            },
+            {
+              key: 'restrict',
+              glyph: '🔏',
+              label: restrictItem.label,
+              hint: restrictItem.hint,
+              disabled: restrictItem.disabled,
+              onSelect: () => toggleRestrict(restrictItem.on),
             },
             {
               key: 'delete',
@@ -1363,9 +1399,11 @@ export function FolderRow({
   name, path, location, art, mobile, providers, columns, selecting, selected,
   onSelect, onNavigate, onRefresh, onError,
   vault = '', subVaults = [], previousKey = 0, replicated = false, replicate = null,
+  restricted = false, restrictedByFolder = false,
 }) {
   const a = useFolderActions({
-    name, path, art, providers, vault, subVaults, replicated, replicate, onNavigate, onRefresh, onError,
+    name, path, art, providers, vault, subVaults, replicated, replicate,
+    restricted, restrictedByFolder, onNavigate, onRefresh, onError,
   })
 
   const check = selecting && (
@@ -1382,6 +1420,7 @@ export function FolderRow({
       label={name}
       location={location}
       chevron="▸"
+      restricted={restricted}
       title="Open folder"
       onClick={a.open}
     />
@@ -1530,7 +1569,7 @@ function TileFace({ children, ...props }) {
    So `location` — which only a search result has — takes a line of its own
    rather than fighting the size and the badges for that one, where all three
    would be reduced to an ellipsis apiece. */
-function TileCaption({ name, title, meta, location, dead }) {
+function TileCaption({ name, title, meta, location, dead, restricted }) {
   return (
     <span style={{ display: 'block', padding: '7px 8px 8px' }}>
       <span title={title} style={{
@@ -1538,7 +1577,7 @@ function TileCaption({ name, title, meta, location, dead }) {
         fontFamily: FONT.mono, fontSize: '11.5px',
         color: dead ? COLORS.error : COLORS.text,
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-      }}>{name}</span>
+      }}>{restricted && <><RestrictedMark />{' '}</>}{name}</span>
       <span style={{
         display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px',
         fontFamily: FONT.mono, fontSize: '10px', color: COLORS.textMuted,
@@ -1562,9 +1601,11 @@ export function FileTile({
   selecting, selected,
   onSelect, onPreview, onInspect, onFilm, onRefresh, onError,
   vault = '', subVaults = [], replicate = null, tracked = false, reach = null,
+  restricted = false, restrictedByFolder = false,
 }) {
   const a = useFileActions({
     file, providers, film, vault, subVaults, replicate, tracked, reach,
+    restricted, restrictedByFolder,
     onPreview, onInspect, onFilm, onRefresh, onError,
   })
   const icon = fileIcon(file.mime, file.name)
@@ -1607,6 +1648,7 @@ export function FileTile({
           name={film?.title || file.name}
           title={film ? file.name : undefined}
           dead={a.dead}
+          restricted={restricted}
           location={location}
           meta={(
             <>
@@ -1630,9 +1672,11 @@ export function FolderTile({
   name, path, location, art, mobile, providers, aspect = TILE_SQUARE, selecting, selected,
   onSelect, onNavigate, onRefresh, onError,
   vault = '', subVaults = [], replicated = false, replicate = null,
+  restricted = false, restrictedByFolder = false,
 }) {
   const a = useFolderActions({
-    name, path, art, providers, vault, subVaults, replicated, replicate, onNavigate, onRefresh, onError,
+    name, path, art, providers, vault, subVaults, replicated, replicate,
+    restricted, restrictedByFolder, onNavigate, onRefresh, onError,
   })
 
   return (
@@ -1667,7 +1711,7 @@ export function FolderTile({
         }}>
           <Thumb id={art?.id} icon="📁" expected={!!art?.id} fill />
         </span>
-        <TileCaption name={name} location={location} meta={<span>Folder</span>} />
+        <TileCaption name={name} restricted={restricted} location={location} meta={<span>Folder</span>} />
       </TileFace>
       {a.dialogs}
     </Tile>

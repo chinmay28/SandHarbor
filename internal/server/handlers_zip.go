@@ -102,6 +102,12 @@ func (s *Server) handleFolderZipLink(w http.ResponseWriter, r *http.Request) {
 		vaultErrorResponse(w, err)
 		return
 	}
+	// A zip of a folder holding restricted files is refused whole while they
+	// are closed, now rather than as a download that breaks off at the first.
+	if err := v.CheckFolderReadable(scope, plan.Path); err != nil {
+		vaultErrorResponse(w, err)
+		return
+	}
 
 	token, expiry, err := s.zips.issue(zipTicket{scope: scope, dir: plan.Path})
 	if err != nil {

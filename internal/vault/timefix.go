@@ -432,11 +432,13 @@ func (v *Vault) dateInside(ctx context.Context, entry *Entry, loc *time.Location
 	}
 
 	var source io.ReaderAt
-	source, _, err := v.OpenReaderAt(ctx, entry.ID)
+	// Read past the restricted-files gate: what is taken from the file is a
+	// date, and a date is what a restricted file shows anyway.
+	source, _, err := v.OpenReaderAt(ctx, entry.ID, internalRead())
 	if errors.Is(err, ErrNeedsConversion) {
 		// Stored whole: there is no first chunk to ask for.
 		var data []byte
-		if data, _, err = v.Fetch(ctx, entry.ID); err == nil {
+		if data, _, err = v.fetch(ctx, entry.ID, true); err == nil {
 			source = bytes.NewReader(data)
 		}
 	}

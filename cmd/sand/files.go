@@ -44,16 +44,24 @@ func lsCmd() *cobra.Command {
 
 			tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 			for _, folder := range listing.Folders {
-				fmt.Fprintf(tw, "%s/\t\t\t\n", folder)
+				name := folder + "/"
+				if listing.RestrictedFolders[vault.JoinPath(listing.Path, folder)] {
+					name += restrictedTag
+				}
+				fmt.Fprintf(tw, "%s\t\t\t\n", name)
 			}
 			for _, f := range listing.Files {
 				spread := describeSpread(f)
+				name := f.Name
+				if f.Restricted || listing.Restricted != "" {
+					name += restrictedTag
+				}
 				if long {
 					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n",
-						f.Name, formatBytes(f.Size), f.ModifiedAt.Local().Format("2006-01-02 15:04"), spread, f.ID)
+						name, formatBytes(f.Size), f.ModifiedAt.Local().Format("2006-01-02 15:04"), spread, f.ID)
 				} else {
 					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n",
-						f.Name, formatBytes(f.Size), f.ModifiedAt.Local().Format("2006-01-02 15:04"), spread)
+						name, formatBytes(f.Size), f.ModifiedAt.Local().Format("2006-01-02 15:04"), spread)
 				}
 			}
 			return tw.Flush()
@@ -471,6 +479,12 @@ func getCmd() *cobra.Command {
 				return err
 			}
 			body, _, err := v.OpenReadSeeker(context.Background(), entry.ID, vault.ReadFrom(source))
+			if errors.Is(err, vault.ErrRestricted) {
+				// Asked for only when it is needed, as a sub vault's is.
+				if err = openRestrictedFiles(v); err == nil {
+					body, _, err = v.OpenReadSeeker(context.Background(), entry.ID, vault.ReadFrom(source))
+				}
+			}
 			if err != nil {
 				if errors.Is(err, vault.ErrNeedsConversion) {
 					return fmt.Errorf("%w\n\nConvert it first: sand vault convert %q", err, entry.Path())

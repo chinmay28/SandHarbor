@@ -193,6 +193,11 @@ type Vault struct {
 	keyHold    int
 	lockWanted bool
 
+	// restrict is whether restricted files are open, and until when. Per
+	// process and never written down; locking the vault closes it. See
+	// restrict.go.
+	restrict restrictGate
+
 	// keyUse counts, by generation, the transfers sealing parts under a data
 	// key right now: taken when a scatter snapshots the key, released once
 	// the placement is in the index or has been erased. A generation with a
@@ -796,6 +801,9 @@ func (v *Vault) lockLocked() {
 	v.retired = nil
 	v.providers = nil
 	v.manifest = nil
+	// Restricted files close with the vault: the next unlock opens the
+	// vault, and they want their own password again on top of it.
+	v.restrict.close()
 	v.indexFP = rowPrints{}
 	v.settings = nil
 	v.subs = nil
@@ -1035,6 +1043,11 @@ func (v *Vault) persistIndexLocked(how indexWrite) error {
 	if v.vaultKey == nil {
 		return ErrLocked
 	}
+
+	// A file moved into a restricted folder since the last write is marked
+	// before the write, so a move back out cannot set it free. Before the
+	// stamp, so the mark counts as a change to the row.
+	v.inheritRestrictionsLocked()
 
 	started := time.Now()
 	now := started.UTC()
@@ -2381,6 +2394,14 @@ type Listing struct {
 	// that runs on one machine. See reach.go.
 	Unreachable map[string]Reach `json:"unreachable,omitempty"`
 
+	// Restricted names the folder that makes this one restricted — itself or
+	// one above it — or is empty when it is not; every file listed in a
+	// restricted folder is restricted whatever its own row says.
+	// RestrictedFolders names the subfolders marked restricted themselves.
+	// See restrict.go.
+	Restricted        string          `json:"restricted,omitempty"`
+	RestrictedFolders map[string]bool `json:"restricted_folders,omitempty"`
+
 	// Page is set when only part of the folder's files were asked for: where
 	// this part starts, and what the folder holds as a whole. Files then
 	// carries that part alone, and Folders and what is said about them come
@@ -2494,6 +2515,19 @@ func (v *Vault) ListPage(scope Scope, dir string, opts ListOptions) (*Listing, e
 		}(),
 		Replicate:   replicateForListing(scope, m, dir),
 		Unreachable: v.outOfReachLocked(scope, files),
+		Restricted:  v.folderRestrictionLocked(m, dir),
+		RestrictedFolders: func() map[string]bool {
+			var out map[string]bool
+			for _, p := range paths {
+				if m.RestrictedFolders[p] {
+					if out == nil {
+						out = map[string]bool{}
+					}
+					out[p] = true
+				}
+			}
+			return out
+		}(),
 		ReplicatedFolders: func() map[string]bool {
 			if scope != MainScope {
 				return nil

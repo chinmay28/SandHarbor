@@ -766,3 +766,45 @@ A sub vault's password change works like the main vault's and refuses a second
 change while one is pending; its re-encryption runs in the foreground
 (`sand sub passwd`, or the row's finish button, `POST /api/subvaults/{id}/migrate`),
 since a sub vault can only be worked while it is open.
+
+## Restricted files
+
+A restricted file is listed and not read. Unlike a sub vault this is an access
+check, not a key: the entries stay in the main index, under the main key, so
+listings, search, moves, renames and every background job see them as before.
+What changes is what SAND will hand out.
+
+**The marks.** A file carries `restricted` in its entry, in the half of the
+row that a rename or move writes, so a merge between machines resolves it with
+the file's name and place. A folder's mark is in the manifest's
+`restricted_folders` and covers everything beneath it: whenever the index is
+written, every file under a marked folder is stamped, which is what makes a
+file stored or moved into one restricted, and a file moved out of one stay
+restricted. Moving a marked folder moves its mark; moving a folder out from
+under a marked one marks the folder itself. Merges take the union of folder
+marks, so two machines that disagree fail closed. Assigning to a sub vault
+carries the marks with the files.
+
+**The password** is a verifier in the manifest: an Argon2id key over a fresh
+salt, and a constant sealed under it. It travels with backups and recoveries,
+and two machines that set it differently keep the later one.
+
+**The gate.** Opening restricted files sets a deadline on the vault, an idle
+time from now (a minute to a day, 15 minutes by default). Every read of a
+restricted file — opening it, and each read on a reader already open — asks the
+gate, and a read that is admitted pushes the deadline back. Closing, the
+deadline passing or the vault locking shuts it, and a reader handed out while
+it was open fails on its next read. The gate is the vault's, not a session's,
+so WebDAV and TV links see the same state as the browser.
+
+**What is gated:** `OpenReader` and every reader built on it, `Fetch`, a
+thumbnail and a folder's picture taken from one; a stream link, zip link,
+snapshot and MKV conversion are refused up front. **What is not:** the vault's
+own work — a re-key, a deep check, checksums, a time fix — reads through an
+internal option, since none of it hands contents out. A thumbnail is never
+made for a restricted file while it is closed.
+
+**Marking** needs a password set; **unmarking** needs the gate open, since a
+file unrestricted is a file read. A file restricted by a folder is unmarked by
+unmarking the folder, which clears every mark beneath it. The password is
+removed only once nothing is restricted.

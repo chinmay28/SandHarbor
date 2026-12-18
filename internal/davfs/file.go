@@ -213,3 +213,33 @@ func (p pendingInfo) Mode() os.FileMode  { return 0o644 }
 func (p pendingInfo) ModTime() time.Time { return time.Now().UTC() }
 func (p pendingInfo) IsDir() bool        { return false }
 func (p pendingInfo) Sys() any           { return nil }
+
+// ---------------------------------------------------------------------------
+// Restricted
+// ---------------------------------------------------------------------------
+
+// restrictedFile is a restricted file opened while restricted files are
+// closed: everything about it can be asked, and none of its bytes read. The
+// library opens every file a PROPFIND lists, so refusing the open would drop
+// the file from the listing, which is the one thing a restricted file is not.
+type restrictedFile struct{ entry *vault.Entry }
+
+func (f restrictedFile) Read([]byte) (int, error)           { return 0, os.ErrPermission }
+func (f restrictedFile) Seek(int64, int) (int64, error)     { return 0, os.ErrPermission }
+func (f restrictedFile) Close() error                       { return nil }
+func (f restrictedFile) Write([]byte) (int, error)          { return 0, os.ErrPermission }
+func (f restrictedFile) Readdir(int) ([]os.FileInfo, error) { return nil, os.ErrInvalid }
+func (f restrictedFile) Stat() (os.FileInfo, error) {
+	return restrictedInfo{fileInfo{entry: f.entry}}, nil
+}
+
+// restrictedInfo is a restricted file's description. It says its own type,
+// so that a PROPFIND does not try to sniff one from bytes it may not read.
+type restrictedInfo struct{ fileInfo }
+
+func (i restrictedInfo) ContentType(context.Context) (string, error) {
+	if i.entry.MIME != "" {
+		return i.entry.MIME, nil
+	}
+	return "application/octet-stream", nil
+}
