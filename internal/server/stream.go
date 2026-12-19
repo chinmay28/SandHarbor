@@ -184,6 +184,12 @@ func (s *Server) handleFileStreamLink(w http.ResponseWriter, r *http.Request) {
 		vaultErrorResponse(w, err)
 		return
 	}
+	// The same for a restricted file with restricted files closed: refused
+	// here, where the page can ask for the password, not in the player.
+	if err := v.CheckReadable(entry.ID); err != nil {
+		vaultErrorResponse(w, err)
+		return
+	}
 
 	source, err := readSourceParam(r)
 	if err != nil {

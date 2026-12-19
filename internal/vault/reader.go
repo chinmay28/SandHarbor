@@ -228,6 +228,14 @@ type ChunkedReader struct {
 	source   ReadSource
 	role     provider.Role
 	fallback *Entry
+
+	// internal is a read the vault makes of its own files (internalRead),
+	// which the restricted-files gate does not stop. guarded is a read of a
+	// restricted file that is not one: it asks the gate again on every read,
+	// so closing restricted files stops a reader already open on one. See
+	// restrict.go.
+	internal bool
+	guarded  bool
 }
 
 // ErrNeedsConversion is returned for a file still stored in the pre-chunking
@@ -254,12 +262,9 @@ func (v *Vault) OpenReader(id string, opts ...ReadOption) (*ChunkedReader, error
 	if v.dataKey == nil {
 		return nil, ErrLocked
 	}
-	_, entry, ok := v.scopeOfEntryLocked(id)
+	scope, entry, ok := v.scopeOfEntryLocked(id)
 	if !ok {
 		return nil, fmt.Errorf("no such file: %s", id)
-	}
-	if !entry.Chunked() {
-		return nil, fmt.Errorf("%s: %w", entry.Path(), ErrNeedsConversion)
 	}
 
 	snapshot := *entry
@@ -267,6 +272,21 @@ func (v *Vault) OpenReader(id string, opts ...ReadOption) (*ChunkedReader, error
 	reader := &ChunkedReader{v: v, entry: &snapshot, last: -1}
 	for _, opt := range opts {
 		opt(reader)
+	}
+	// Before anything else is said about the file: a restricted one is
+	// refused as restricted, not as needing conversion.
+	if !reader.internal {
+		if err := v.admitLocked(scope, entry); err != nil {
+			return nil, err
+		}
+		m, err := v.manifestForLocked(scope)
+		if err != nil {
+			return nil, err
+		}
+		reader.guarded = m.restricted(entry)
+	}
+	if !entry.Chunked() {
+		return nil, fmt.Errorf("%s: %w", entry.Path(), ErrNeedsConversion)
 	}
 	switch reader.source {
 	case ReadReplica:
@@ -313,6 +333,12 @@ func (r *ChunkedReader) ReadAtContext(ctx context.Context, p []byte, off int64) 
 	}
 	if off >= r.entry.Size {
 		return 0, io.EOF
+	}
+	// Asked on every read rather than once at the open, so a reader over a
+	// restricted file stops when restricted files close; and each read that
+	// is let through keeps them open, so a film does not close mid-scene.
+	if r.guarded && !r.v.restrict.admit() {
+		return 0, fmt.Errorf("%s: %w", r.entry.Path(), ErrRestricted)
 	}
 
 	read := 0
@@ -567,7 +593,13 @@ func (c ctxReaderAt) ReadAt(p []byte, off int64) (int, error) {
 // chunk at a time. A chunk another reader already has cached is still used;
 // what is never done is putting one there.
 func (v *Vault) OpenSequential(ctx context.Context, id string) (io.ReadSeeker, *Entry, error) {
-	reader, err := v.OpenReader(id)
+	return v.openSequential(ctx, id)
+}
+
+// openSequential is OpenSequential with read options, for the package's own
+// one-pass reads (internalRead).
+func (v *Vault) openSequential(ctx context.Context, id string, opts ...ReadOption) (io.ReadSeeker, *Entry, error) {
+	reader, err := v.OpenReader(id, opts...)
 	if err != nil {
 		return nil, nil, err
 	}

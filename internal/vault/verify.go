@@ -831,7 +831,7 @@ func (c *checkedBytes) ReadAt(p []byte, off int64) (int, error) {
 	if off >= c.tailAt && off+int64(len(p)) <= c.tailAt+int64(len(c.tail)) {
 		return copy(p, c.tail[off-c.tailAt:]), nil
 	}
-	c.once.Do(func() { c.reader, c.err = c.v.OpenReader(c.id) })
+	c.once.Do(func() { c.reader, c.err = c.v.OpenReader(c.id, internalRead()) })
 	if c.err != nil {
 		return 0, c.err
 	}

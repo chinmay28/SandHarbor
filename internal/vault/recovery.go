@@ -413,6 +413,10 @@ func (v *Vault) Recover(ctx context.Context, snapshot *Snapshot, dryRun bool) (*
 	recovered.Repos = snapshot.Manifest.Repos
 	recovered.FolderArt = snapshot.Manifest.FolderArt
 	recovered.ReplicatedFolders = snapshot.Manifest.ReplicatedFolders
+	// And what is restricted, with the password that opens it: a recovery
+	// must not be a way to read restricted files.
+	recovered.RestrictedFolders = snapshot.Manifest.RestrictedFolders
+	recovered.Restriction = snapshot.Manifest.Restriction
 	// Not the replication policy, though: it names the accounts replicas go
 	// to by the IDs of the vault that was lost, and the reconnected ones do
 	// not carry them. It is set again by hand, like Entry.Replica — dropped

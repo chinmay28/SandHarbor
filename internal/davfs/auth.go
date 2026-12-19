@@ -293,6 +293,10 @@ func (e *Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && e.refuseRestricted(w, r) {
+		return
+	}
+
 	info := describe(e.opts.Prefix, r)
 	if info == nil {
 		e.dav.ServeHTTP(w, r)
@@ -321,6 +325,31 @@ func (e *Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rec := &statusRecorder{ResponseWriter: w}
 	e.dav.ServeHTTP(rec, r)
 	e.fs.finishReplacement(info, rec.landed())
+}
+
+// refuseRestricted answers a GET or HEAD of a restricted file, while
+// restricted files are closed, with 403 and reports that it did. Left to the
+// library, a file that cannot be opened is a 404 — which a sync client reads
+// as the file having been deleted, and deletes its own copy to match.
+func (e *Endpoint) refuseRestricted(w http.ResponseWriter, r *http.Request) bool {
+	raw, ok := stripPrefix(e.opts.Prefix, r.URL.Path)
+	if !ok {
+		return false
+	}
+	clean, err := cleanName(raw)
+	if err != nil {
+		return false
+	}
+	entry, err := e.fs.Vault.EntryByPath(e.opts.Scope, clean)
+	if err != nil {
+		return false
+	}
+	if err := e.fs.Vault.CheckReadable(entry.ID); !errors.Is(err, vault.ErrRestricted) {
+		return false
+	}
+	http.Error(w, "this is a restricted file: open restricted files in the SAND Vault app to read it",
+		http.StatusForbidden)
+	return true
 }
 
 // unauthorized asks for the password — the vault's, or the sub vault's own.

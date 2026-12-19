@@ -23,6 +23,7 @@ import { FilmButton, FilmLookupSettings } from './FilmDetails'
 import { OrganizerButton, OrganizerMenu, OrganizerTool } from './Organizer'
 import { MachineTransfer } from './MachineTransfer'
 import { RekeyStripEntry } from './Rekey'
+import { useRestricted } from './Restricted'
 
 /* How long to sit on a keystroke before asking the server. Long enough that
    typing a word is one query rather than six, short enough to feel live. */
@@ -249,10 +250,14 @@ export default function FileBrowser({
      full-screen viewer steps through. Off `entries` rather than the raw
      listing so the pages turn in the order the person is looking at, and so a
      search's results page through the hits and nothing else. */
+  /* Restricted images are left out while restricted files are closed: the
+     viewer would page onto a picture it cannot show. */
+  const restrictedOpen = !!useRestricted().status?.open
   const gallery = useMemo(() => entries
     .filter((entry) => entry.kind === 'file' && previewKind(entry.file.mime, entry.file.name) === 'image')
+    .filter((entry) => restrictedOpen || !entry.file.restricted)
     .map((entry) => ({ file: entry.file, hasThumb: thumbs.has(entry.file.id) })),
-  [entries, thumbs])
+  [entries, thumbs, restrictedOpen])
 
   /* The films that have been matched, by file id — a title and a year each,
      which is what a tile is captioned with. The full record is a request per
@@ -633,6 +638,11 @@ export default function FileBrowser({
        do: what a row's menu needs to say "replicate" or "stop". */
     replicate: listing?.replicate,
     replicatedFolders: listing?.replicated_folders,
+    /* Which folder makes this one restricted, if one does, and which
+       subfolders are restricted themselves: what a row needs to draw its
+       mark, guard its opening, and offer to restrict or unrestrict it. */
+    restrictedHere: listing?.restricted || '',
+    restrictedFolders: listing?.restricted_folders,
     /* Some of the folder is still to arrive, so "everything here" is
        everything shown, and the tick that picks it says so. */
     partial: !searchTerm && isPartial(listing),
@@ -1287,6 +1297,7 @@ function EntryTable({
   onToggle, onSelectAll, onSelectNone, partial = false,
   onNavigate, onPreview, onInspect, onFilm, onRefresh, onError,
   vault, subVaults, previousKey, replicate, replicatedFolders, unreachable,
+  restrictedHere, restrictedFolders,
 }) {
   const all = entries.length > 0 && entries.every((entry) => selected.has(entry.key))
   /* One template for the whole table, headings included: a film folder's rows
@@ -1357,6 +1368,8 @@ function EntryTable({
           previousKey={previousKey?.[entry.path] || 0}
           replicated={!!replicatedFolders?.[entry.path]}
           replicate={replicate}
+          restricted={!!restrictedHere || !!restrictedFolders?.[entry.path]}
+          restrictedByFolder={!!restrictedHere}
           mobile={mobile}
           providers={providers}
           columns={columns}
@@ -1373,6 +1386,8 @@ function EntryTable({
           vault={vault}
           subVaults={subVaults}
           replicate={replicate}
+          restricted={!!entry.file.restricted || !!restrictedHere}
+          restrictedByFolder={!!restrictedHere}
           file={entry.file}
           location={entry.location}
           mobile={mobile}
@@ -1400,6 +1415,7 @@ function EntryGrid({
   entries, thumbs, tracked, movies, films, mobile, providers, selecting, selected, onToggle,
   onNavigate, onPreview, onInspect, onFilm, onRefresh, onError,
   vault, subVaults, replicate, replicatedFolders, unreachable,
+  restrictedHere, restrictedFolders,
 }) {
   /* Posters are two-by-three and photographs are not, so the shape belongs to
      the folder rather than to the tile: one shape per grid keeps the rows level
@@ -1423,6 +1439,8 @@ function EntryGrid({
           art={entry.art}
           replicated={!!replicatedFolders?.[entry.path]}
           replicate={replicate}
+          restricted={!!restrictedHere || !!restrictedFolders?.[entry.path]}
+          restrictedByFolder={!!restrictedHere}
           mobile={mobile}
           providers={providers}
           aspect={aspect}
@@ -1439,6 +1457,8 @@ function EntryGrid({
           vault={vault}
           subVaults={subVaults}
           replicate={replicate}
+          restricted={!!entry.file.restricted || !!restrictedHere}
+          restrictedByFolder={!!restrictedHere}
           file={entry.file}
           location={entry.location}
           mobile={mobile}

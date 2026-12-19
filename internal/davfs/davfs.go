@@ -121,6 +121,10 @@ func vaultError(err error) error {
 		return nil
 	case errors.Is(err, vault.ErrLocked):
 		return err
+	case errors.Is(err, vault.ErrRestricted):
+		// 403: the file is there and listed, and can be read once restricted
+		// files are opened in the app.
+		return os.ErrPermission
 	case errors.Is(err, vault.ErrNeedsConversion):
 		// Refused rather than served, which is the point: rebuilding a
 		// pre-chunking film in full to answer one range request is what took
@@ -364,7 +368,13 @@ func (fs *FileSystem) openRead(ctx context.Context, clean string) (webdav.File, 
 		}
 		return nil, vaultError(err)
 	}
-	return newReadFile(ctx, fs.Vault, entry)
+	f, err := newReadFile(ctx, fs.Vault, entry)
+	if errors.Is(err, os.ErrPermission) && errors.Is(fs.Vault.CheckReadable(entry.ID), vault.ErrRestricted) {
+		// Listed, not read: a PROPFIND opens every file it lists, and a
+		// restricted one has to be in the listing with its size and date.
+		return restrictedFile{entry: entry}, nil
+	}
+	return f, err
 }
 
 // ---------------------------------------------------------------------------

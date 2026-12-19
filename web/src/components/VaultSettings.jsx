@@ -19,6 +19,8 @@ import {
 } from './CloudSelect'
 import { ReplicationSettings, replicationStatusLine, replicationStatusTone } from './Replication'
 import { LocalCacheSettings, cacheStatusLine } from './KeepHere'
+import { RestrictedPassword, useRestricted } from './Restricted'
+import { restrictedStatusLine } from '../restricted'
 
 /* Everything you set on the vault itself, in one place.
 
@@ -64,6 +66,7 @@ export default function VaultSettings({
   const [kit, setKit] = useState(null)
   const [machine, setMachine] = useState(null)
   const [cache, setCache] = useState(null)
+  const restricted = useRestricted()
 
   const defaults = (stats?.default_accounts || []).filter(
     (id) => providers.some((p) => p.id === id))
@@ -234,6 +237,18 @@ export default function VaultSettings({
             The line says how many there are and how many are open, because
             "open" is the whole state that matters: a locked one is listed and
             unreadable, which is the point of it. */}
+        {/* Not a sub vault: restricted files stay listed — names, sizes,
+            dates — and only their contents and pictures wait for this
+            password. Which files are restricted is chosen from each one's
+            menu; this is the password, and changing or removing it. */}
+        <Setting
+          icon="🔏"
+          label="Restricted files"
+          hint="Listed as usual, opened only with a password of their own"
+          status={restrictedStatusLine(restricted.status)}
+          onClick={() => setOpen('restricted')}
+        />
+
         <Setting
           icon="🔒"
           label="Sub vaults"
@@ -363,6 +378,15 @@ export default function VaultSettings({
           zIndex={CHILD_Z}
           onClose={close}
           onChanged={onChanged}
+        />
+      )}
+
+      {open === 'restricted' && (
+        <RestrictedPassword
+          status={restricted.status}
+          zIndex={CHILD_Z}
+          onClose={close}
+          onDone={() => { restricted.refresh(); close() }}
         />
       )}
 

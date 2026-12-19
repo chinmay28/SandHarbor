@@ -510,7 +510,7 @@ const hashBuffer = 256 << 10
 func (v *Vault) hashEntry(ctx context.Context, id string, ctl *ChecksumControl, onBytes func(n int)) (sum, archiveID, recorded string, err error) {
 	// The sequential reader: one chunk held at a time, and nothing put in
 	// the shared cache a player beside this is using.
-	r, entry, err := v.OpenSequential(ctx, id)
+	r, entry, err := v.openSequential(ctx, id, internalRead())
 	if err != nil {
 		return "", "", "", err
 	}

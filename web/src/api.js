@@ -1060,6 +1060,24 @@ export const api = {
     request('/api/folders/art', { method: 'POST', body: { path, id, vault } }),
   /* --- The vaults inside the vault ------------------------------------ */
 
+  /* Restricted files: listed like any other, their contents and thumbnails
+     only served once opened with a password of their own. They stay open
+     while they are being read and close by themselves after `minutes` with
+     none read, when the vault locks, or on closeRestricted. Marking needs
+     only a password to have been set; unmarking needs them open. A refused
+     read answers 403 with code RESTRICTED — never LOCKED, so it is a prompt
+     for the second password, not a trip back to the lock screen. */
+  restrictedStatus: () => request('/api/restricted'),
+  setRestrictedPassword: (password, current = '') =>
+    request('/api/restricted/password', { method: 'POST', body: { password, ...(current ? { current } : {}) } }),
+  removeRestrictedPassword: (password) =>
+    request('/api/restricted/password/remove', { method: 'POST', body: { password } }),
+  openRestricted: (password, minutes = 0) =>
+    request('/api/restricted/open', { method: 'POST', body: { password, ...(minutes ? { minutes } : {}) } }),
+  closeRestricted: () => request('/api/restricted/close', { method: 'POST' }),
+  setRestricted: (path, restricted, vault = '') =>
+    request('/api/restricted/mark', { method: 'POST', body: { path, restricted, ...(vault ? { vault } : {}) } }),
+
   subVaults: () => request('/api/subvaults'),
   createSubVault: (label, password) =>
     request('/api/subvaults', { method: 'POST', body: { label, password } }),

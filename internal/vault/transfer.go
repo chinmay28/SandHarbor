@@ -563,15 +563,27 @@ func sortShards(shards []Shard) {
 // stops as soon as the minimum number of parts have arrived, so one slow or
 // offline account does not hold up the download.
 func (v *Vault) Fetch(ctx context.Context, id string) ([]byte, *Entry, error) {
+	return v.fetch(ctx, id, false)
+}
+
+// fetch is Fetch, past the restricted-files gate when internal: for the
+// package's own reads of its files, as internalRead is for a reader.
+func (v *Vault) fetch(ctx context.Context, id string, internal bool) ([]byte, *Entry, error) {
 	v.mu.RLock()
 	if v.dataKey == nil {
 		v.mu.RUnlock()
 		return nil, nil, ErrLocked
 	}
-	_, entry, ok := v.scopeOfEntryLocked(id)
+	scope, entry, ok := v.scopeOfEntryLocked(id)
 	if !ok {
 		v.mu.RUnlock()
 		return nil, nil, fmt.Errorf("no such file: %s", id)
+	}
+	if !internal {
+		if err := v.admitLocked(scope, entry); err != nil {
+			v.mu.RUnlock()
+			return nil, nil, err
+		}
 	}
 	snapshot := *entry
 	snapshot.Shards = append([]Shard(nil), entry.Shards...)
@@ -1047,6 +1059,7 @@ func (v *Vault) Rmdir(ctx context.Context, scope Scope, dir string, recursive bo
 		m.dropAutomations(dir)
 		m.dropFolderArt(dir)
 		m.dropReplicatedFolders(dir)
+		m.dropRestrictedFolders(dir)
 	}
 	err = v.persistLocked()
 	v.mu.Unlock()

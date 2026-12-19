@@ -154,6 +154,53 @@ then re-encrypted onto the destination's key in the background. Until that
 finishes, they can only be read while the vault they came from is open. No key
 is handed across.
 
+## Restricted files and folders
+
+A restricted file is still listed with everything else — its name, size and
+dates show as usual, in the browser, `sand ls` and on the WebDAV drive — but its
+contents and its thumbnail stay out of reach until restricted files are opened
+with a second password. Use it for files that may sit in a folder you browse in
+front of other people, without moving them somewhere separate.
+
+```bash
+sand restricted passwd                  # set the password for restricted files
+sand restricted mark /Diaries           # a folder: everything in it, now and later
+sand restricted mark /Taxes/2019.pdf    # or a single file
+sand ls /                               # Diaries/  [restricted]
+sand get /Diaries/2020.txt              # asks for the restricted-files password
+sand restricted unmark /Diaries         # needs the password, as reading would
+sand restricted remove-password         # only once nothing is restricted
+```
+
+In the browser, each file's and folder's **⋯** menu has **Restrict this file**
+(or folder) and **Unrestrict**. Restricted rows carry a 🔏. Opening,
+downloading, streaming, sending, zipping or watching one on a TV asks for the
+password first. The header's **🔏** button shows whether they are open and for
+how long, and closes them at once. The password itself is under **Vault
+settings › Restricted files**.
+
+What holds:
+
+- **Restricted files open for a while, then close.** Opening asks how long they
+  may stay open *unused* — 5 minutes to 4 hours, 15 by default. Every read
+  pushes that back, so a film playing does not close under you; closing the
+  vault, or the header's button, closes them at once.
+- **Open means open for this vault**, not for one browser tab: while they are
+  open, the WebDAV drive and a paired TV can read them too.
+- **A restricted folder restricts what is put in it later**, and every folder
+  beneath it. A file moved out of one stays restricted until you unrestrict it.
+  A file restricted by its folder is unrestricted by unrestricting the folder.
+- **It travels with the vault**: the marks and the password are in the index, so
+  they come back with a recovery and reach your other machines. If two machines
+  disagree, the file stays restricted.
+- **It is not a second encryption.** Restricted files are encrypted under the
+  vault's key like every other file; the restricted-files password is a lock on
+  what SAND hands out. Somebody with your vault password, your vault file and
+  their own code can read them. What must stay unreadable to the vault password
+  belongs in a [sub vault](#sub-vaults).
+- **There is no recovery for the password.** Forget it and the restricted files
+  stay listed and unopened; nothing un-restricts them without it.
+
 ## Opening the vault on several machines
 
 One vault can run on a desktop and on a Raspberry Pi at once, with the same

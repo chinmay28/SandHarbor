@@ -202,6 +202,13 @@ func (s *Server) handleSnapshotTake(w http.ResponseWriter, r *http.Request) {
 		vaultErrorResponse(w, err)
 		return
 	}
+	// A snapshot carries the contents out of the vault, so restricted files
+	// have to be open for one of a folder that holds any. Asked once here;
+	// the reads themselves are what keep them open while it runs.
+	if err := v.CheckFolderReadable(scope, dir); err != nil {
+		vaultErrorResponse(w, err)
+		return
+	}
 
 	key := "take\x00" + req.Vault + "\x00" + dir + "\x00" + req.Target.key()
 	status, outcome := s.snapshots.start(key, func(ctx context.Context, onProgress func(vault.SnapshotProgress)) (*vault.SnapshotReport, error) {

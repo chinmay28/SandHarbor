@@ -355,6 +355,53 @@ carries its own copy; this vault's own index is never deleted.
 
 ---
 
+## Restricted files
+
+A restricted file or folder is listed by every command and read by none until
+the restricted-files password is given. A command that needs it asks, or reads
+`SAND_RESTRICTED_PASSWORD`; restricted files are open for as long as that one
+command runs. Guide: [vault management](../guide/vault-management.md#restricted-files-and-folders).
+
+### sand restricted status
+
+```
+sand restricted status
+```
+
+Says whether a password for restricted files is set.
+
+### sand restricted passwd
+
+```
+sand restricted passwd
+```
+
+Sets the password for restricted files, or changes it. Reads the current one
+from `SAND_RESTRICTED_PASSWORD` and the new one from
+`SAND_NEW_RESTRICTED_PASSWORD`.
+
+### sand restricted remove-password
+
+```
+sand restricted remove-password
+```
+
+Takes the password away. Refused while anything is still restricted.
+
+### sand restricted mark · unmark
+
+```
+sand restricted mark <path> [--in SUBVAULT]
+sand restricted unmark <path> [--in SUBVAULT]
+```
+
+Restricts a file or a folder, and everything in the folder, or lifts it.
+Marking needs a password set; unmarking needs the password. A file restricted by
+a folder above it is unmarked by unmarking that folder.
+
+`sand ls` tags restricted rows `[restricted]`; `sand get` on one asks for the
+password before it writes anything.
+
 ## Converting old files
 
 ### sand vault convert

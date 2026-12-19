@@ -109,6 +109,14 @@ type Entry struct {
 	// over the other and with it a placement whose parts the other machine
 	// has erased. See placement and merge.go.
 	PlacedAt time.Time `json:"placed_at,omitzero"`
+
+	// Restricted marks a file whose contents — bytes and thumbnail — are only
+	// served while restricted files are open; its row stays listed like any
+	// other. A file under a restricted folder (Manifest.RestrictedFolders) is
+	// restricted whether or not this is set, and has it set on the next index
+	// write, so that moving it out of the folder does not set it free. See
+	// restrict.go.
+	Restricted bool `json:"restricted,omitempty"`
 }
 
 // stamp is when the row was last written differently, for the merge: its
@@ -321,6 +329,17 @@ type Manifest struct {
 	// manifest. See primary.go.
 	Primary           *Primary        `json:"primary,omitempty"`
 	ReplicatedFolders map[string]bool `json:"replicated_folders,omitempty"`
+
+	// RestrictedFolders are the folders marked restricted, by path: every
+	// file at or below one is restricted (Entry.Restricted), and so is every
+	// file stored into one later. The value is always true; a map so a merge
+	// can union it like the other folder-keyed records. See restrict.go.
+	RestrictedFolders map[string]bool `json:"restricted_folders,omitempty"`
+
+	// Restriction verifies the restricted-files password: nil until one is
+	// set. Only ever on the main vault's manifest — one password opens
+	// restricted files in every vault in the file. See restrict.go.
+	Restriction *RestrictionLock `json:"restriction,omitempty"`
 
 	// AccountRemap is left behind by a recovery for the sub vaults it could not
 	// open, mapping the account IDs of the vault that was lost onto the ones
@@ -770,6 +789,10 @@ func (m *Manifest) moveFolder(oldDir, newDir string) func() {
 		from  string
 	}
 
+	// First, while every path is still where it was: what is restricted
+	// stays restricted wherever it goes.
+	undoRestricted := m.moveRestrictedFolders(oldDir, newDir)
+
 	var changed []moved
 	for _, e := range m.Entries {
 		if to, ok := underFolder(e.Dir, oldDir, newDir); ok {
@@ -877,6 +900,7 @@ func (m *Manifest) moveFolder(oldDir, newDir string) func() {
 		m.Automations = previousAutomations
 		m.FolderArt = previousFolderArt
 		m.ReplicatedFolders = previousReplicated
+		undoRestricted()
 	}
 }
 
@@ -915,10 +939,21 @@ func (m *Manifest) add(entry *Entry) {
 	// an upload rolled back after its commit failed puts the row it replaced
 	// back this way.
 	delete(m.Tombstones, entry.ID)
+	// A file stored into a restricted folder is restricted from its first
+	// moment, not from the next index write.
+	if _, under := m.restrictingFolder(entry.Dir); under {
+		entry.Restricted = true
+	}
 	for i, e := range m.Entries {
 		if e.Dir == entry.Dir && e.Name == entry.Name {
 			if e.ID != entry.ID {
 				m.tombstone(e.ID)
+				// A restricted file replaced by a new one at its path stays
+				// restricted: the mark was on the file as the user knows it,
+				// and that is its path, not its ID.
+				if e.Restricted {
+					entry.Restricted = true
+				}
 			}
 			m.Entries[i] = entry
 			return

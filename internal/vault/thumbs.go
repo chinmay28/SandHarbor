@@ -91,7 +91,14 @@ func (v *Vault) ThumbIDs(scope Scope, dir string) []string {
 	if pack == nil {
 		return nil
 	}
-	return append([]string(nil), pack.IDs...)
+	hidden := v.hiddenIDsLocked(m)
+	out := make([]string, 0, len(pack.IDs))
+	for _, id := range pack.IDs {
+		if !hidden[id] {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // thumbIDsForLocked collects the thumbnails stored for a set of entries that
@@ -102,7 +109,7 @@ func (v *Vault) thumbIDsForLocked(m *Manifest, entries []*Entry) []string {
 	var out []string
 	for _, e := range entries {
 		pack := m.Thumbs[e.Dir]
-		if pack != nil && pack.holds(e.ID) {
+		if pack != nil && pack.holds(e.ID) && !v.hiddenLocked(m, e) {
 			out = append(out, e.ID)
 		}
 	}
@@ -121,6 +128,11 @@ func (v *Vault) Thumb(ctx context.Context, id string) ([]byte, error) {
 	if !ok {
 		v.mu.RUnlock()
 		return nil, fmt.Errorf("no such file: %s", id)
+	}
+	// A thumbnail is a picture of the contents, and is restricted with them.
+	if err := v.admitLocked(scope, entry); err != nil {
+		v.mu.RUnlock()
+		return nil, err
 	}
 	m, err := v.manifestForLocked(scope)
 	if err != nil {
@@ -344,7 +356,9 @@ func (v *Vault) MissingThumbs(scope Scope, dir string) ([]ThumbGap, error) {
 
 	byDir := map[string][]*Entry{}
 	for _, e := range m.Entries {
-		if isWithin(e.Dir, dir) {
+		// A restricted file is never drawn: making its picture means reading
+		// it, and the picture would be one more copy of what it shows.
+		if isWithin(e.Dir, dir) && !m.restricted(e) {
 			byDir[e.Dir] = append(byDir[e.Dir], e)
 		}
 	}
