@@ -177,6 +177,13 @@ type Options struct {
 	// use, so a film playing over it does not meet the idle auto-lock halfway.
 	// A request still running counts on its own, through Endpoint.InFlight.
 	OnActivity func()
+
+	// OnStored, when set, is called with each file the share has stored:
+	// once the whole of it has arrived, by a PUT or in parts, and is in the
+	// vault. The server uses it to notice a film arriving in a form it would
+	// rather convert. It is called on the goroutine that stored the file and
+	// must not block; the entry is the vault's own record, not to be changed.
+	OnStored func(entry *vault.Entry)
 }
 
 // Endpoint is one WebDAV share: Basic auth in front, one vault behind.
@@ -236,6 +243,7 @@ func newEndpoint(v *vault.Vault, opts Options, locks webdav.LockSystem, held *re
 	}
 
 	fs := NewScoped(v, opts.Scope)
+	fs.onStored = opts.OnStored
 	if held != nil {
 		fs.reserved = held
 	}

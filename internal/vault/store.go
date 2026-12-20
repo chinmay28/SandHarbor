@@ -307,12 +307,19 @@ type vaultSettings struct {
 	// to restore access to the data, and an import source holds none of it —
 	// what was imported is in the vault like any other file.
 	Sources []Source `json:"sources,omitempty"`
+
+	// ConvertStreams is whether a film that arrives as a transport stream is
+	// converted to Matroska by the server that took it in — see
+	// Vault.ConvertStreams. Here rather than in the manifest because it is
+	// an instruction to this machine, which is the one with the ffmpeg and
+	// the disk to do it with, and not a fact about the files.
+	ConvertStreams bool `json:"convert_streams,omitempty"`
 }
 
 // empty reports whether anything is set, so that a vault which has never
 // touched these writes no section rather than an encrypted empty object.
 func (s *vaultSettings) empty() bool {
-	return s == nil || (s.MovieAPIKey == "" && s.Assistant == nil && len(s.KitCodes) == 0 && len(s.Sources) == 0)
+	return s == nil || (s.MovieAPIKey == "" && s.Assistant == nil && len(s.KitCodes) == 0 && len(s.Sources) == 0 && !s.ConvertStreams)
 }
 
 // subVaultRecord is one sub vault as it sits on disk: its own KDF salt, its own

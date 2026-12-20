@@ -44,6 +44,18 @@ type FileSystem struct {
 	// reserved is the names a LOCK has claimed and nothing has been written
 	// to yet: empty files that exist here and nowhere else. See reserved.go.
 	reserved *reservations
+
+	// onStored, when set, is told of each file stored. See Options.OnStored.
+	onStored func(entry *vault.Entry)
+}
+
+// stored notes that a file has been stored at the path clean.
+func (fs *FileSystem) stored(clean string, entry *vault.Entry) {
+	// Once the bytes are stored the name is a file's, not a held one.
+	fs.reserved.release(clean)
+	if fs.onStored != nil && entry != nil {
+		fs.onStored(entry)
+	}
 }
 
 // New returns a WebDAV filesystem over the main vault.
@@ -346,8 +358,7 @@ func (fs *FileSystem) OpenFile(ctx context.Context, name string, flag int, perm 
 	}
 
 	f := newWriteFile(ctx, fs.Vault, fs.scope, dir, base, prefix, fs.expectedSize(ctx, clean))
-	// Once the bytes are stored the name is a file's, not a held one.
-	f.stored = func() { fs.reserved.release(clean) }
+	f.stored = func(entry *vault.Entry) { fs.stored(clean, entry) }
 	return f, nil
 }
 
