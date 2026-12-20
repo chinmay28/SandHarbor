@@ -3,7 +3,7 @@ import { COLORS, FONT, assignAccountColors, formatBytes } from './theme'
 import { useIsMobile } from './hooks'
 import { useNavigator } from './navigation'
 import { api } from './api'
-import { RestrictedButton, RestrictedProvider } from './components/Restricted'
+import { RestrictedProvider } from './components/Restricted'
 import LockScreen from './components/LockScreen'
 import { nativeApp, nativeAppMode } from './nativeApp'
 import { useNativeBack } from './useNativeBack'
@@ -562,8 +562,14 @@ export default function App() {
           {/* The one thing in the row that may give way. Everything else is a
               control, and a control pushed off the right-hand edge is one
               nobody can reach — which is how the lock button went missing
-              in the Android app. */}
-          <span style={{ minWidth: 0, flexShrink: 1, overflow: 'hidden', display: 'flex' }}>
+              in the Android app. On a phone it takes all the room the
+              controls leave, and the lockup fits itself to that: the name
+              is drawn whole, smaller or without its mark if it has to be,
+              rather than cut off at whatever the row had left. */}
+          <span style={{
+            minWidth: 0, overflow: 'hidden', display: 'flex',
+            flex: mobile ? '1 1 0' : '0 1 auto',
+          }}>
             <Brand inline={mobile} />
           </span>
 
@@ -588,7 +594,8 @@ export default function App() {
             </span>
           )}
 
-          <span style={{ flex: 1 }} />
+          {/* On a phone the lockup is what fills the row. */}
+          {!mobile && <span style={{ flex: 1 }} />}
 
           {/* Narrow enough and the labels are dropped; the glyphs carry the
               meaning and the accessible name comes off aria-label. */}
@@ -612,9 +619,6 @@ export default function App() {
               style={mobile ? { fontSize: '16px', padding: '4px 8px', minWidth: '44px', justifyContent: 'center' } : null}
               title={`App settings — ${nativeAppMode()}`} aria-label="App settings">⚙{mobile ? '' : ' App'}</Button>
           )}
-          {/* Restricted files, once a password for them is set: the state they
-              are in, and the switch. Beside the lock because it is a lock. */}
-          <RestrictedButton mobile={mobile} />
           <Button size="sm" onClick={lock}
             data-icon-button={mobile || undefined}
             style={mobile ? { fontSize: '15px', padding: '4px 8px', minWidth: '44px', justifyContent: 'center' } : null}

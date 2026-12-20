@@ -2935,6 +2935,88 @@ class TestVaultSettings:
         app.keyboard.press("Escape")
 
 
+class TestRestrictedFilesSwitch:
+    """Opening and closing restricted files is a line in the vault settings.
+
+    It was a button in the header, which is the one row every screen pays
+    for. A click on a restricted file already asks for the password, so what
+    is left to reach for — closing them early, the password itself — is a
+    visit rather than a control, and the settings list is where visits go.
+    """
+
+    RESTRICTED_PASSWORD = "restricted-e2e-passphrase"
+
+    def _row(self, app):
+        open_accounts(app)
+        if app.get_by_role("dialog", name="Vault settings").count() == 0:
+            app.get_by_role("button", name=re.compile(r"^Vault settings")).click()
+        menu = app.get_by_role("dialog", name="Vault settings")
+        menu.wait_for(timeout=20000)
+        return menu.get_by_role("button", name=re.compile(r"^Restricted files"))
+
+    def test_the_switch_is_in_the_settings_and_not_in_the_header(self, app):
+        header = app.locator("header")
+        row = self._row(app)
+        expect(row).to_contain_text("Not set", timeout=20000)
+
+        # With no password there is nothing to open or close, so the line is
+        # the dialog that sets one.
+        row.click()
+        setting = app.get_by_role("dialog", name="Set a password for restricted files")
+        boxes = setting.locator('input[type="password"]')
+        boxes.nth(0).fill(self.RESTRICTED_PASSWORD)
+        boxes.nth(1).fill(self.RESTRICTED_PASSWORD)
+        setting.get_by_role("button", name="Set password").click()
+        setting.wait_for(state="detached", timeout=20000)
+
+        try:
+            expect(row).to_contain_text("Closed", timeout=20000)
+            # The header said so once, with a button. It no longer does.
+            assert header.get_by_role("button", name=re.compile("Restricted")).count() == 0
+
+            row.click()
+            switch = app.get_by_role("dialog", name="Restricted files")
+            expect(switch.get_by_role("status")).to_contain_text("Closed")
+
+            switch.get_by_role("button", name="Open them").click()
+            asking = app.get_by_role("dialog", name="Open restricted files")
+            asking.locator('input[type="password"]').fill(self.RESTRICTED_PASSWORD)
+            asking.get_by_role("button", name="Open", exact=True).click()
+            asking.wait_for(state="detached", timeout=20000)
+
+            # Open, the dialog says for how long and the line behind it does
+            # too — and still nothing in the header.
+            expect(switch.get_by_role("status")).to_contain_text(
+                re.compile(r"Open — they close after 15 min unused"), timeout=20000)
+            expect(row).to_contain_text(re.compile(r"Open · 1[45] min"))
+            assert header.get_by_role("button", name=re.compile("Restricted")).count() == 0
+
+            switch.get_by_role("button", name="Close them now").click()
+            expect(switch.get_by_role("status")).to_contain_text("Closed", timeout=20000)
+            expect(row).to_contain_text("Closed")
+        finally:
+            # The vault is the whole suite's: leave it with nothing restricted
+            # and no password, as it was found.
+            self._remove_password(app)
+
+        expect(row).to_contain_text("Not set", timeout=20000)
+        close_vault_settings(app)
+
+    def _remove_password(self, app):
+        switch = app.get_by_role("dialog", name="Restricted files")
+        if switch.count() == 0:
+            self._row(app).click()
+            switch.wait_for(timeout=20000)
+        switch.get_by_role("button", name="Change or remove the password").click()
+        app.get_by_role("button", name="Remove it").click()
+        removing = app.get_by_role("dialog", name="Remove the restricted-files password")
+        removing.locator('input[type="password"]').fill(self.RESTRICTED_PASSWORD)
+        removing.get_by_role("button", name="Remove password").click()
+        removing.wait_for(state="detached", timeout=20000)
+        # Removed, there is no switch to come back to: straight to the list.
+        switch.wait_for(state="detached", timeout=20000)
+
+
 class TestReadRace:
     """Reading a file is a race, and the panel next to the settings is where it
     is scored.
@@ -3134,6 +3216,58 @@ class TestMobileLayout:
         search_on_a_phone(app, "nightmare")
         app.wait_for_selector("text=a-narrow-screens-worst-nightmare.txt", timeout=20000)
 
+        assert not horizontal_overflow(app)
+
+    @pytest.mark.parametrize("in_the_app", [False, True], ids=["browser", "app"])
+    @pytest.mark.parametrize("size", [PHONE, NARROW_PHONE, {"width": 360, "height": 780}],
+                             ids=["390", "320", "360"])
+    def test_the_name_is_whole_in_the_phone_header(self, app, size, in_the_app):
+        """SAND Vault is read in full, whatever else is in the row.
+
+        The header's controls are 44px targets that do not give way, so the
+        name gets what is left — and one control too many used to leave it
+        "SAND Va". The lockup now fits itself to its room: the name a little
+        smaller, or without its mark on the narrowest screens, but never cut
+        off. Inside the phone app the row carries the app's own settings
+        button as well, which is the tightest it gets.
+        """
+        if in_the_app:
+            # What the Android app adds before the page loads; the vault
+            # stays open on the server across the reload.
+            app.add_init_script(
+                "window.sandApp = { openSettings() {}, mode: 'on_phone' }")
+        app.set_viewport_size(size)
+        if in_the_app:
+            app.reload()
+            app.get_by_label("App settings").wait_for(timeout=20000)
+        app.get_by_label("Lock vault").wait_for(timeout=20000)
+        app.wait_for_timeout(400)
+
+        measured = app.evaluate(
+            """() => {
+                const header = document.querySelector('header')
+                const part = (text) => [...header.querySelectorAll('span')]
+                  .find((s) => s.textContent === text).getBoundingClientRect()
+                const lockup = header.children[1].getBoundingClientRect()
+                const controls = [...header.querySelectorAll('button')].slice(1)
+                  .map((b) => b.getBoundingClientRect())
+                return {
+                  nameLeft: part('SAND').left, nameRight: part('Vault').right,
+                  roomLeft: lockup.left, roomRight: lockup.right,
+                  firstControl: Math.min(...controls.map((r) => r.left)),
+                  lastControl: Math.max(...controls.map((r) => r.right)),
+                  narrowest: Math.min(...controls.map((r) => r.width)),
+                }
+            }""")
+
+        # Both halves of the name are inside the room the row leaves it, and
+        # that room ends where the controls begin.
+        assert measured["nameLeft"] >= measured["roomLeft"] - 0.5, measured
+        assert measured["nameRight"] <= measured["roomRight"] + 0.5, measured
+        assert measured["roomRight"] <= measured["firstControl"] + 0.5, measured
+        # Not paid for by the controls: all on screen, all thumb-sized.
+        assert measured["lastControl"] <= size["width"], measured
+        assert measured["narrowest"] >= 44, measured
         assert not horizontal_overflow(app)
 
     def test_the_phone_heads_the_listing_with_the_folder(self, app, tmp_path):

@@ -1,7 +1,12 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { COLORS, FONT } from '../theme'
 import { APP_VERSION } from '../version'
+import { fitLockup } from '../lockupFit'
+
+/* The phone header's mark, and the gap between it and the name. */
+const MARK_SIZE = 34
+const MARK_GAP = 8
 
 /* The brand lockup: mark, then the name over the running version. The version
    belongs here rather than in a footer — it's the first thing you want when
@@ -14,23 +19,37 @@ export function Brand({ size = 'md', inline = false }) {
      small print tucked under it — present, but sized as the footnote it is
      rather than a line competing with the name.
 
-     The name scales with the screen rather than being dropped: on a 360px
-     phone with the app's own settings button in the row, this is what is
-     left between the menu button and the controls. */
+     The name scales with the screen rather than being dropped, and then
+     with the room: this fills the width the header gives it and fits itself
+     to that, so the name is whole whatever else is in the row. See
+     lockupFit.js for what gives way, and in what order. */
+  const { box, name, fit } = useLockupFit(inline)
   if (inline) {
     return (
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-        <img
-          src="/icon-192.png"
-          alt=""
-          aria-hidden="true"
-          style={{ width: '34px', height: '34px', borderRadius: '8px', display: 'block', flexShrink: 0 }}
-        />
+      <span ref={box} style={{
+        display: 'flex', alignItems: 'center', gap: `${MARK_GAP}px`,
+        flex: '1 1 0', minWidth: 0, overflow: 'hidden',
+      }}>
+        {fit.mark && (
+          <img
+            src="/icon-192.png"
+            alt=""
+            aria-hidden="true"
+            style={{
+              width: `${MARK_SIZE}px`, height: `${MARK_SIZE}px`,
+              borderRadius: '8px', display: 'block', flexShrink: 0,
+            }}
+          />
+        )}
         <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.1, minWidth: 0 }}>
+          {/* Tracking and gap in ems, not the viewport's units the size is
+              in: the name's width then follows its size exactly, which is
+              what lets a measured width be turned into a size that fits. */}
           <Wordmark
-            fontSize="clamp(12.5px, 4vw, 17px)"
-            tracking="clamp(1px, 0.55vw, 4px)"
-            scriptGap="2px"
+            innerRef={name}
+            fontSize={`calc(clamp(12.5px, 4vw, 17px) * ${fit.scale})`}
+            tracking="0.1375em"
+            scriptGap="0.13em"
           />
           <span style={{
             fontFamily: FONT.mono,
@@ -103,12 +122,58 @@ export function Brand({ size = 'md', inline = false }) {
   )
 }
 
+/* Measures the phone lockup against the room it has, and answers how to
+   draw it: { scale, mark }, as lockupFit.js decides them.
+
+   `box` goes on the element that fills the room and `name` on the wordmark.
+   The box takes its width from the header, never from what is in it, so
+   refitting cannot change what is measured next and there is no loop to
+   fall into. It is measured before the first paint, again whenever the room
+   changes — a phone turned on its side, a control added to the row — and
+   once more when the script face arrives, which is not the width its
+   stand-in was. */
+function useLockupFit(enabled) {
+  const box = useRef(null)
+  const name = useRef(null)
+  const [fit, setFit] = useState({ scale: 1, mark: true })
+  /* The size the name is drawn at now, so its measured width can be read
+     back as the width it has at full size. */
+  const drawn = useRef(1)
+  drawn.current = fit.scale
+
+  useLayoutEffect(() => {
+    if (!enabled) return undefined
+    const measure = () => {
+      if (!box.current || !name.current) return
+      const next = fitLockup({
+        room: box.current.clientWidth,
+        mark: MARK_SIZE + MARK_GAP,
+        name: name.current.scrollWidth / drawn.current,
+      })
+      setFit((was) => (was.scale === next.scale && was.mark === next.mark ? was : next))
+    }
+
+    measure()
+    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    watch?.observe(box.current)
+    const fonts = document.fonts
+    fonts?.ready.then(measure)
+    fonts?.addEventListener?.('loadingdone', measure)
+    return () => {
+      watch?.disconnect()
+      fonts?.removeEventListener?.('loadingdone', measure)
+    }
+  }, [enabled])
+
+  return { box, name, fit }
+}
+
 /* SAND Vault, in its two hands — see the note in Brand. Sized by whoever
    places it, since the header, the lock screen and a phone each want it at a
    different size. */
-function Wordmark({ fontSize, tracking, scriptGap }) {
+function Wordmark({ fontSize, tracking, scriptGap, innerRef }) {
   return (
-    <span style={{
+    <span ref={innerRef} style={{
       display: 'inline-flex',
       alignItems: 'baseline',
       fontSize,

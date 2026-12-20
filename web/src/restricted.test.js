@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { formatLeft, isRestrictedError, restrictAction, restrictedStatusLine, secondsLeft } from './restricted.js'
+import {
+  formatLeft, isOpen, isRestrictedError, restrictAction, restrictedStatusLine, restrictedSwitch, secondsLeft,
+} from './restricted.js'
 
 test('secondsLeft counts down from when the status arrived', () => {
   const status = { open: true, seconds_left: 600 }
@@ -55,4 +57,34 @@ test('restrictedStatusLine', () => {
   assert.equal(restrictedStatusLine({ configured: false }), 'Not set')
   assert.equal(restrictedStatusLine({ configured: true, open: true }), 'Open now')
   assert.equal(restrictedStatusLine({ configured: true, open: false }), 'Closed')
+})
+
+test('restrictedStatusLine says how long they have left while open', () => {
+  const open = { configured: true, open: true }
+  assert.equal(restrictedStatusLine(open, 12 * 60), 'Open · 12 min')
+  assert.equal(restrictedStatusLine(open, 40), 'Open · 40 s')
+  assert.equal(restrictedStatusLine({ configured: true, open: false }, 40), 'Closed')
+})
+
+test('isOpen needs both the server\'s word and time left', () => {
+  assert.equal(isOpen({ open: true }, 60), true)
+  assert.equal(isOpen({ open: true }, 0), false)
+  assert.equal(isOpen({ open: false }, 60), false)
+  assert.equal(isOpen(null, 60), false)
+})
+
+test('restrictedSwitch offers to close what is open', () => {
+  const s = restrictedSwitch({ configured: true, open: true }, 15 * 60)
+  assert.equal(s.open, true)
+  assert.match(s.state, /15 min unused/)
+  assert.equal(s.action, 'Close them now')
+})
+
+test('restrictedSwitch offers to open what is closed, or has run out', () => {
+  for (const [status, left] of [[{ configured: true, open: false }, 0], [{ configured: true, open: true }, 0]]) {
+    const s = restrictedSwitch(status, left)
+    assert.equal(s.open, false)
+    assert.match(s.state, /^Closed/)
+    assert.equal(s.action, 'Open them')
+  }
 })

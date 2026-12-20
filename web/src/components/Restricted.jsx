@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { COLORS, FONT } from '../theme'
 import { api } from '../api'
 import { Banner, Button, Modal, PasswordInput, Spinner } from './ui'
-import { DEFAULT_IDLE, IDLE_CHOICES, formatLeft, secondsLeft } from '../restricted'
+import { DEFAULT_IDLE, IDLE_CHOICES, restrictedSwitch, secondsLeft } from '../restricted'
 
 /* Restricted files in the browser.
 
@@ -15,7 +15,8 @@ import { DEFAULT_IDLE, IDLE_CHOICES, formatLeft, secondsLeft } from '../restrict
    than a refusal.
 
    The state lives here, in a context, because every row needs to ask and the
-   header needs to show it; App renders the provider around the browser. */
+   vault settings need to show it; App renders the provider around the
+   browser. */
 
 const POLL_MS = 30_000
 
@@ -141,32 +142,87 @@ export function RestrictedProvider({ enabled = true, onChange, children }) {
   )
 }
 
-/* The header's switch: shown once a password is set. Closed, it opens them;
-   open, it says for how long unused and closes them. */
-export function RestrictedButton({ mobile }) {
-  const { status, left, ensureOpen, close } = useRestricted()
-  if (!status?.configured) return null
+/* Restricted files in the vault settings: where they stand, the switch, and
+   the way to the password.
 
-  const open = status.open && left > 0
-  const label = open ? `Restricted files are open — they close after ${formatLeft(left)} unused. Close them now`
-    : 'Restricted files are closed. Open them'
+   The switch used to be a button in the header. It is here instead because
+   the header is the one row every screen pays for, and this is not something
+   done often enough to earn a place in it: a click on a restricted file
+   already asks for the password, so opening them needs no button at all, and
+   what is left — closing them early, changing the password — is a visit.
+
+   With no password yet there is nothing to open or close, so this is the
+   dialog that sets one. */
+export function RestrictedSettings({ zIndex = 110, onClose }) {
+  const { status, left, ensureOpen, close, refresh } = useRestricted()
+  const [password, setPassword] = useState(false)
+  const [busy, setBusy] = useState(false)
+
+  if (!status?.configured) {
+    return (
+      <RestrictedPassword
+        status={status}
+        zIndex={zIndex}
+        onClose={onClose}
+        onDone={() => { refresh(); onClose() }}
+      />
+    )
+  }
+
+  const now = restrictedSwitch(status, left)
+  const flip = async () => {
+    setBusy(true)
+    try {
+      await (now.open ? close() : ensureOpen())
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
-    <Button
-      size="sm"
-      variant="ghost"
-      onClick={() => (open ? close() : ensureOpen())}
-      data-icon-button={mobile || undefined}
-      title={label}
-      aria-label={label}
-      aria-pressed={open}
-      style={{
-        ...(mobile ? { fontSize: '15px', padding: '4px 8px', minWidth: '44px', justifyContent: 'center' } : null),
-        ...(open ? { color: COLORS.warn } : null),
-      }}
-    >
-      {open ? '🔓' : '🔏'}
-      {!mobile && (open ? ` Restricted · ${formatLeft(left)}` : ' Restricted')}
-    </Button>
+    <Modal title="Restricted files" onClose={onClose} zIndex={zIndex} width={440}>
+      <p style={{ fontFamily: FONT.sans, fontSize: '12.5px', color: COLORS.textDim, lineHeight: 1.55, marginTop: 0 }}>
+        Listed as usual — name, size, dates — and opened only with a password of their own. Which
+        files and folders are restricted is chosen from each one's menu.
+      </p>
+      <div style={{
+        display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap',
+        padding: '12px', borderRadius: '8px',
+        background: COLORS.surfaceRaised,
+        border: `1px solid ${now.open ? COLORS.warn : COLORS.border}`,
+      }}>
+        <span role="status" style={{
+          flex: '1 1 200px', minWidth: 0,
+          fontFamily: FONT.sans, fontSize: '12.5px', lineHeight: 1.5,
+          color: now.open ? COLORS.warn : COLORS.text,
+        }}>
+          <span aria-hidden="true">{now.open ? '🔓 ' : '🔏 '}</span>{now.state}
+        </span>
+        <Button type="button" onClick={flip} disabled={busy} style={{ flexShrink: 0 }}>
+          {busy ? <Spinner /> : now.action}
+        </Button>
+      </div>
+      <div style={{ display: 'flex', gap: '8px', justifyContent: 'space-between', alignItems: 'center', marginTop: '16px', flexWrap: 'wrap' }}>
+        <Button type="button" variant="ghost" size="sm" onClick={() => setPassword(true)}>
+          Change or remove the password
+        </Button>
+        <Button type="button" variant="ghost" onClick={onClose}>Done</Button>
+      </div>
+      {password && (
+        <RestrictedPassword
+          status={status}
+          zIndex={zIndex + 10}
+          onClose={() => setPassword(false)}
+          /* Changed, it comes back to the switch. Removed, there is no
+             switch to come back to, so it goes back to the list. */
+          onDone={(next) => {
+            refresh()
+            setPassword(false)
+            if (!next?.configured) onClose()
+          }}
+        />
+      )}
+    </Modal>
   )
 }
 

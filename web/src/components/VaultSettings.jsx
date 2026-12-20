@@ -19,8 +19,8 @@ import {
 } from './CloudSelect'
 import { ReplicationSettings, replicationStatusLine, replicationStatusTone } from './Replication'
 import { LocalCacheSettings, cacheStatusLine } from './KeepHere'
-import { RestrictedPassword, useRestricted } from './Restricted'
-import { restrictedStatusLine } from '../restricted'
+import { RestrictedSettings, useRestricted } from './Restricted'
+import { isOpen, restrictedStatusLine } from '../restricted'
 
 /* Everything you set on the vault itself, in one place.
 
@@ -240,12 +240,15 @@ export default function VaultSettings({
         {/* Not a sub vault: restricted files stay listed — names, sizes,
             dates — and only their contents and pictures wait for this
             password. Which files are restricted is chosen from each one's
-            menu; this is the password, and changing or removing it. */}
+            menu; this is the switch — open them, close them — and the
+            password. The line borrows the warning colour while they are
+            open, since that is the state somebody comes here to end. */}
         <Setting
           icon="🔏"
           label="Restricted files"
           hint="Listed as usual, opened only with a password of their own"
-          status={restrictedStatusLine(restricted.status)}
+          status={restrictedStatusLine(restricted.status, restricted.left)}
+          tone={isOpen(restricted.status, restricted.left) ? COLORS.warn : undefined}
           onClick={() => setOpen('restricted')}
         />
 
@@ -382,12 +385,7 @@ export default function VaultSettings({
       )}
 
       {open === 'restricted' && (
-        <RestrictedPassword
-          status={restricted.status}
-          zIndex={CHILD_Z}
-          onClose={close}
-          onDone={() => { restricted.refresh(); close() }}
-        />
+        <RestrictedSettings zIndex={CHILD_Z} onClose={close} />
       )}
 
       {open === 'subvaults' && (
