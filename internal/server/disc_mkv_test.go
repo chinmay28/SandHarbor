@@ -55,8 +55,8 @@ func TestConvertingRefusesWhatItCannotDo(t *testing.T) {
 	if _, status := c.json(http.MethodGet, "/api/mkv", nil); status["available"] != true {
 		t.Errorf("status with ffmpeg = %v, want available", status)
 	}
-	if code, name := start(film); code != http.StatusUnprocessableEntity || name != "NOT_A_DISC" {
-		t.Errorf("a file that is not a disc image = %d %s, want 422 NOT_A_DISC", code, name)
+	if code, name := start(film); code != http.StatusUnprocessableEntity || name != "NOT_CONVERTIBLE" {
+		t.Errorf("a file that is neither a disc image nor a stream = %d %s, want 422 NOT_CONVERTIBLE", code, name)
 	}
 	if code, name := start(encrypted); code != http.StatusUnprocessableEntity || name != "DISC_ENCRYPTED" {
 		t.Errorf("an encrypted disc = %d %s, want 422 DISC_ENCRYPTED", code, name)

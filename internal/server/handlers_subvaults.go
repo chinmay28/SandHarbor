@@ -97,7 +97,7 @@ func (s *Server) handleSubVaultLock(w http.ResponseWriter, r *http.Request) {
 	// about them.
 	s.streams.clear()
 	s.discs.clear()
-	s.mkvs.stopAll()
+	s.stopMkvs()
 	s.extracts.stopVault(r.PathValue("id"))
 	s.pieces.abortWhere(func(p piecePlan) bool { return string(p.scope) == r.PathValue("id") })
 	if s.subdav != nil {
@@ -222,7 +222,7 @@ func (s *Server) handleSubVaultDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	s.streams.clear()
 	s.discs.clear()
-	s.mkvs.stopAll()
+	s.stopMkvs()
 	s.extracts.stopVault(r.PathValue("id"))
 	s.pieces.abortWhere(func(p piecePlan) bool { return string(p.scope) == r.PathValue("id") })
 	if s.subdav != nil {

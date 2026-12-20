@@ -33,9 +33,17 @@ type testClient struct {
 
 func newTestClient(t *testing.T) *testClient {
 	t.Helper()
+	return newTestClientOf(t, &Server{})
+}
+
+// newTestClientOf is newTestClient for a server set up some other way than
+// the plain one: with its WebDAV share on, say. The vault's path is given to
+// it here.
+func newTestClientOf(t *testing.T, s *Server) *testClient {
+	t.Helper()
 
 	dir := t.TempDir()
-	s := &Server{VaultPath: filepath.Join(dir, "vault.sand")}
+	s.VaultPath = filepath.Join(dir, "vault.sand")
 	handler, err := s.Handler()
 	if err != nil {
 		t.Fatalf("Handler: %v", err)

@@ -30,6 +30,13 @@ import (
 type jobWatch[P, R any] struct {
 	mu  sync.Mutex
 	run *jobRun[P, R]
+
+	// after, when set, is called each time a run comes to its own end —
+	// finished, failed or cancelled, but not dropped by stopAll — once the
+	// watch says it is no longer running. It is how a queue of work waiting
+	// for this watch starts its next piece. Set before the first start and
+	// not changed after; called from the run's goroutine.
+	after func()
 }
 
 // jobRun is one run, from the moment it was asked for until it is replaced.
@@ -129,18 +136,22 @@ func (jw *jobWatch[P, R]) start(scope string, run jobFunc[P, R], timeout time.Du
 		})
 
 		jw.mu.Lock()
-		defer jw.mu.Unlock()
 		// A run that was stopped is already gone from the watch, and what it
 		// found — or the error it stopped with — is nobody's business now.
 		if jw.run != current {
+			jw.mu.Unlock()
 			return
 		}
 		current.finishedAt = time.Now()
 		if err != nil {
 			current.err = err.Error()
-			return
+		} else {
+			current.result = result
 		}
-		current.result = result
+		jw.mu.Unlock()
+		if jw.after != nil {
+			jw.after()
+		}
 	}()
 
 	return jw.statusLocked(), jobStarted
