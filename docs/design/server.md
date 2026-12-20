@@ -202,6 +202,7 @@ it is split and what encrypts it are all decided in `internal/vault`.
 |---|---|
 | `GET` with `Range` | `OpenReadSeeker`, so a seek fetches only the chunks the range covers |
 | `PUT` | `UploadStream`, piped in as it arrives, overwriting a file already at that path |
+| `PUT` with `Content-Range` | one part of a file, appended to a spool; `UploadStreamAt` once the last has landed |
 | `PROPFIND` | `List` |
 | `MKCOL` | `Mkdir`, one level only: the parent must exist |
 | `DELETE` | `Delete`, or `Rmdir` recursively for a folder |
@@ -215,6 +216,40 @@ old file aside under a temporary name instead (one index write) and only erases
 it once the replacement has fully landed, putting it back otherwise. A `PUT`
 whose body is shorter than its `Content-Length` fails rather than committing a
 truncated file.
+
+**A file in parts.** A `PUT` is one request for one file, so anything that cuts
+it fails it whole, and a sender that is only passing bytes along (Cobalt,
+saving a film from a portal straight to the share from a TV stick with no disk
+to speak of) would have to fetch them all again. A `PUT` with `Content-Range`
+is one part instead (`davfs/parts.go`, `davfs/partial.go`; the requests are in
+the [API reference](../reference/api.md#webdav)):
+
+- **Parts are appended in order to a spool beside the vault**, the same
+  plaintext temporary file every upload goes through, since the whole-file hash
+  must be known before the first chunk is sealed. Nothing is at the path until
+  the file is whole, so a file being replaced is untouched until then.
+- **A part is all or nothing.** One whose body ends early is truncated back off
+  the spool, so what is there is always a whole number of parts and the answer
+  to "where do I carry on?" is a part boundary. A part that does not start
+  where the file has got to is refused with `409` and that offset, which is
+  also how a sender whose last answer was lost learns the part landed.
+- **The length may be unknown.** A recording says `/*` on each part and ends
+  with `bytes */<length>`, the same request that asks how far a file has got.
+- **Storing outlives the request.** Scattering a film across slow accounts
+  takes far longer than a client waits on a quiet connection, and every byte is
+  already here. The request that completes the file waits ten seconds
+  (`partStoreWait`), then answers `202` with `Upload-Offset` equal to the
+  length, and the sender asks again until `201`/`204`. A storing that fails
+  leaves the spool whole, and asking again tries again. A file being stored
+  counts as a request in flight, so the idle auto-lock waits for it.
+- **Bounded like every other spool.** At most eight files at once per share, a
+  part of at most 64 MiB, a file of at most the machine's "Largest upload", and
+  30 minutes between parts before the upload is given up. Locking the vault, or
+  the sub vault, discards what had arrived: it is plaintext with nothing left
+  to store it with.
+- **`OPTIONS` advertises it** (`Upload-Parts: max-size=…`), because a server
+  that does not read `Content-Range` stores the first part as the whole file;
+  a sender has to be able to ask first.
 
 **Appending** stores the file again with the new bytes on the end, since the
 vault stores whole files. The stored file is streamed back into the same upload,

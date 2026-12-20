@@ -184,6 +184,11 @@ Mount it with **any username** and your **vault password**:
   folder rename carries everything beneath it, thumbnails included, in one write.
 - **A correct password against a locked vault unlocks it**, so a mount stays
   alive past the idle timeout. Requests to the share count as activity.
+- **A program can send a file in parts** and carry on from the last whole part
+  after a dropped connection, instead of starting again. Cobalt saves films and
+  recordings to the share this way. What has arrived waits on the server's disk
+  until the last part lands, for up to 30 minutes between parts; locking the
+  vault discards it. See the [API reference](../reference/api.md#webdav).
 
 > [!WARNING]
 > WebDAV uses HTTP Basic auth, which sends your vault password on **every
