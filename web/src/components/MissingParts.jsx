@@ -536,7 +536,7 @@ function DegradedRow({ file, mobile, onRepair, onRebuild }) {
           fontSize: '12px',
           color: COLORS.text,
         }}>
-          <span style={{ flexShrink: 0 }}>{fileIcon(file.mime, file.name)}</span>
+          <span style={{ flexShrink: 0 }}>{fileIcon(file.mime, file.name, file.size)}</span>
           <span
             title={file.path}
             style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}

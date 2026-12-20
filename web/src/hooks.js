@@ -112,11 +112,23 @@ export function useTimeFixing() {
   return useServerJob(api.timeFixStatus, api.timeFixStart, 'sand:time-fixing')
 }
 
-/* Converting a disc image's film to an MKV, on the server; see
-   ConvertDisc.jsx. `start` takes the image's file id. The status carries
-   `available` as well: whether the server's machine has the ffmpeg it needs. */
+/* Converting a film to an MKV, on the server; see ConvertMkv.jsx. `start`
+   takes the file's id. The status carries `available` as well — whether the
+   server's machine has the ffmpeg it needs — and `queue`, the files waiting
+   behind the run going.
+
+   Two things make this one unlike the other jobs. Runs follow each other
+   without anybody on the page starting them, out of the queue; so the page
+   keeps asking while anything is waiting, or the moment between one run and
+   the next would be taken for the end. And the server starts runs itself,
+   when converting on arrival is on (`auto`); so a page that is watching
+   nothing still asks now and then, to find the run a film's arrival began. */
+const mkvWatching = {
+  busy: (status) => (status?.queue?.length || 0) > 0,
+  idleEvery: (status) => (status?.auto ? 15000 : 0),
+}
 export function useMkvConvert() {
-  return useServerJob(api.mkvStatus, api.mkvStart, 'sand:mkv-convert')
+  return useServerJob(api.mkvStatus, api.mkvStart, 'sand:mkv-convert', mkvWatching)
 }
 
 /* A job the server runs apart from any request (see jobWatch on the server):
@@ -133,8 +145,16 @@ export function useMkvConvert() {
    `channel` names a window event fired whenever one of the page's views
    starts a run, so every other view of the same job asks again and starts
    watching it — a strip over the file list hears about a run a dialog began,
-   and goes on drawing it after the dialog is closed. */
-function useServerJob(ask, begin, channel) {
+   and goes on drawing it after the dialog is closed.
+
+   `watching`, for a job that is more than one run at a time: `busy(status)`
+   says there is more to come though nothing is running this instant, and the
+   status goes on being asked as if something were; `idleEvery(status)` is how
+   often, in milliseconds, to ask when nothing is going at all, for a job the
+   server can start on its own — nought, the default, is never. It must be a
+   stable object. */
+const NOT_WATCHING = {}
+function useServerJob(ask, begin, channel, watching = NOT_WATCHING) {
   const [status, setStatus] = useState(null)
   const [error, setError] = useState(null)
 
@@ -167,17 +187,19 @@ function useServerJob(ask, begin, channel) {
     return () => window.removeEventListener(channel, refresh)
   }, [channel, refresh])
 
-  const running = !!status?.running
+  const running = !!status?.running || !!watching.busy?.(status)
   const runID = status?.id
+  const idleEvery = running ? 0 : watching.idleEvery?.(status) || 0
   useEffect(() => {
-    if (!running) return undefined
+    const every = running ? 800 : idleEvery
+    if (!every) return undefined
     let live = true
     const poll = () => ask()
       .then((fresh) => { if (live) setStatus(fresh) })
       .catch(() => {})
-    const timer = setInterval(poll, 800)
+    const timer = setInterval(poll, every)
     return () => { live = false; clearInterval(timer) }
-  }, [ask, running, runID])
+  }, [ask, running, runID, idleEvery])
 
   return { status, error, start, refresh }
 }

@@ -1314,13 +1314,17 @@ export const api = {
   filmScanStatus: () => request('/api/movies/scanning'),
   filmScanStop: () => request('/api/movies/scanning', { method: 'DELETE' }),
 
-  /* Converting a disc image's film to an MKV, which the server does as a job
-     of its own (internal/server/disc_mkv.go). The status says first whether
-     the machine can do it at all — it needs ffmpeg — and then where the run
-     going, or the last one, has got to. */
+  /* Converting a film to an MKV — the one inside a disc image, or one kept as
+     a transport stream — which the server does as a job of its own
+     (internal/server/disc_mkv.go). The status says first whether the machine
+     can do it at all — it needs ffmpeg — and then where the run going, or the
+     last one, has got to, what is waiting behind it (`queue`) and what became
+     of the last few (`recent`). Starting one while another runs queues it. */
   mkvStatus: () => request('/api/mkv'),
   mkvStart: (id) => request(`/api/files/${encodeURIComponent(id)}/mkv`, { method: 'POST' }),
   mkvStop: () => request('/api/mkv', { method: 'DELETE' }),
+  /* Whether transport streams are converted as they arrive over WebDAV. */
+  mkvAuto: (on) => request('/api/mkv/auto', { method: 'PUT', body: { on } }),
 
   movie: (id) => request(`/api/files/${encodeURIComponent(id)}/movie`),
   /* Look one file up now. With nothing passed it searches for whatever the

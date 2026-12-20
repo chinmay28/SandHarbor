@@ -8,7 +8,7 @@ import { describeProgress, formatElapsed } from './ScanProgress'
 import { describeRestore, restoreOutcomeText } from './LostParts'
 import { describeFilmScan, filmScanOutcomeText } from './FilmDetails'
 import { describeThumbMaking, thumbOutcomeText } from './ThumbBackfill'
-import { describeMkv, mkvOutcomeText } from './ConvertDisc'
+import { describeMkv, mkvOutcomeText, mkvWaitingText } from '../mkv'
 import {
   dateFilingOutcomeText, describeOrganizeRun, describePrune, flattenOutcomeText, organizeRunChanged,
   organizeRunTone, pruneOutcomeText, describeTimeFix, timeFixOutcomeText, timeFixTone, timeFixChanged,
@@ -163,15 +163,22 @@ export default function BackgroundRuns({ mobile, onChanged }) {
       <JobStrip
         kind="mkv"
         useJob={useMkvConvert}
-        title={(status) => `Converting ${status.progress?.file?.split('/').pop() || 'a disc image'} to MKV`}
+        title={(status) => `Converting ${status.progress?.file?.split('/').pop() || 'a film'} to MKV`
+          + (mkvWaitingText(status) ? ` · ${mkvWaitingText(status)}` : '')}
         describe={(status, elapsed) => describeMkv(status.progress, elapsed)}
         outcome={mkvOutcomeText}
         /* A stopped run is not a failure, and not a success either. */
         tone={(run) => (run.result ? 'success' : /was stopped/i.test(run.error || '') || !run.error ? 'info' : 'error')}
         /* The new file is in the listing only once the run has stored it. */
         changed={(run) => !!run.result}
+        /* Stopping stops the lot: the run, and whatever is waiting behind it. */
         action={() => (
-          <Button size="sm" variant="ghost" onClick={() => { api.mkvStop().catch(() => {}) }}>Stop</Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            title="Stop converting: this one, and any waiting behind it"
+            onClick={() => { api.mkvStop().catch(() => {}) }}
+          >Stop</Button>
         )}
         mobile={mobile}
         onChanged={onChanged}
