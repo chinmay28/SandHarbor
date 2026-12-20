@@ -6,16 +6,15 @@ import (
 	"mime"
 	"strings"
 	"testing"
+
+	"github.com/chinmay28/SandHarbor/internal/mpegts/mpegtstest"
 )
 
-// transportStream is n packets of an MPEG transport stream: the sync byte
-// and a header at the start of each, and nothing a player could use.
+// transportStream is n packets of an MPEG transport stream.
 func transportStream(n int) []byte {
-	out := make([]byte, 0, n*188)
+	var out []byte
 	for i := 0; i < n; i++ {
-		p := bytes.Repeat([]byte{0xff}, 188)
-		p[0], p[1], p[2], p[3] = 0x47, 0x1f, 0xff, 0x10
-		out = append(out, p...)
+		out = append(out, mpegtstest.Packet(0x100, -1)...)
 	}
 	return out
 }

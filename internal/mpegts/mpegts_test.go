@@ -9,44 +9,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/chinmay28/SandHarbor/internal/mpegts/mpegtstest"
 )
 
-// packet is one 188-byte packet of the stream pid. With a clock reading (in
-// 90 kHz ticks, or -1 for none) it carries an adaptation field holding it.
-func packet(pid int, clock int64) []byte {
-	p := make([]byte, 188)
-	for i := range p {
-		p[i] = 0xff
-	}
-	p[0] = sync
-	p[1] = byte(pid >> 8 & 0x1f)
-	p[2] = byte(pid)
-	p[3] = 0x10 // payload only
-	if clock >= 0 {
-		p[3] = 0x30 // adaptation field, then payload
-		p[4] = 7    // its length: flags and the six bytes of the clock
-		p[5] = 0x10 // "a clock reading follows"
-		p[6] = byte(clock >> 25)
-		p[7] = byte(clock >> 17)
-		p[8] = byte(clock >> 9)
-		p[9] = byte(clock >> 1)
-		p[10] = byte(clock<<7) | 0x7e
-		p[11] = 0
-	}
-	return p
-}
-
-// stream is packets end to end, one per clock reading, with two packets
-// that carry no clock after each.
-func stream(pid int, clocks ...int64) []byte {
-	var out []byte
-	for _, c := range clocks {
-		out = append(out, packet(pid, c)...)
-		out = append(out, packet(pid, -1)...)
-		out = append(out, packet(0x1fff, -1)...)
-	}
-	return out
-}
+// The fixtures are mpegtstest's, shared with the tests of what uses this
+// package.
+var (
+	packet = mpegtstest.Packet
+	stream = mpegtstest.Stream
+)
 
 // reframe lays 188-byte packets out as another framing does.
 func reframe(ts []byte, f framing) []byte {
@@ -60,6 +32,15 @@ func reframe(ts []byte, f framing) []byte {
 }
 
 const second = clockHz
+
+func TestTheFixturesClockIsThisOne(t *testing.T) {
+	if mpegtstest.Hz != clockHz {
+		t.Fatalf("mpegtstest.Hz = %d, want %d", mpegtstest.Hz, clockHz)
+	}
+	if got, ok := measure(mpegtstest.Running(90*time.Second), 4096); !ok || got != 90*time.Second {
+		t.Errorf("a stream made to run 90s measured as %v (%v)", got, ok)
+	}
+}
 
 func TestSniffKnowsAStreamFromItsFirstBytes(t *testing.T) {
 	ts := stream(0x100, 0, second, 2*second)

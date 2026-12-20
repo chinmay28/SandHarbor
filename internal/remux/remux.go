@@ -1,5 +1,5 @@
-// Package remux turns the transport stream of a Blu-ray title into a Matroska
-// file, by way of ffmpeg.
+// Package remux turns a transport stream into a Matroska file, by way of
+// ffmpeg: the title of a Blu-ray, or a film or recording kept as a ".ts".
 //
 // Nothing is re-encoded. The picture, every soundtrack and every subtitle
 // track are copied as they are into another container — one that says how
@@ -7,15 +7,18 @@
 // every player opens. The one exception is a disc's uncompressed PCM sound,
 // which Matroska cannot hold in the form a disc stores it: that is rewritten
 // as plain PCM of the same depth, which is the same samples in another order.
+// And one kind of track is left out, because Matroska has no place for it:
+// broadcast teletext.
 //
 // ffmpeg is a program on the machine, not part of this one: demuxing and
-// muxing every codec a disc can carry is what it is for, and doing it again
+// muxing every codec a stream can carry is what it is for, and doing it again
 // here would be doing it worse. Find looks for it; a machine without it
 // cannot convert, and says so.
 //
-// The package is three steps, each usable alone: Probe asks what streams the
+// The package is four steps, each usable alone: Probe asks what streams the
 // transport stream holds, Args turns that into ffmpeg's command line (a pure
-// function, and where the decisions are), and Run feeds the stream through.
+// function, and where the decisions are), Run feeds the stream through, and
+// Inspect asks what the file that came out holds.
 package remux
 
 import (
@@ -31,6 +34,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ErrNoFFmpeg is returned by Find on a machine with no ffmpeg to run.
@@ -159,9 +163,20 @@ type Plan struct {
 	// Rewritten names the tracks that are not copied bit for bit: a disc's
 	// PCM sound, which is the same samples stored another way.
 	Rewritten []string
-	// Dropped names the streams left out, because ffmpeg could not tell what
-	// they hold.
+	// Dropped names the streams left out: those ffmpeg could not tell the
+	// contents of, and those Matroska cannot hold.
 	Dropped []string
+	// Lost counts the dropped streams that were picture, sound or subtitles:
+	// tracks a player of the stream itself might have played, and which the
+	// file will not have. The rest of what is dropped is data that travels
+	// with a broadcast and that no player shows.
+	Lost int
+}
+
+// unholdable is the kinds of track Matroska has no way to carry, by ffmpeg's
+// name for them, with what to call each when saying it was left out.
+var unholdable = map[string]string{
+	"dvb_teletext": "teletext",
 }
 
 // ErrNothingToCopy is returned by Args for a stream with no video in it that
@@ -171,23 +186,33 @@ var ErrNothingToCopy = errors.New("remux: no video stream was found in the film"
 // Args works out the ffmpeg command line that writes the given streams to a
 // Matroska file at out.
 //
-// languages gives a stream's language by its PID, as a disc's playlist does;
-// a stream it does not name is left unlabelled. title, when not empty, is
-// written as the file's title.
+// languages gives a stream's language by its PID, as a disc's playlist does.
+// A stream it does not name keeps the language the transport stream itself
+// gives it, which ffmpeg copies across, or goes unlabelled if it gives none.
+// title, when not empty, is written as the file's title.
 //
 // The tracks are written video first, then sound, then subtitles, each kind
-// in the order the disc has it, which is the order its menus list them in.
+// in the order the stream has it, which on a disc is the order its menus
+// list them in.
 func Args(streams []Stream, languages map[int]string, title, out string) (Plan, error) {
 	order := map[string]int{"video": 0, "audio": 1, "subtitle": 2}
 	var keep []Stream
 	var plan Plan
 	for _, s := range streams {
 		_, known := order[s.Kind]
-		if !known || s.Codec == "" || s.Codec == "none" || s.Codec == "unknown" {
+		what, cannot := unholdable[s.Codec]
+		switch {
+		case cannot:
+			plan.Dropped = append(plan.Dropped, fmt.Sprintf("stream %d (PID %#x): %s, which an MKV cannot hold", s.Index, s.PID, what))
+		case !known || s.Codec == "" || s.Codec == "none" || s.Codec == "unknown":
 			plan.Dropped = append(plan.Dropped, fmt.Sprintf("stream %d (PID %#x)", s.Index, s.PID))
+		default:
+			keep = append(keep, s)
 			continue
 		}
-		keep = append(keep, s)
+		if known {
+			plan.Lost++
+		}
 	}
 	sort.SliceStable(keep, func(i, j int) bool { return order[keep[i].Kind] < order[keep[j].Kind] })
 
@@ -254,6 +279,64 @@ func Run(ctx context.Context, tools Tools, plan Plan, input io.Reader) error {
 		return fmt.Errorf("remux: ffmpeg failed: %w: %s", err, strings.TrimSpace(complaints.String()))
 	}
 	return nil
+}
+
+// Made is what a finished file holds, as ffprobe reads it back.
+type Made struct {
+	// Duration is how long the file says it runs.
+	Duration time.Duration
+	// Video, Audio and Subtitles count its tracks.
+	Video, Audio, Subtitles int
+}
+
+// Inspect asks ffprobe what the file at path holds: the check that what Run
+// wrote is the film that went in. It reads the file's own account of itself
+// — its index and its header — which is what a player will go by.
+func Inspect(ctx context.Context, tools Tools, path string) (Made, error) {
+	cmd := exec.CommandContext(ctx, tools.FFprobe, "-v", "error",
+		"-show_entries", "format=duration:stream=codec_type", "-of", "json", path)
+	var out, complaints bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &tail{max: 4096, buf: &complaints}
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return Made{}, ctx.Err()
+		}
+		return Made{}, fmt.Errorf("remux: ffprobe could not read the converted file: %w: %s", err, strings.TrimSpace(complaints.String()))
+	}
+	return parseMade(out.Bytes())
+}
+
+// parseMade reads ffprobe's JSON description of a finished file.
+func parseMade(data []byte) (Made, error) {
+	var doc struct {
+		Format struct {
+			Duration string `json:"duration"`
+		} `json:"format"`
+		Streams []struct {
+			Kind string `json:"codec_type"`
+		} `json:"streams"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return Made{}, fmt.Errorf("remux: ffprobe's answer could not be read: %w", err)
+	}
+	var made Made
+	// Seconds, as a decimal. A file that does not say how long it is — the
+	// field absent, or "N/A" — runs for nought as far as anyone can tell.
+	if seconds, err := strconv.ParseFloat(doc.Format.Duration, 64); err == nil && seconds > 0 {
+		made.Duration = time.Duration(seconds * float64(time.Second))
+	}
+	for _, s := range doc.Streams {
+		switch s.Kind {
+		case "video":
+			made.Video++
+		case "audio":
+			made.Audio++
+		case "subtitle":
+			made.Subtitles++
+		}
+	}
+	return made, nil
 }
 
 // tail keeps the last max bytes written to it: the end of what a program
