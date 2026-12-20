@@ -11,6 +11,7 @@ import (
 
 	"github.com/chinmay28/SandHarbor/internal/archive"
 	"github.com/chinmay28/SandHarbor/internal/movie"
+	"github.com/chinmay28/SandHarbor/internal/mpegts"
 )
 
 // Shard records where one encrypted part of a file was placed.
@@ -1024,8 +1025,25 @@ func (m *Manifest) uniqueName(dir, name string) string {
 
 // DetectMIME guesses a content type from the filename, falling back to
 // sniffing the leading bytes of the plaintext.
+//
+// One kind of file is judged by its bytes before its name: an MPEG transport
+// stream. Its extension, ".ts", is a TypeScript source file's too and a Qt
+// translation's, and which of the three a machine's table of types says it
+// is depends on the machine — Debian's says a translation, as text, so a
+// two-hour film was stored as a text file and previewed as one. A stream is
+// unmistakable from its first bytes (see mpegts.Sniff), so those settle it:
+// a stream is video/mp2t whatever it is called, and a file that is not one is
+// never given that type on the strength of its name.
 func DetectMIME(name string, data []byte) string {
-	if ct := mime.TypeByExtension(strings.ToLower(path.Ext(name))); ct != "" {
+	if mpegts.Sniff(data) {
+		return mpegts.Type
+	}
+	ct := mime.TypeByExtension(strings.ToLower(path.Ext(name)))
+	if len(data) > 0 && isStreamType(ct) {
+		// The table's guess for the name, and the bytes say otherwise.
+		ct = ""
+	}
+	if ct != "" {
 		return ct
 	}
 	if len(data) > 0 {
@@ -1036,4 +1054,10 @@ func DetectMIME(name string, data []byte) string {
 		return http.DetectContentType(data[:limit])
 	}
 	return "application/octet-stream"
+}
+
+// isStreamType reports whether a content type is a transport stream's.
+func isStreamType(ct string) bool {
+	base, _, _ := strings.Cut(ct, ";")
+	return strings.EqualFold(strings.TrimSpace(base), mpegts.Type)
 }
