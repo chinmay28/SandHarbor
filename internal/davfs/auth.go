@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -192,6 +193,13 @@ type Endpoint struct {
 	// transfer longer than the idle timeout used to meet the auto-lock
 	// partway through.
 	inFlight atomic.Int64
+
+	// uploads is the files arriving in parts. See parts.go.
+	uploads *partUploads
+
+	// storeWait is how long a request that completed an upload waits for the
+	// file to be stored. Zero uses partStoreWait.
+	storeWait time.Duration
 }
 
 // Handler builds the WebDAV endpoint for the scope opts names: the vault's own
@@ -201,15 +209,16 @@ func Handler(v *vault.Vault, opts Options) (*Endpoint, error) {
 	// server's clients not overwriting each other mid-edit, and mean nothing
 	// once it restarts. macOS in particular refuses to write to a share that
 	// cannot lock.
-	return newEndpoint(v, opts, webdav.NewMemLS(), nil)
+	return newEndpoint(v, opts, webdav.NewMemLS(), nil, nil)
 }
 
 // newEndpoint is Handler with the lock system supplied, so that a sub vault
 // reachable under two names shares one set of locks between them.
 //
-// held is the set of names locked and not yet written to, shared for the same
-// reason; nil gives the endpoint a set of its own.
-func newEndpoint(v *vault.Vault, opts Options, locks webdav.LockSystem, held *reservations) (*Endpoint, error) {
+// held is the set of names locked and not yet written to, and uploads the
+// files arriving in parts, both shared for the same reason; nil gives the
+// endpoint a set of its own.
+func newEndpoint(v *vault.Vault, opts Options, locks webdav.LockSystem, held *reservations, uploads *partUploads) (*Endpoint, error) {
 	var auth *verifier
 	var err error
 	if opts.Scope.Main() {
@@ -241,12 +250,22 @@ func newEndpoint(v *vault.Vault, opts Options, locks webdav.LockSystem, held *re
 		},
 	}
 
-	return &Endpoint{fs: fs, dav: dav, auth: auth, realm: realm, opts: opts}, nil
+	if uploads == nil {
+		uploads = newPartUploads()
+	}
+	return &Endpoint{fs: fs, dav: dav, auth: auth, realm: realm, opts: opts, uploads: uploads}, nil
 }
 
-// InFlight is how many requests the endpoint is serving at this moment. The
-// server reads it to keep the vault open while one of them is still running.
-func (e *Endpoint) InFlight() int64 { return e.inFlight.Load() }
+// InFlight is how many requests the endpoint is serving at this moment, and
+// how many files sent in parts it is storing. The server reads it to keep the
+// vault open while one of them is still running: a file being stored has no
+// request left to count, and is the longest wait of all.
+func (e *Endpoint) InFlight() int64 { return e.inFlight.Load() + e.uploads.storing.Load() }
+
+// StopUploads gives up every file arriving in parts and removes what had
+// arrived. Locking the vault calls it: what has arrived is plaintext on the
+// disk, and nothing can be stored with the keys gone.
+func (e *Endpoint) StopUploads() { e.uploads.stopAll() }
 
 func (e *Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The username is not checked. A vault has one owner (§15), so there is
@@ -283,14 +302,23 @@ func (e *Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.opts.OnActivity()
 	}
 
-	// A PUT with Content-Range is a request to write part of a file. The
-	// library does not read the header, so it would store the range's bytes
-	// as the whole file — in place of the file, since a PUT replaces. RFC 7231
-	// §4.3.4 says a server that does not understand the header on a PUT must
-	// refuse the request, and 400 is the refusal it names.
+	// A PUT with Content-Range is one part of a file. The library does not
+	// read the header, so it would store the range's bytes as the whole file
+	// — in place of the file, since a PUT replaces. It is taken here instead.
+	// See partial.go.
 	if r.Method == http.MethodPut && r.Header.Get("Content-Range") != "" {
-		http.Error(w, "a partial PUT is not supported; send the whole file", http.StatusBadRequest)
+		e.servePartialPut(w, r)
 		return
+	}
+	switch r.Method {
+	case http.MethodOptions:
+		// How a sender learns that parts are taken here, before it sends a
+		// part to a server that would store it as the whole file.
+		w.Header().Set(partsHeader, "max-size="+strconv.Itoa(maxPartSize))
+	case http.MethodDelete:
+		if e.abortUpload(w, r) {
+			return
+		}
 	}
 
 	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && e.refuseRestricted(w, r) {

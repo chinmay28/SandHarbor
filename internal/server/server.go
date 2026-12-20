@@ -1332,6 +1332,7 @@ func (s *Server) autoLockLoop() {
 		s.mkvs.stopAll()
 		s.extracts.stopAll()
 		s.pieces.stopAll()
+		s.stopShareUploads()
 		s.zips.clear()
 		s.strayScans.stopAll()
 		s.reattaches.stopAll()
@@ -1378,6 +1379,17 @@ func normalizeWebDAVPrefix(prefix, fallback string) string {
 // take requests meant for a folder in the other.
 func webdavPrefixesCollide(a, b string) bool {
 	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+// stopShareUploads gives up every file arriving in parts over a WebDAV share.
+// See davfs.Endpoint.StopUploads.
+func (s *Server) stopShareUploads() {
+	if s.dav != nil {
+		s.dav.StopUploads()
+	}
+	if s.subdav != nil {
+		s.subdav.StopUploads()
+	}
 }
 
 // noteExternalActivity records that something without a browser session — the

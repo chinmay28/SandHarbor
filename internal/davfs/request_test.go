@@ -165,30 +165,6 @@ func TestWholePutStillCommits(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// A ranged PUT
-// ---------------------------------------------------------------------------
-
-// The library does not read Content-Range, so a ranged PUT would store the
-// range's bytes as the whole file. Refused, as RFC 7231 says it must be.
-func TestRangedPutIsRefused(t *testing.T) {
-	v := newTestVault(t)
-	original := payload(5000)
-	if _, _, err := v.Upload(context.Background(), vault.MainScope, "/", "keep.bin", original, vault.UploadOptions{}); err != nil {
-		t.Fatalf("Upload: %v", err)
-	}
-
-	req := httptest.NewRequest("PUT", "/dav/keep.bin", bytes.NewReader(payload(100)))
-	req.Header.Set("Content-Range", "bytes 1000-1099/5000")
-	w := serve(t, v, req)
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("ranged PUT = %d, want 400", w.Code)
-	}
-	if got := stored(t, v, "/keep.bin"); !bytes.Equal(got, original) {
-		t.Error("the ranged PUT changed the file")
-	}
-}
-
-// ---------------------------------------------------------------------------
 // COPY
 // ---------------------------------------------------------------------------
 

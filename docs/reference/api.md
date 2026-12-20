@@ -1616,8 +1616,33 @@ prefixes may not nest.
   vaults.
 - **Methods:** `GET` (ranged) and `HEAD`, `PUT` (streamed in; replaces),
   `PROPFIND`, `MKCOL` (one level), `DELETE` (recursive for a folder), `MOVE` and
-  `COPY`, `LOCK`/`UNLOCK` (in-memory locks). A `PUT` with `Content-Range` is
-  refused with `400`.
+  `COPY`, `LOCK`/`UNLOCK` (in-memory locks).
+- **A file in parts:** a `PUT` with `Content-Range` is one part of a file, so a
+  sender cut off partway repeats one part rather than the file. `OPTIONS`
+  answers `Upload-Parts: max-size=67108864` (the most one part may hold) on a
+  share that takes them.
+
+  | Request | Meaning |
+  |---|---|
+  | `Content-Range: bytes 0-8388607/4294967296` | One part. It must start where the file has got to; a part at `0` begins the file again. |
+  | `Content-Range: bytes 0-8388607/*` | A part of a file whose length is not known yet (a recording). |
+  | `Content-Range: bytes */4294967296`, no body | How far has it got? If that is all of it, store it: this is how a file of unknown length ends. |
+  | `DELETE` | Give the upload up. |
+
+  | Answer | Meaning |
+  |---|---|
+  | `202`, `Upload-Offset: n` | `n` bytes are here; the next part starts at `n` (`0` when nothing is). `n` equal to the whole length means every byte arrived and the file is being stored: ask again after `Retry-After`. |
+  | `201` / `204` | The last part landed and the file is stored (`204` if it replaced one). To the question alone, `204`: a file of that length is stored at the path. |
+  | `409`, `Upload-Offset: n` | The part does not start at `n`. Without the header: the folder does not exist. |
+  | `400`, `Upload-Offset: n` | The part did not arrive whole and was discarded, or the range makes no sense. |
+  | `413` | A part over `max-size`, or a file over the machine's "Largest upload". |
+  | `423` | The file is locked by another client. |
+  | `429` | Eight files are arriving in parts on the share already. |
+  | `502`, `Upload-Offset: n` | Every byte arrived but storing failed; ask again to try again. |
+
+  The file replaces what is at the path only once it is stored. What has
+  arrived is kept on the server's disk for 30 minutes after the last part, and
+  discarded when the vault (or that sub vault) is locked.
 - Requests count as vault activity, and a request still in flight holds off the
   auto-lock.
 - On plain HTTP the password is sent with every request; use TLS.

@@ -240,8 +240,10 @@ func (s *Server) handleVaultLock(w http.ResponseWriter, r *http.Request) {
 	// rest would find no key to be stored with.
 	s.extracts.stopAll()
 	// And a file part-way through arriving in pieces: what is here of it is
-	// plaintext on the disk, with nothing left to store it with.
+	// plaintext on the disk, with nothing left to store it with. The same
+	// goes for one arriving in parts over a WebDAV share.
 	s.pieces.stopAll()
+	s.stopShareUploads()
 	// And the stray-parts scan: what it found names file paths and was read
 	// with the keys that are leaving, and one still running would finish
 	// for nobody.

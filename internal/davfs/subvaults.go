@@ -42,6 +42,8 @@ type SubVaultShares struct {
 	locks map[string]webdav.LockSystem
 	// held is the names locked and not yet written to, shared the same way.
 	held map[string]*reservations
+	// uploads is the files arriving in parts, shared the same way.
+	uploads map[string]*partUploads
 }
 
 // subShare is one endpoint and the sub vault it was built for, so a name that
@@ -65,6 +67,28 @@ func SubVaultHandler(v *vault.Vault, opts Options) *SubVaultShares {
 		endpoints: map[string]*subShare{},
 		locks:     map[string]webdav.LockSystem{},
 		held:      map[string]*reservations{},
+		uploads:   map[string]*partUploads{},
+	}
+}
+
+// StopUploads gives up every file arriving in parts on every share. Locking
+// the vault calls it. See Endpoint.StopUploads.
+func (s *SubVaultShares) StopUploads() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, uploads := range s.uploads {
+		uploads.stopAll()
+	}
+}
+
+// StopUploadsIn gives up every file arriving in parts for one sub vault, by
+// ID. Locking that sub vault calls it.
+func (s *SubVaultShares) StopUploadsIn(id string) {
+	s.mu.Lock()
+	uploads := s.uploads[id]
+	s.mu.Unlock()
+	if uploads != nil {
+		uploads.stopAll()
 	}
 }
 
@@ -158,7 +182,13 @@ func (s *SubVaultShares) endpointFor(segment, id string) (*Endpoint, error) {
 		s.held[id] = held
 	}
 
-	endpoint, err := newEndpoint(s.vault, opts, locks, held)
+	uploads, ok := s.uploads[id]
+	if !ok {
+		uploads = newPartUploads()
+		s.uploads[id] = uploads
+	}
+
+	endpoint, err := newEndpoint(s.vault, opts, locks, held, uploads)
 	if err != nil {
 		return nil, err
 	}
