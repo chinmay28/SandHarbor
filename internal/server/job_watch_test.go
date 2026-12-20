@@ -79,3 +79,49 @@ func TestJobWatchScopesItsRuns(t *testing.T) {
 		t.Fatalf("forgetFinished kept a finished run: %+v", status)
 	}
 }
+
+// after is called each time a run comes to its own end, once the watch says
+// it is over — which is what lets a queue start its next piece from there —
+// and not for a run that stopAll dropped.
+func TestJobWatchSaysWhenARunEnds(t *testing.T) {
+	jw := newJobWatch[countProgress, countResult]()
+	ended := make(chan bool, 4)
+	jw.after = func() { ended <- jw.running() }
+
+	wait := func(what string) {
+		t.Helper()
+		select {
+		case running := <-ended:
+			if running {
+				t.Errorf("%s: after was called with the run still going", what)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: after was never called", what)
+		}
+	}
+
+	run, release, began := heldJob()
+	jw.start("a", run, time.Minute)
+	<-began
+	close(release)
+	wait("a run that finished")
+
+	// From inside after, the next run can be started: nothing is in its way.
+	run, _, began = heldJob()
+	if _, outcome := jw.start("b", run, time.Minute); outcome != jobStarted {
+		t.Fatalf("a start after the first run ended = %v", outcome)
+	}
+	<-began
+	jw.cancel()
+	wait("a run that was cancelled")
+
+	run, _, began = heldJob()
+	jw.start("c", run, time.Minute)
+	<-began
+	jw.stopAll()
+	select {
+	case <-ended:
+		t.Error("after was called for a run that stopAll dropped")
+	case <-time.After(100 * time.Millisecond):
+	}
+}

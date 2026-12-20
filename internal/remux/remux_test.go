@@ -11,6 +11,9 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/chinmay28/SandHarbor/internal/remux/remuxtest"
 )
 
 // A UHD disc's main title, as ffprobe describes it.
@@ -89,6 +92,61 @@ func TestArgsKeepsPCMAtItsOwnDepth(t *testing.T) {
 		if got := strings.Join(plan.Args, " "); !strings.Contains(got, "-c:a:0 "+want) {
 			t.Errorf("%d-bit PCM: args %q, want %s", bits, got, want)
 		}
+	}
+}
+
+// A broadcast recording: teletext subtitles, which Matroska cannot hold, and
+// the data that travels with a broadcast. Both are left out; only the first
+// is something a viewer loses.
+func TestArgsLeavesOutWhatMatroskaCannotHold(t *testing.T) {
+	plan, err := Args([]Stream{
+		{Index: 0, PID: 0x100, Kind: "video", Codec: "h264"},
+		{Index: 1, PID: 0x101, Kind: "audio", Codec: "aac"},
+		{Index: 2, PID: 0x102, Kind: "subtitle", Codec: "dvb_subtitle"},
+		{Index: 3, PID: 0x103, Kind: "subtitle", Codec: "dvb_teletext"},
+		{Index: 4, PID: 0x104, Kind: "data", Codec: "timed_id3"},
+		{Index: 5, PID: 0x105, Kind: "data", Codec: "scte_35"},
+	}, nil, "", "/tmp/out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(plan.Args, " ")
+	if want := "-map 0:0 -map 0:1 -map 0:2 -c copy"; !strings.Contains(got, want) || strings.Contains(got, "0:3") {
+		t.Errorf("maps = %q, want exactly %q", got, want)
+	}
+	if strings.Contains(got, "language=") {
+		t.Errorf("args = %q: a language was written where none was given", got)
+	}
+	if plan.Video != 1 || plan.Audio != 1 || plan.Subtitles != 1 {
+		t.Errorf("tracks = %d video, %d audio, %d subtitles; want 1 of each", plan.Video, plan.Audio, plan.Subtitles)
+	}
+	if len(plan.Dropped) != 3 || plan.Lost != 1 {
+		t.Errorf("dropped %v, of which %d lost; want three dropped and the teletext lost", plan.Dropped, plan.Lost)
+	}
+	if !strings.Contains(plan.Dropped[0], "teletext") || !strings.Contains(plan.Dropped[0], "0x103") {
+		t.Errorf("the teletext track is reported as %q", plan.Dropped[0])
+	}
+}
+
+func TestParseMadeReadsFFprobesAnswer(t *testing.T) {
+	made, err := parseMade([]byte(`{"streams":[{"codec_type":"video"},{"codec_type":"audio"},{"codec_type":"audio"},
+		{"codec_type":"subtitle"},{"codec_type":"attachment"}],"format":{"duration":"5025.376000"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Made{Duration: 5025376 * time.Millisecond, Video: 1, Audio: 2, Subtitles: 1}
+	if made != want {
+		t.Errorf("made = %+v, want %+v", made, want)
+	}
+
+	// A file that does not say how long it is runs for nought.
+	for _, doc := range []string{`{"streams":[{"codec_type":"video"}],"format":{}}`, `{"streams":[{"codec_type":"video"}],"format":{"duration":"N/A"}}`} {
+		if made, err := parseMade([]byte(doc)); err != nil || made.Duration != 0 || made.Video != 1 {
+			t.Errorf("parseMade(%s) = %+v, %v", doc, made, err)
+		}
+	}
+	if _, err := parseMade([]byte("not json")); err == nil {
+		t.Error("an answer that is not JSON was read")
 	}
 }
 
@@ -275,6 +333,95 @@ func TestRemuxWithRealFFmpeg(t *testing.T) {
 		if copied := streamHash(t, tools, out, sel, false); in != copied {
 			t.Errorf("stream %s does not decode to what went in", sel)
 		}
+	}
+}
+
+// A film kept as joined HLS segments, in at one end and a Matroska file out
+// of the other: every track, each with the language the stream gave it, and
+// a running time that Inspect reads back.
+func TestRemuxOfAFilmSavedFromHLS(t *testing.T) {
+	tools, err := Find()
+	if err != nil {
+		t.Skip("no ffmpeg on this machine")
+	}
+	ts := remuxtest.HLSFilm(t, tools.FFmpeg)
+
+	ctx := context.Background()
+	streams, err := Probe(ctx, tools, bytes.NewReader(ts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "out.tmp")
+	// No languages given: there is no playlist to name them, as a disc has.
+	plan, err := Args(streams, nil, "", out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Video != 1 || plan.Audio != 2 || plan.Lost != 0 {
+		t.Fatalf("plan = %d video, %d audio, %d lost; want 1, 2, 0", plan.Video, plan.Audio, plan.Lost)
+	}
+	if err := Run(ctx, tools, plan, bytes.NewReader(ts)); err != nil {
+		t.Fatal(err)
+	}
+
+	made, err := Inspect(ctx, tools, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if made.Video != 1 || made.Audio != 2 || made.Subtitles != 0 {
+		t.Errorf("the file holds %d video, %d audio, %d subtitle tracks; want 1, 2, 0", made.Video, made.Audio, made.Subtitles)
+	}
+	if (made.Duration - 6*time.Second).Abs() > 500*time.Millisecond {
+		t.Errorf("the file runs %v, want the film's 6s", made.Duration)
+	}
+
+	raw, err := exec.Command(tools.FFprobe, "-v", "error", "-show_entries",
+		"format=format_name:stream=codec_name:stream_tags=language", "-of", "json", out).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Format struct {
+			Name string `json:"format_name"`
+		} `json:"format"`
+		Streams []struct {
+			Codec string            `json:"codec_name"`
+			Tags  map[string]string `json:"tags"`
+		} `json:"streams"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, s := range doc.Streams {
+		got = append(got, s.Codec+":"+s.Tags["language"])
+	}
+	if want := "h264: aac:eng aac:fra"; !strings.Contains(doc.Format.Name, "matroska") || strings.Join(got, " ") != want {
+		t.Errorf("%s with tracks %q, want Matroska with %q", doc.Format.Name, strings.Join(got, " "), want)
+	}
+
+	// Every frame of the picture and every sample of both soundtracks, as
+	// they decode, are what went in.
+	in := filepath.Join(t.TempDir(), "in.ts")
+	if err := os.WriteFile(in, ts, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, sel := range []string{"v:0", "a:0", "a:1"} {
+		if streamHash(t, tools, in, sel, false) != streamHash(t, tools, out, sel, false) {
+			t.Errorf("stream %s does not decode to what went in", sel)
+		}
+	}
+}
+
+func TestInspectSaysWhenAFileCannotBeRead(t *testing.T) {
+	tools, err := Find()
+	if err != nil {
+		t.Skip("no ffmpeg on this machine")
+	}
+	junk := filepath.Join(t.TempDir(), "junk")
+	os.WriteFile(junk, []byte("not a film"), 0o600)
+	if _, err := Inspect(context.Background(), tools, junk); err == nil {
+		t.Error("a file that is not a film was inspected without complaint")
 	}
 }
 

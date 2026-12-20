@@ -264,12 +264,11 @@ func (e *Endpoint) finishUpload(w http.ResponseWriter, r *http.Request, clean st
 		}
 		// A PUT to a path that already holds a file replaces it, in parts as
 		// in one piece.
-		_, _, err := e.fs.Vault.UploadStreamAt(ctx, e.fs.scope, dir, base, spool, size, vault.UploadOptions{Overwrite: true})
+		entry, _, err := e.fs.Vault.UploadStreamAt(ctx, e.fs.scope, dir, base, spool, size, vault.UploadOptions{Overwrite: true})
 		if err != nil {
 			return err
 		}
-		// Once the bytes are stored the name is a file's, not a held one.
-		e.fs.reserved.release(clean)
+		e.fs.stored(clean, entry)
 		return nil
 	}
 

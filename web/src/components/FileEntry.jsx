@@ -766,7 +766,7 @@ export function FileRow({
     restricted, restrictedByFolder,
     onPreview, onInspect, onFilm, onRefresh, onError,
   })
-  const icon = fileIcon(file.mime, file.name)
+  const icon = fileIcon(file.mime, file.name, file.size)
 
   const check = selecting && (
     <SelectBox mobile={mobile} checked={selected} label={`Select ${file.name}`} onChange={onSelect} />
@@ -1608,7 +1608,7 @@ export function FileTile({
     restricted, restrictedByFolder,
     onPreview, onInspect, onFilm, onRefresh, onError,
   })
-  const icon = fileIcon(file.mime, file.name)
+  const icon = fileIcon(file.mime, file.name, file.size)
 
   return (
     <Tile

@@ -222,9 +222,12 @@ type Server struct {
 	// timeFixes is the run fixing a folder's timestamps. See
 	// time_fix_run.go.
 	timeFixes *timeFixWatch
-	// mkvs is the run converting a disc image's film to a Matroska file.
-	// See disc_mkv.go.
-	mkvs *mkvWatch
+	// mkvs is the run converting a film to a Matroska file, mkvQueue the
+	// files waiting behind it, and mkvPump what lets one caller at a time
+	// start the next. See disc_mkv.go and mkv_queue.go.
+	mkvs     *mkvWatch
+	mkvQueue *mkvQueue
+	mkvPump  sync.Mutex
 
 	// erasures is where the deletes running right now say how far they have
 	// got — the relocation watch's shape, for the same two readers: a progress
@@ -412,8 +415,13 @@ func (s *Server) Handler() (http.Handler, error) {
 	if s.timeFixes == nil {
 		s.timeFixes = newTimeFixWatch()
 	}
+	if s.mkvQueue == nil {
+		s.mkvQueue = &mkvQueue{}
+	}
 	if s.mkvs == nil {
 		s.mkvs = newJobWatch[mkvProgress, mkvResult]()
+		// A run that ends makes room for the next one waiting.
+		s.mkvs.after = s.pumpMkv
 	}
 	if s.checks == nil {
 		s.checks = newJobWatch[vault.CheckProgress, vault.CheckReport]()
@@ -459,6 +467,7 @@ func (s *Server) Handler() (http.Handler, error) {
 			Prefix:     prefix,
 			Realm:      "SAND Vault",
 			OnActivity: s.noteExternalActivity,
+			OnStored:   s.streamArrived,
 		})
 		if err != nil {
 			return nil, err
@@ -479,6 +488,7 @@ func (s *Server) Handler() (http.Handler, error) {
 			Prefix:     subPrefix,
 			Realm:      "SAND Vault",
 			OnActivity: s.noteExternalActivity,
+			OnStored:   s.streamArrived,
 		})
 		mux.Handle(subPrefix, s.subdav)
 		mux.Handle(subPrefix+"/", s.subdav)
@@ -855,6 +865,7 @@ func (s *Server) Handler() (http.Handler, error) {
 		"POST /api/files/{id}/mkv":       s.handleMkvStart,
 		"GET /api/mkv":                   s.handleMkvStatus,
 		"DELETE /api/mkv":                s.handleMkvStop,
+		"PUT /api/mkv/auto":              s.handleMkvAuto,
 		"DELETE /api/files/{id}/replica": s.handleReplicaDrop,
 		"GET /api/files/{id}/thumb":      s.handleFileThumb,
 		"PUT /api/files/{id}/thumb":      s.handleFileThumbSet,
@@ -1329,7 +1340,7 @@ func (s *Server) autoLockLoop() {
 		// left memory, and so was what the last stray-parts scan found.
 		s.streams.clear()
 		s.discs.clear()
-		s.mkvs.stopAll()
+		s.stopMkvs()
 		s.extracts.stopAll()
 		s.pieces.stopAll()
 		s.stopShareUploads()

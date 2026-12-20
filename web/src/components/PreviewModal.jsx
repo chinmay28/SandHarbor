@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { COLORS, FONT, accountColor, formatBytes, isDiscImage, isPlayable, previewKind } from '../theme'
+import { COLORS, FONT, accountColor, formatBytes, isDiscImage, isPlayable, isTransportStream, previewKind } from '../theme'
 import { useIsMobile } from '../hooks'
 import { api } from '../api'
 import { fetchToBlob, prefersShareSheet, useDownload } from '../download'
@@ -12,7 +12,7 @@ import ImageViewer from './ImageViewer'
 import PdfPreview from './PdfPreview'
 import ReadStatus from './ReadStatus'
 import StreamLink from './StreamLink'
-import ConvertDisc from './ConvertDisc'
+import ConvertMkv from './ConvertMkv'
 import { MachineTransfer, fileItem } from './MachineTransfer'
 import { RelocateClouds, fileScheme, schemeName, storedParts } from './CloudSelect'
 import FilmDetails, { FilmSummary, filmLabel } from './FilmDetails'
@@ -93,7 +93,7 @@ export default function PreviewModal({
   file, hasThumb, film, gallery = [], vault = '',
   onClose, onNavigate, onThumbStored, onFilmChanged,
 }) {
-  const kind = previewKind(file.mime, file.name)
+  const kind = previewKind(file.mime, file.name, file.size)
   const mobile = useIsMobile()
   const captured = useRef(false)
 
@@ -228,26 +228,36 @@ export default function PreviewModal({
   /* A disc image that has been matched to a film opens on the film too. It is
      a film to whoever clicked it, and its page is the same one — less the
      in-page player, which has nothing it could play: the film inside the image
-     reaches a player through a stream link, not a <video> element. */
+     reaches a player through a stream link, not a <video> element. A film
+     kept as a transport stream is the same case: a whole film, in a container
+     no browser plays. */
   const disc = isDiscImage(file.name)
-  const discFilm = !kind && disc && !!record
+  const stream = isTransportStream(file.mime, file.name, file.size)
+  const convertible = disc || stream
+  const outsideFilm = !kind && convertible && !!record
 
-  /* A disc image's film can also be written out as an MKV, by the server and
-     only where the server has ffmpeg — so it is asked before the button is
-     offered, rather than offering something that will be refused. */
+  /* Either can also be written out as an MKV, by the server and only where
+     the server has ffmpeg — so it is asked before the button is offered,
+     rather than offering something that will be refused. A disc's MKV goes
+     beside it; a stream's takes its place, and then this dialog is about a
+     file that is gone, so it closes with the dialog that converted it. */
   const [canConvert, setCanConvert] = useState(false)
   const [converting, setConverting] = useState(false)
+  const [replaced, setReplaced] = useState(false)
   useEffect(() => {
-    if (!disc) return undefined
+    if (!convertible) return undefined
     let cancelled = false
     api.mkvStatus()
-      // Offered while a run for this image is going too, which is how its
+      // Offered while a run for this file is going too, which is how its
       // progress is found again after the dialog has been closed.
       .then((s) => { if (!cancelled) setCanConvert(!!s.available) })
       .catch(() => {})
     return () => { cancelled = true }
-  }, [disc])
-  const filmShown = (kind === 'video' && !!record && !playing) || discFilm
+  }, [convertible])
+  const convertTitle = stream
+    ? 'Rewrite this film as an MKV, which seeks and previews like any other, in this file’s place'
+    : 'Write the film on this disc image to an MKV file beside it'
+  const filmShown = (kind === 'video' && !!record && !playing) || outsideFilm
 
   const parts = storedParts(file.shards)
   const accounts = new Set(file.shards.map((s) => s.provider_id)).size
@@ -360,7 +370,7 @@ export default function PreviewModal({
             />
           )}
 
-          {!error && (kind === 'video' || discFilm) && (filmShown ? (
+          {!error && (kind === 'video' || outsideFilm) && (filmShown ? (
             <div style={{ width: '100%', padding: mobile ? '12px' : '18px', boxSizing: 'border-box' }}>
               <FilmSummary
                 film={record}
@@ -376,7 +386,7 @@ export default function PreviewModal({
                    the film. */
                 actions={(
                   <>
-                    {!discFilm && (
+                    {!outsideFilm && (
                       <Button
                         size="sm"
                         variant="primary"
@@ -390,17 +400,17 @@ export default function PreviewModal({
                         is no reason to abbreviate. */}
                     <Button
                       size="sm"
-                      variant={discFilm ? 'primary' : undefined}
+                      variant={outsideFilm ? 'primary' : undefined}
                       onClick={() => setStreaming('play')}
                       title="Open it in VLC, or copy the address"
                       style={action}
                     >{mobile ? '▶ VLC' : '▶ Stream in VLC'}</Button>
                     <Button size="sm" variant="ghost" onClick={onClose} style={action}>Close</Button>
-                    {discFilm && canConvert && (
+                    {outsideFilm && canConvert && (
                       <Button
                         size="sm"
                         onClick={() => setConverting(true)}
-                        title="Write the film on this disc image to an MKV file beside it"
+                        title={convertTitle}
                         style={action}
                       >{mobile ? '⇄ MKV' : '⇄ Convert to MKV'}</Button>
                     )}
@@ -471,7 +481,7 @@ export default function PreviewModal({
             )
           )}
   
-          {!error && !kind && !discFilm && (
+          {!error && !kind && !outsideFilm && (
             <div style={{
               padding: '46px 24px',
               textAlign: 'center',
@@ -480,10 +490,13 @@ export default function PreviewModal({
               color: COLORS.textMuted,
               lineHeight: 1.6,
             }}>
-              <div style={{ fontSize: '30px', marginBottom: '10px', opacity: 0.5 }}>📦</div>
-              {isDiscImage(file.name) ? (
+              <div style={{ fontSize: '30px', marginBottom: '10px', opacity: 0.5 }}>{stream ? '🎬' : '📦'}</div>
+              {disc ? (
                 <>A disc image does not play in this page.<br />
                   Stream it in VLC to watch the film on it.</>
+              ) : stream ? (
+                <>A transport stream does not play in a browser.<br />
+                  Stream it in VLC{canConvert ? ', or convert it to an MKV, which does' : ''}.</>
               ) : (
                 <>No inline preview for {file.mime || 'this file type'}.<br />
                   Download it to open with something else.</>
@@ -560,12 +573,13 @@ export default function PreviewModal({
               style={mobile ? { flex: 1, justifyContent: 'center' } : null}
             >{playable ? '▶ Stream in VLC' : '⧉ Copy the address'}</Button>
           )}
-          {/* A disc image with no film page has its conversion here, where its
-              other actions are; one with a film page has it under the poster. */}
-          {disc && canConvert && !filmShown && (
+          {/* A disc image or a stream with no film page has its conversion here,
+              where its other actions are; one with a film page has it under
+              the poster. */}
+          {convertible && canConvert && !filmShown && (
             <Button
               onClick={() => setConverting(true)}
-              title="Write the film on this disc image to an MKV file beside it"
+              title={convertTitle}
               style={mobile ? { flex: 1, justifyContent: 'center' } : null}
             >⇄ Convert to MKV</Button>
           )}
@@ -610,12 +624,18 @@ export default function PreviewModal({
         )}
   
         {converting && (
-          <ConvertDisc
+          <ConvertMkv
             file={file}
             zIndex={120}
-            onClose={() => setConverting(false)}
+            onClose={() => {
+              setConverting(false)
+              if (replaced) onClose()
+            }}
             /* The new file is in the folder behind this dialog. */
-            onDone={() => onFilmChanged?.()}
+            onDone={(result) => {
+              onFilmChanged?.()
+              if (result?.replaced) setReplaced(true)
+            }}
           />
         )}
 

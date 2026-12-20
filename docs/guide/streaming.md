@@ -109,9 +109,10 @@ and stores that as `Film.mkv` next to `Film.iso`.
 
 It is a server job: you can close the dialog, or the browser. A bar over the
 file list follows it from then on, with a **Stop**, and says what it made when
-it is done; opening the image again shows the same run. One image is
-converted at a time. Stopping, or locking the vault, ends the run and keeps
-nothing.
+it is done; opening the image again shows the same run. One film is
+converted at a time: asking for another while one is running puts it in a
+queue, which the dialog and the bar both show. **Stop** ends the run and
+empties the queue, as does locking the vault; a stopped run keeps nothing.
 
 What it needs:
 
@@ -123,6 +124,44 @@ What it needs:
   works. The MKV is written there whole and removed once it is stored.
 - **Time.** The film is read from your accounts and the new file written back
   to them: for a UHD disc, hours.
+
+### Transport streams (`.ts`)
+
+A film saved from a streaming site, or recorded off air, is often a transport
+stream: a `.ts` file (also `.m2ts`, `.mts`). It is the film, but in a
+container made for broadcasting. It has no index and does not say how long it
+is, so no browser plays it, and a player has to guess its way to a point in it.
+
+SAND tells a transport stream by its first bytes, not by its name, so a `.ts`
+that is a film is stored as video (`video/mp2t`) and a `.ts` that is a
+TypeScript source file is still text. A stream opens with **Stream in VLC**,
+which plays it as it is, and **⇄ Convert to MKV**, which rewrites it as an MKV
+that seeks, previews and plays in SAND TV like any other film.
+
+| | |
+|---|---|
+| What is copied | The picture, every soundtrack and every subtitle track in the stream, with their languages. Nothing is re-encoded. |
+| The stream | **Replaced.** Once the MKV is stored, the `.ts` is deleted and `Film.mkv` stands where `Film.ts` was, with its date, poster and film details. |
+| Before it is replaced | The MKV is held against the stream: the same number of picture, sound and subtitle tracks, and the same running time, measured from the stream's own clock. If either differs, nothing is stored and the stream is left as it was. |
+| What an MKV cannot hold | Teletext. A stream with a teletext track is converted without it, and the stream is **kept beside** the MKV, since it holds something the MKV does not. |
+| What is not there to copy | Soundtracks and subtitles the site served separately from the picture. A saved stream holds only what was in the stream that was saved. |
+
+**Convert streams as they arrive.** The convert dialog has a tick box, *Do this
+for every transport stream that arrives over the WebDAV share, as it
+arrives*. With it on, every transport stream
+that finishes arriving over [WebDAV](#mount-it-as-a-drive) — which is how the
+Android downloader and a mounted drive store files — is queued for conversion
+on its own, one at a time, and replaced in the same way. The setting belongs to
+this machine and this vault. The queue is kept in memory: locking the vault or
+restarting SAND empties it, and what was waiting stays a `.ts` until you
+convert it from its dialog. A stream uploaded through the browser is not
+converted on its own.
+
+It needs the same things as converting a disc image: ffmpeg, free disk space
+the size of the film, and time.
+
+> A `.ts` stored before SAND told streams by their bytes keeps the type it was
+> given then. Open it and convert it; the MKV is typed correctly.
 
 ## Watch on a TV
 

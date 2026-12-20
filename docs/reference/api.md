@@ -133,9 +133,8 @@ status each is sent with:
 | `BAD_THUMBNAIL` | 400 | An uploaded thumbnail was refused |
 | `NO_TICKET` | 404 | The stream link has expired, was voided by a lock, or its TV code was revoked |
 | `DISC_ENCRYPTED` | 422 | A TV asked to play, or a conversion was asked of, a Blu-ray disc image that is still encrypted |
-| `NOT_A_DISC` | 422 | A conversion to MKV was asked of a file that is not a disc image |
-| `NO_FFMPEG` | 501 | Converting a disc image needs ffmpeg, which is not installed on the server's machine |
-| `MKV_BUSY` | 409 | Another disc image is being converted |
+| `NOT_CONVERTIBLE` | 422 | A conversion to MKV was asked of a file that is neither a disc image nor a transport stream |
+| `NO_FFMPEG` | 501 | Converting to MKV needs ffmpeg, which is not installed on the server's machine |
 | `DISC_UNPLAYABLE` | 422 | A TV asked to play, or a conversion was asked of, a disc image that is not a Blu-ray or has no title that could be found |
 | `NO_BACKUP` | 404 | The account named for recovery holds no backup |
 | `NO_KIT_CODE` | 404 | The vault holds no code for that kit |
@@ -317,9 +316,10 @@ unlocked vault; **quiet** is a session check that does not count as use;
 | GET · DELETE | `/api/files/{id}` | session | Metadata · delete |
 | GET | `/api/files/{id}/content` | session | The file's bytes, ranged |
 | POST | `/api/files/{id}/stream` | session | Mint a stream link |
-| POST | `/api/files/{id}/mkv` | session | Start converting a disc image's film to an MKV |
-| GET | `/api/mkv` | session | Whether this machine can convert, and the conversion running or last run |
-| DELETE | `/api/mkv` | session | Stop the conversion |
+| POST | `/api/files/{id}/mkv` | session | Convert a disc image's film, or a transport stream, to an MKV |
+| GET | `/api/mkv` | session | Whether this machine can convert, the conversion running or last run, and those waiting |
+| DELETE | `/api/mkv` | session | Stop the conversion and empty the queue |
+| PUT | `/api/mkv/auto` | session | Convert transport streams as they arrive over WebDAV, or stop doing so |
 | GET | `/stream/{token}`, `/stream/{token}/{name}` | ticket | Play a stream link |
 | GET | `/api/stream/{token}/network` | ticket | How the server is connected, for SAND TV's Stats panel |
 | GET · PUT | `/api/files/{id}/thumb` | session | Thumbnail |
@@ -1057,27 +1057,55 @@ file itself, which is also what an `.iso` with no playable film gets. See
 
 #### POST /api/files/{id}/mkv
 
-Starts a server job that writes the main film of the Blu-ray disc image `{id}`
-to a Matroska file beside it, named as the image with `.mkv`. Every track is
-copied, none re-encoded; the image is not changed. It needs ffmpeg on the
-server's machine. See
-[Convert a disc image to MKV](../guide/streaming.md#convert-a-disc-image-to-mkv).
+Starts a server job that writes a film to a Matroska file, named as the file
+`{id}` with `.mkv`. Every track is copied, none re-encoded. It needs ffmpeg on
+the server's machine. Two kinds of file can be converted:
 
-→ `202` with the run's status when it started, `200` when a run for the same
-image was already going. Refused before anything starts with `501 NO_FFMPEG`,
-`422 NOT_A_DISC` (not an `.iso`), `422 DISC_ENCRYPTED` or `422 DISC_UNPLAYABLE`
-(no film to convert), `409 EXISTS` (the `.mkv` is already in the folder) or
-`409 MKV_BUSY` (another image is being converted).
+| `{id}` is | The MKV | The file |
+|---|---|---|
+| A Blu-ray disc image (`.iso`) | The disc's main film, stored beside the image | Not changed |
+| A transport stream (`.ts`, `.m2ts`…, told by its bytes) | The stream, stored in its place | Deleted once the MKV is stored and has the stream's track counts and running time; kept if the stream has a track an MKV cannot hold |
+
+See [Convert a disc image to MKV](../guide/streaming.md#convert-a-disc-image-to-mkv)
+and [Transport streams](../guide/streaming.md#transport-streams-ts).
+
+One conversion runs at a time. → `202` with the status below when the run
+started or, another being under way, was queued; `200` when this file was
+already running or queued. Refused before anything starts with `501 NO_FFMPEG`,
+`422 NOT_CONVERTIBLE` (neither kind of file), `422 DISC_ENCRYPTED` or
+`422 DISC_UNPLAYABLE` (no film to convert) or `409 EXISTS` (the `.mkv` is
+already in the folder). A queued file is checked again when its turn comes;
+one that can no longer be converted is passed over and listed in `recent`
+with the reason.
 
 #### GET /api/mkv, DELETE /api/mkv
 
-→ `{available, reason?, id?, running, scope?, started_at?, finished_at?,
-progress?, result?, error?}`. `available` is whether ffmpeg was found, and
-`reason` why not. `scope` is the image's file ID. While running, `progress` is
-`{file, name, stage: "reading"|"storing", done, total}` in bytes of the stage.
-When done, `result` is `{id, name, dir, size, from, video, audio, subtitles,
-rewritten?, dropped?, warnings?}`: the new file and how many tracks it has.
-`DELETE` stops the run, which keeps nothing, and answers with the same status.
+→ `{available, reason?, auto, queue, recent, id?, running, scope?, started_at?,
+finished_at?, progress?, result?, error?}`. `available` is whether ffmpeg was
+found, and `reason` why not. `scope` is the ID of the file being converted.
+While running, `progress` is `{file, name, stage: "reading"|"storing", done,
+total}` in bytes of the stage. When done, `result` is `{id, name, dir, size,
+from, stream?, replaced?, kept?, video, audio, subtitles, rewritten?, dropped?,
+warnings?}`: the new file and how many tracks it has. For a transport stream
+`stream` is true, and either `replaced` is true (the stream is gone) or `kept`
+says why it was left beside the MKV.
+
+| Field | |
+|---|---|
+| `auto` | Whether streams arriving over WebDAV are converted on their own (see below) |
+| `queue` | The files waiting their turn, first first: `[{id, file, auto?}]` |
+| `recent` | The last conversions to end, newest first, at most 30: `[{file, name?, replaced?, kept?, error?, auto?, at}]` |
+
+`queue` and `recent` are kept in memory and emptied when the vault locks.
+`DELETE` stops the run, which keeps nothing, empties the queue, and answers
+with the same status.
+
+#### PUT /api/mkv/auto
+
+Body `{"on": true|false}`. While on, a transport stream that finishes arriving
+over WebDAV is queued for conversion as if `POST /api/files/{id}/mkv` had been
+asked of it. The setting is stored per machine, with the vault's other
+machine-local settings. → the status above.
 
 #### GET /stream/{token}/{name}
 

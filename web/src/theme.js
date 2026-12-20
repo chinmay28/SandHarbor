@@ -224,9 +224,36 @@ export function formatDate(iso) {
   return `${day} ${time}`
 }
 
-/* Which preview a MIME type gets, if any. */
-export function previewKind(mime = '', name = '') {
+/* Whether a file is a film kept as an MPEG transport stream — a ".ts", which
+   is what a film saved from an HLS playlist is.
+
+   The server knows one by its bytes and stores it as video/mp2t, and that is
+   the answer when it is there. It is not there for a stream stored before the
+   server looked: those went in as whatever the machine's table of types calls
+   ".ts", which is a text file (a Qt translation, or TypeScript). For those the
+   name and the size have to do — a megabyte of TypeScript is not a file
+   anyone keeps, and a megabyte of film is seconds of it. Without a size the
+   name alone settles nothing, since a source file has the same one.
+
+   It matters because a stream is the one video no browser plays: it gets a
+   player's link and the offer to convert it, not a <video> element — and
+   never the text preview, which fetches the whole file to show it. */
+const STREAM_NAME = /\.(ts|m2ts|mts|m2t|tp|trp)$/i
+const STREAM_FLOOR = 1024 * 1024
+export function isTransportStream(mime = '', name = '', size = 0) {
   const type = mime.split(';')[0].trim().toLowerCase()
+  if (type === 'video/mp2t') return true
+  if (type.startsWith('video/') || type.startsWith('audio/') || type.startsWith('image/')) return false
+  return STREAM_NAME.test(name) && size >= STREAM_FLOOR
+}
+
+/* Which preview a file gets, if any, by its type and its name — and, where
+   the caller has it, its size, which is what tells an old transport stream
+   from a source file (see isTransportStream). */
+export function previewKind(mime = '', name = '', size = 0) {
+  const type = mime.split(';')[0].trim().toLowerCase()
+  // Before anything else: its type says video, and no browser plays it.
+  if (isTransportStream(mime, name, size)) return null
   if (type.startsWith('image/') && type !== 'image/svg+xml') return 'image'
   if (type.startsWith('video/')) return 'video'
   if (type.startsWith('audio/')) return 'audio'
@@ -276,8 +303,9 @@ const TEXTUAL = new Set([
   'application/x-sh',
 ])
 
-export function fileIcon(mime = '', name = '') {
-  switch (previewKind(mime, name)) {
+export function fileIcon(mime = '', name = '', size = 0) {
+  if (isTransportStream(mime, name, size)) return '🎬'
+  switch (previewKind(mime, name, size)) {
     case 'image': return '🖼'
     case 'video': return '🎬'
     case 'audio': return '🎵'

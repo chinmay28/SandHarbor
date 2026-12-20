@@ -1097,7 +1097,7 @@ function VaultPicker({ path, vault, source, mode, onMode, initial, zIndex, onBac
                     }}>
                       <Thumb
                         id={item.id}
-                        icon={item.kind === 'folder' ? '📁' : fileIcon(item.mime, item.name)}
+                        icon={item.kind === 'folder' ? '📁' : fileIcon(item.mime, item.name, item.size)}
                         size={PICKER_THUMB}
                         expected={item.kind === 'file' && thumbs.has(item.id)}
                       />
