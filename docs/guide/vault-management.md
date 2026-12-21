@@ -175,16 +175,17 @@ sand restricted remove-password         # only once nothing is restricted
 In the browser, each file's and folder's **⋯** menu has **Restrict this file**
 (or folder) and **Unrestrict**. Restricted rows carry a 🔏. Opening,
 downloading, streaming, sending, zipping or watching one on a TV asks for the
-password first. The header's **🔏** button shows whether they are open and for
-how long, and closes them at once. The password itself is under **Vault
-settings › Restricted files**.
+password first, so there is nothing to do before opening one. **Vault
+settings › Restricted files** shows whether they are open and for how long,
+opens them or closes them at once, and is where the password is set, changed
+or removed.
 
 What holds:
 
 - **Restricted files open for a while, then close.** Opening asks how long they
   may stay open *unused* — 5 minutes to 4 hours, 15 by default. Every read
-  pushes that back, so a film playing does not close under you; closing the
-  vault, or the header's button, closes them at once.
+  pushes that back, so a film playing does not close under you; locking the
+  vault, or **Close them now** in the vault settings, closes them at once.
 - **Open means open for this vault**, not for one browser tab: while they are
   open, the WebDAV drive and a paired TV can read them too.
 - **A restricted folder restricts what is put in it later**, and every folder

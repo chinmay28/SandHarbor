@@ -21,7 +21,7 @@ export function secondsLeft(status, fetchedAt, now) {
   return Math.max(0, status.seconds_left - Math.floor((now - fetchedAt) / 1000))
 }
 
-/* "12 min", "40 s", "1 h 5 min": short enough for a header button. */
+/* "12 min", "40 s", "1 h 5 min": short enough for a line in a list. */
 export function formatLeft(seconds) {
   if (seconds <= 0) return 'closing'
   if (seconds < 60) return `${seconds} s`
@@ -76,9 +76,35 @@ export function restrictAction({ restricted, byFolder, kind }) {
   }
 }
 
-/* The line for the vault settings list. */
-export function restrictedStatusLine(status) {
+/* Whether they are open now: the server said so, and the time it gave has
+   not run out since. */
+export function isOpen(status, left) {
+  return !!status?.open && left > 0
+}
+
+/* The line for the vault settings list: where they stand, and while they are
+   open how long they have left unused. */
+export function restrictedStatusLine(status, left = 0) {
   if (!status) return null
   if (!status.configured) return 'Not set'
-  return status.open ? 'Open now' : 'Closed'
+  if (!status.open) return 'Closed'
+  return left > 0 ? `Open · ${formatLeft(left)}` : 'Open now'
+}
+
+/* What the settings dialog says about them, and the one thing it offers to
+   do about it: open them while they are closed, close them while they are
+   open. */
+export function restrictedSwitch(status, left) {
+  if (isOpen(status, left)) {
+    return {
+      open: true,
+      state: `Open — they close after ${formatLeft(left)} unused, or when the vault locks.`,
+      action: 'Close them now',
+    }
+  }
+  return {
+    open: false,
+    state: 'Closed — opening, downloading or streaming one asks for the password first.',
+    action: 'Open them',
+  }
 }
