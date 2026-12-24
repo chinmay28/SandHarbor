@@ -23,7 +23,8 @@ class GalleryApp : Application() {
 
 /**
  * Keeps a screen's content out from under the status bar, the navigation bar
- * and the keyboard. Android 15 draws every app edge to edge.
+ * and the keyboard. Android 15 draws every app edge to edge. The insets stop
+ * here, so nothing inside the view makes room for the same bars again.
  */
 fun View.fitSystemBars() {
     val left = paddingLeft
@@ -35,6 +36,9 @@ fun View.fitSystemBars() {
             WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime(),
         )
         view.updatePadding(left + bars.left, top + bars.top, right + bars.right, bottom + bars.bottom)
-        insets
+        // Consumed: the padding above is the whole answer. Passed on, the
+        // WebView would report the same bars to its page as safe-area insets,
+        // and the page would leave room for them a second time.
+        WindowInsetsCompat.CONSUMED
     }
 }
