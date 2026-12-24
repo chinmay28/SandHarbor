@@ -1,15 +1,26 @@
 import React, { useEffect, useState } from 'react'
+import { APP_VERSION } from '../version'
 import { COLORS, FONT } from '../theme'
 import { Icon } from './icons'
 
 export { COLORS, FONT }
 
 /* The two-hand wordmark: SAND set, Gallery written. */
-export function Wordmark({ size = 17 }) {
-  return (
+/* The name, with the version beneath it as SAND Vault's header has it: the
+   same number, from the same build, so the two apps and the server agree. */
+export function Wordmark({ size = 17, version = true }) {
+  const name = (
     <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '6px', whiteSpace: 'nowrap' }}>
       <span style={{ fontFamily: FONT.mono, fontSize: `${size}px`, fontWeight: 700, letterSpacing: '0.2em' }}>SAND</span>
       <span style={{ fontFamily: "'Sand Gallery Script', 'Snell Roundhand', 'Apple Chancery', cursive", fontSize: `${Math.round(size * 1.45)}px`, color: COLORS.accentBright, lineHeight: 1 }}>Gallery</span>
+    </span>
+  )
+  if (!version) return name
+  return (
+    <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: size > 20 ? 'center' : 'flex-start', lineHeight: 1.1 }}>
+      {name}
+      <span style={{ fontFamily: FONT.mono, fontVariantNumeric: 'tabular-nums', fontSize: size > 20 ? '11px' : '10px', fontWeight: 500,
+        letterSpacing: '0.05em', color: COLORS.textMuted, marginTop: '2px' }}>{APP_VERSION}</span>
     </span>
   )
 }

@@ -22,6 +22,10 @@ android {
         versionName = sandVersionName
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false

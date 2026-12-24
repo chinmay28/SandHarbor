@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { APP_VERSION } from '../version'
 import { COLORS, FONT, Button, ErrorNote, Field, IconButton, inputStyle } from './ui'
 import { Icon } from './icons'
 import { api } from './api'
@@ -149,6 +150,9 @@ export default function Settings({ gallery, onSaved, onLock }) {
               <Button onClick={() => phone.openBackup()}><Icon name="upload" size={18} />Backup settings</Button>
               <Button onClick={() => phone.changeVault()}>Connect to another vault</Button>
             </div>
+            {phone.version && (
+              <p style={{ margin: 0, fontFamily: FONT.mono, fontSize: '12px', color: COLORS.textDim }}>App {phone.version()}</p>
+            )}
           </div>
         </>
       )}
@@ -163,6 +167,7 @@ export default function Settings({ gallery, onSaved, onLock }) {
           Albums and these settings are saved in the vault at{' '}
           <span style={{ fontFamily: FONT.mono, color: COLORS.text, wordBreak: 'break-all' }}>
             {gallery.home === '/' ? '' : gallery.home}/.sand-gallery/gallery.json</span>, so every device sees the same.</p>
+        <p style={{ margin: 0, fontFamily: FONT.mono, fontSize: '12px', color: COLORS.textDim }}>SAND Gallery {APP_VERSION}</p>
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
           <Button onClick={onLock}><Icon name="lock" size={18} />Lock the vault</Button>
           <a href="/" style={{ minHeight: '44px', display: 'inline-flex', alignItems: 'center', fontSize: '15px' }}>Open SAND Vault</a>

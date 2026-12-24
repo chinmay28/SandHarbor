@@ -29,6 +29,7 @@ class SetupActivity : AppCompatActivity() {
         password = findViewById(R.id.password)
         error = findViewById(R.id.error)
         connect = findViewById(R.id.connect)
+        findViewById<TextView>(R.id.version).text = getString(R.string.setup_version, BuildConfig.VERSION_NAME)
 
         Config(this).origin?.let { address.setText(it) }
         connect.setOnClickListener { submit() }

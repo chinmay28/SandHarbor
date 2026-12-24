@@ -57,6 +57,7 @@ class BackupActivity : AppCompatActivity() {
         for (toggle in listOf(enabled, wifi, charging, videos)) {
             toggle.setOnCheckedChangeListener { _, _ -> if (!binding) save() }
         }
+        findViewById<TextView>(R.id.version).text = getString(R.string.setup_version, BuildConfig.VERSION_NAME)
         findViewById<Button>(R.id.grant).setOnClickListener { requestAccess() }
         findViewById<Button>(R.id.now).setOnClickListener {
             if (!BackupWorker.canReadMedia(this)) requestAccess() else BackupWorker.runNow(this)

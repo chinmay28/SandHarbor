@@ -253,6 +253,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        /** The app's own version, which need not be the server's. */
+        @JavascriptInterface
+        fun version(): String = BuildConfig.VERSION_NAME
+
         /** Whether backup is on, for the page's settings to say. */
         @JavascriptInterface
         fun backupEnabled(): Boolean = config.rules.enabled
