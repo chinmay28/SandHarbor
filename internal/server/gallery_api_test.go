@@ -1,0 +1,330 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"mime/multipart"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// galleryUpload sends pictures the way SAND Gallery does: to the gallery's
+// upload endpoint, each with the time it was taken and no folder at all.
+func (c *testClient) galleryUpload(tz int, files map[string]time.Time) []map[string]any {
+	c.t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	i := 0
+	for name, taken := range files {
+		part, err := mw.CreateFormFile("files[]", name)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		part.Write([]byte("picture " + name))
+		if !taken.IsZero() {
+			mw.WriteField("mod-"+strconv.Itoa(i), strconv.FormatInt(taken.UnixMilli(), 10))
+		}
+		i++
+	}
+	mw.WriteField("tz", strconv.Itoa(tz))
+	mw.Close()
+	w := c.do(http.MethodPost, "/api/gallery/uploads", &buf, mw.FormDataContentType())
+	if w.Code != http.StatusCreated {
+		c.t.Fatalf("gallery upload: %d %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Results []map[string]any `json:"results"`
+	}
+	json.Unmarshal(w.Body.Bytes(), &resp)
+	return resp.Results
+}
+
+func (c *testClient) galleryGet(path string, into any) {
+	c.t.Helper()
+	w := c.do(http.MethodGet, path, nil, "")
+	if w.Code != http.StatusOK {
+		c.t.Fatalf("GET %s: %d %s", path, w.Code, w.Body.String())
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), into); err != nil {
+		c.t.Fatalf("GET %s: %v", path, err)
+	}
+}
+
+type galleryBody struct {
+	Configured bool   `json:"configured"`
+	Home       string `json:"home"`
+	Settings   struct {
+		Folders     []string `json:"folders"`
+		UploadRoot  string   `json:"upload_root"`
+		LargeThumbs bool     `json:"large_thumbs"`
+	} `json:"settings"`
+	Albums []struct {
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		Count int    `json:"count"`
+		Cover string `json:"cover"`
+	} `json:"albums"`
+}
+
+type itemsBody struct {
+	Items []struct {
+		ID    string    `json:"id"`
+		Dir   string    `json:"dir"`
+		Name  string    `json:"name"`
+		Taken time.Time `json:"taken"`
+		Video bool      `json:"video"`
+		Thumb bool      `json:"thumb"`
+	} `json:"items"`
+}
+
+func TestGalleryIsNotSetUpUntilItIsGivenAHome(t *testing.T) {
+	c := newTestClient(t)
+	c.setup("correct horse battery staple", 3)
+
+	var g galleryBody
+	c.galleryGet("/api/gallery", &g)
+	if g.Configured || len(g.Albums) != 0 {
+		t.Fatalf("a fresh vault: %+v", g)
+	}
+	for _, path := range []string{"/api/gallery/timeline", "/api/gallery/timeline/2026-12"} {
+		if w := c.do(http.MethodGet, path, nil, ""); w.Code != http.StatusConflict {
+			t.Errorf("GET %s before setup: %d", path, w.Code)
+		}
+	}
+	if w, _ := c.json(http.MethodPost, "/api/gallery/albums", map[string]any{"name": "Tahoe"}); w.Code != http.StatusConflict {
+		t.Errorf("an album before setup: %d", w.Code)
+	}
+	if w, _ := c.json(http.MethodPut, "/api/gallery/settings", map[string]any{}); w.Code != http.StatusBadRequest {
+		t.Errorf("setup with no home: %d", w.Code)
+	}
+
+	w, _ := c.json(http.MethodPut, "/api/gallery/settings", map[string]any{"home": "/Photos"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("setup: %d %s", w.Code, w.Body.String())
+	}
+	c.galleryGet("/api/gallery", &g)
+	if !g.Configured || g.Home != "/Photos" || g.Settings.UploadRoot != "/Photos" || strings.Join(g.Settings.Folders, ",") != "/Photos" {
+		t.Errorf("after setup: %+v", g)
+	}
+	// The library is an ordinary file in the vault, where any device finds it.
+	if names := c.names("/Photos/.sand-gallery"); names != "gallery.json" {
+		t.Errorf("/Photos/.sand-gallery holds %q", names)
+	}
+}
+
+func TestGalleryTimelineReadsTheVaultAsItIs(t *testing.T) {
+	c := newTestClient(t)
+	c.setup("correct horse battery staple", 3)
+
+	// Pictures already in the vault, in folders of the owner's own making.
+	c.mkdir("/Photos")
+	c.mkdir("/Photos/Trips")
+	c.mkdir("/Docs")
+	c.uploadAt("lake.jpg", "/Photos/Trips", []byte("a"), time.Date(2026, 12, 19, 16, 12, 0, 0, time.UTC))
+	c.uploadAt("clip.mov", "/Photos", []byte("b"), time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC))
+	c.uploadAt("old.heic", "/Photos", []byte("c"), time.Date(2019, 7, 4, 12, 0, 0, 0, time.UTC))
+	c.uploadAt("notes.txt", "/Photos", []byte("d"), time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+	c.uploadAt("scan.png", "/Docs", []byte("e"), time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC))
+
+	c.json(http.MethodPut, "/api/gallery/settings", map[string]any{"home": "/Photos"})
+
+	var tl struct {
+		Total  int `json:"total"`
+		Months []struct {
+			Key   string `json:"key"`
+			Count int    `json:"count"`
+		} `json:"months"`
+	}
+	c.galleryGet("/api/gallery/timeline", &tl)
+	if tl.Total != 3 || len(tl.Months) != 2 || tl.Months[0].Key != "2026-12" || tl.Months[0].Count != 2 || tl.Months[1].Key != "2019-07" {
+		t.Fatalf("timeline = %+v", tl)
+	}
+
+	var dec itemsBody
+	c.galleryGet("/api/gallery/timeline/2026-12", &dec)
+	if len(dec.Items) != 2 || dec.Items[0].Name != "clip.mov" || !dec.Items[0].Video ||
+		dec.Items[1].Name != "lake.jpg" || dec.Items[1].Dir != "/Photos/Trips" {
+		t.Errorf("December = %+v", dec.Items)
+	}
+
+	// A second folder joins the timeline without anything moving.
+	w, _ := c.json(http.MethodPut, "/api/gallery/settings", map[string]any{
+		"folders": []string{"/Photos", "/Docs"}, "upload_root": "/Photos/Phone", "large_thumbs": true,
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("settings: %d %s", w.Code, w.Body.String())
+	}
+	c.galleryGet("/api/gallery/timeline", &tl)
+	if tl.Total != 4 {
+		t.Errorf("with /Docs shown, total = %d, want 4", tl.Total)
+	}
+	var g galleryBody
+	c.galleryGet("/api/gallery", &g)
+	if g.Home != "/Photos" || g.Settings.UploadRoot != "/Photos/Phone" || !g.Settings.LargeThumbs {
+		t.Errorf("settings after the change: %+v", g)
+	}
+	if names := c.names("/Photos/Trips"); names != "lake.jpg" {
+		t.Errorf("/Photos/Trips holds %q: the timeline moved something", names)
+	}
+}
+
+func TestGalleryUploadsAreFiledByYearAndMonth(t *testing.T) {
+	c := newTestClient(t)
+	c.setup("correct horse battery staple", 3)
+	c.json(http.MethodPut, "/api/gallery/settings", map[string]any{"home": "/Photos", "upload_root": "/Photos/Phone"})
+
+	results := c.galleryUpload(-8*60, map[string]time.Time{
+		"PXL_1.jpg": time.Date(2026, 12, 24, 16, 12, 33, 0, time.UTC),
+		// Three in the morning UTC on New Year's Day: still December at home.
+		"PXL_2.jpg": time.Date(2027, 1, 1, 3, 0, 0, 0, time.UTC),
+	})
+	for _, r := range results {
+		if r["ok"] != true {
+			t.Fatalf("upload result: %v", r)
+		}
+	}
+	if names := c.names("/Photos/Phone/2026/12"); names != "PXL_1.jpg PXL_2.jpg" {
+		t.Errorf("/Photos/Phone/2026/12 holds %q", names)
+	}
+
+	// And it is on the timeline at the time it was taken, not uploaded.
+	var dec itemsBody
+	c.galleryGet("/api/gallery/timeline/2026-12?tz=-480", &dec)
+	if len(dec.Items) != 2 || dec.Items[1].Taken.Day() != 24 {
+		t.Errorf("December = %+v", dec.Items)
+	}
+
+	// A picture with no date is filed under today.
+	c.galleryUpload(0, map[string]time.Time{"undated.jpg": {}})
+	now := time.Now().UTC()
+	if names := c.names("/Photos/Phone/" + now.Format("2006/01")); !strings.Contains(names, "undated.jpg") {
+		t.Errorf("an undated upload went elsewhere: %q", names)
+	}
+}
+
+func TestGalleryAlbumsLinkPicturesWithoutMovingThem(t *testing.T) {
+	c := newTestClient(t)
+	c.setup("correct horse battery staple", 3)
+	c.mkdir("/Photos")
+	lake := c.uploadAt("lake.jpg", "/Photos", []byte("a"), time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC))["id"].(string)
+	hill := c.uploadAt("hill.jpg", "/Photos", []byte("b"), time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC))["id"].(string)
+	doc := c.uploadAt("notes.txt", "/Photos", []byte("c"), time.Time{})["id"].(string)
+	c.json(http.MethodPut, "/api/gallery/settings", map[string]any{"home": "/Photos"})
+
+	var g galleryBody
+	create := func(name string, items ...string) string {
+		t.Helper()
+		w := c.do(http.MethodPost, "/api/gallery/albums", jsonBody(t, map[string]any{"name": name, "items": items}), "application/json")
+		if w.Code != http.StatusCreated {
+			t.Fatalf("create %s: %d %s", name, w.Code, w.Body.String())
+		}
+		json.Unmarshal(w.Body.Bytes(), &g)
+		for _, a := range g.Albums {
+			if a.Name == name {
+				return a.ID
+			}
+		}
+		t.Fatalf("album %s is not in the answer", name)
+		return ""
+	}
+	tahoe := create("Tahoe 2026", lake, hill)
+	family := create("Family", lake)
+
+	if w, _ := c.json(http.MethodPost, "/api/gallery/albums", map[string]any{"name": "tahoe 2026"}); w.Code != http.StatusConflict {
+		t.Errorf("a second album of the same name: %d", w.Code)
+	}
+	if w, _ := c.json(http.MethodPost, "/api/gallery/albums/"+family+"/items", map[string]any{"add": []string{doc}}); w.Code != http.StatusBadRequest {
+		t.Errorf("a text file in an album: %d", w.Code)
+	}
+	if w, _ := c.json(http.MethodPost, "/api/gallery/albums/nope/items", map[string]any{"add": []string{lake}}); w.Code != http.StatusNotFound {
+		t.Errorf("adding to a missing album: %d", w.Code)
+	}
+
+	// One picture, two albums.
+	var file struct {
+		Albums []string `json:"albums"`
+	}
+	c.galleryGet("/api/gallery/files/"+lake, &file)
+	if len(file.Albums) != 2 {
+		t.Errorf("lake.jpg is in %v, want both albums", file.Albums)
+	}
+
+	var album struct {
+		Album struct {
+			Count int    `json:"count"`
+			Cover string `json:"cover"`
+		} `json:"album"`
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	c.galleryGet("/api/gallery/albums/"+tahoe+"/items", &album)
+	if album.Album.Count != 2 || album.Album.Cover != hill || album.Items[0].ID != hill {
+		t.Errorf("Tahoe = %+v", album)
+	}
+
+	// Rename, choose a cover, take one out.
+	if w, _ := c.json(http.MethodPatch, "/api/gallery/albums/"+tahoe, map[string]any{"name": "Tahoe winter", "cover": lake}); w.Code != http.StatusOK {
+		t.Fatalf("rename: %d", w.Code)
+	}
+	if w, _ := c.json(http.MethodPost, "/api/gallery/albums/"+tahoe+"/items", map[string]any{"remove": []string{hill}}); w.Code != http.StatusOK {
+		t.Fatalf("remove: %d", w.Code)
+	}
+	c.galleryGet("/api/gallery/albums/"+tahoe+"/items", &album)
+	if album.Album.Count != 1 || album.Album.Cover != lake {
+		t.Errorf("Tahoe after the change = %+v", album)
+	}
+
+	// A picture deleted from the vault drops out of its albums' counts.
+	if w := c.do(http.MethodDelete, "/api/files/"+lake, nil, ""); w.Code != http.StatusOK {
+		t.Fatalf("delete: %d %s", w.Code, w.Body.String())
+	}
+	c.galleryGet("/api/gallery", &g)
+	for _, a := range g.Albums {
+		if a.Count != 0 {
+			t.Errorf("album %s still counts %d after its picture was deleted", a.Name, a.Count)
+		}
+	}
+
+	if w := c.do(http.MethodDelete, "/api/gallery/albums/"+family, nil, ""); w.Code != http.StatusOK {
+		t.Fatalf("delete album: %d", w.Code)
+	}
+	c.galleryGet("/api/gallery", &g)
+	if len(g.Albums) != 1 || g.Albums[0].Name != "Tahoe winter" {
+		t.Errorf("albums = %+v", g.Albums)
+	}
+	// Albums never moved a file: hill.jpg is where it was put.
+	if names := c.names("/Photos"); !strings.Contains(names, "hill.jpg") {
+		t.Errorf("/Photos holds %q", names)
+	}
+
+	// The library survives the server forgetting what it read.
+	c.server.gallery.cached = nil
+	c.galleryGet("/api/gallery", &g)
+	if len(g.Albums) != 1 {
+		t.Errorf("after a cold read, albums = %+v", g.Albums)
+	}
+}
+
+func TestGalleryNeedsTheSession(t *testing.T) {
+	c := newTestClient(t)
+	c.setup("correct horse battery staple", 3)
+	c.cookies = nil
+	for _, path := range []string{"/api/gallery", "/api/gallery/timeline"} {
+		if w := c.do(http.MethodGet, path, nil, ""); w.Code != http.StatusUnauthorized {
+			t.Errorf("GET %s without a session: %d", path, w.Code)
+		}
+	}
+}
+
+func jsonBody(t *testing.T, v any) *bytes.Reader {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bytes.NewReader(raw)
+}
