@@ -18,6 +18,16 @@ It comes in two forms, and they are the same app:
 
 How it works inside is in [SAND Gallery design](../design/gallery.md).
 
+## Installing
+
+The page needs nothing: it is part of `sand serve` from this version on. Open
+`/gallery/` on your server.
+
+The Android app is built from `apps/gallery` — `make build-gallery`, with JDK 17
+and the Android SDK — or downloaded as the `sand-gallery-apk` artifact of the
+**SAND Gallery (Android app)** workflow run for a commit. It is not attached to
+releases yet. It needs Android 10 or later.
+
 ## Connecting
 
 Gallery needs what SAND Vault needs: the vault's address and its password.

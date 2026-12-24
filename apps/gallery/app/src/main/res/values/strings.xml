@@ -28,7 +28,6 @@
     <string name="backup_intro">New pictures are sent to the vault and filed by the year and month they were taken, under the upload folder chosen in Gallery\'s settings. Nothing is removed from the phone.</string>
     <string name="backup_enabled">Back up automatically</string>
     <string name="backup_wifi">Only on Wi-Fi</string>
-    <string name="backup_wifi_hint">Wait for a network that is not metered.</string>
     <string name="backup_charging">Only while charging</string>
     <string name="backup_videos">Include videos</string>
     <string name="backup_folders">Folders on this phone</string>
