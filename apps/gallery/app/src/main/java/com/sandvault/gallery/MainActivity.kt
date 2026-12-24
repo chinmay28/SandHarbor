@@ -22,6 +22,9 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.sandvault.gallery.core.ServerAddress
 import com.sandvault.gallery.core.VaultClient
 import com.sandvault.gallery.core.VaultException
@@ -233,6 +236,22 @@ class MainActivity : AppCompatActivity() {
         /** The backup screen, which is the phone's and not the vault's. */
         @JavascriptInterface
         fun openBackup() = runOnUiThread { startActivity(Intent(this@MainActivity, BackupActivity::class.java)) }
+
+        /**
+         * Hides the status and navigation bars while a picture has the whole
+         * screen, and brings them back. A swipe from an edge shows them for a
+         * moment, as in any full-screen app.
+         */
+        @JavascriptInterface
+        fun immersive(on: Boolean) = runOnUiThread {
+            val bars = WindowCompat.getInsetsController(window, web)
+            if (on) {
+                bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                bars.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                bars.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
 
         /** Whether backup is on, for the page's settings to say. */
         @JavascriptInterface
