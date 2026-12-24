@@ -103,6 +103,12 @@ var apps = []app{
 			webIcons("web/public/gallery"),
 			webIcons("internal/server/dist/gallery")...),
 	},
+	{
+		name:  "SAND Gallery for Android",
+		art:   galleryArt,
+		icons: launcherIcons("apps/gallery/app/src/main/res"),
+		texts: adaptiveIcon("apps/gallery/app/src/main/res", galleryArt),
+	},
 }
 
 func rounded(size int) func(brand.Art) (*image.NRGBA, error) {

@@ -824,3 +824,64 @@ func (r *statusRecorder) WriteHeader(status int) {
 	r.status = status
 	r.ResponseWriter.WriteHeader(status)
 }
+
+// galleryUploadCheck asks, before a backup sends anything, which of a
+// device's files the vault already holds.
+type galleryUploadCheck struct {
+	// TZ is the device's offset from UTC in minutes, as an upload gives it.
+	TZ    int `json:"tz"`
+	Files []struct {
+		Name string `json:"name"`
+		Size int64  `json:"size"`
+		// Mod is when it was taken, in milliseconds since the epoch.
+		Mod int64 `json:"mod"`
+	} `json:"files"`
+}
+
+// maxUploadCheck bounds one question: a phone asks in pages.
+const maxUploadCheck = 2000
+
+// handleGalleryUploadCheck answers, for each file a device means to back up,
+// whether the vault already holds it: a file of that name and that size at
+// the place an upload of it would be filed. It is what lets a backup start
+// again — after a reinstall, or on a second phone signed in to the same
+// library — without sending everything twice, and what it reads is the index,
+// so asking costs no cloud a request.
+func (s *Server) handleGalleryUploadCheck(w http.ResponseWriter, r *http.Request) {
+	var req galleryUploadCheck
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body", "BAD_REQUEST")
+		return
+	}
+	if len(req.Files) > maxUploadCheck {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("ask about at most %d files at a time", maxUploadCheck), "BAD_REQUEST")
+		return
+	}
+	ctx, cancel := contextWithTimeout(r, 2*time.Minute)
+	defer cancel()
+	v, _ := s.Vault()
+	scope := requestScope(r)
+	s.gallery.mu.Lock()
+	lib, _, err := s.loadLibrary(ctx, v, scope)
+	s.gallery.mu.Unlock()
+	if err != nil {
+		vaultErrorResponse(w, err)
+		return
+	}
+	if lib == nil {
+		writeError(w, http.StatusConflict, "the gallery has not been set up in this vault", "NOT_SET_UP")
+		return
+	}
+
+	zone := galleryZone(strconv.Itoa(req.TZ))
+	held := make([]bool, len(req.Files))
+	for i, f := range req.Files {
+		if f.Name == "" || f.Mod <= 0 {
+			continue
+		}
+		dir := gallery.UploadDir(lib.Settings.UploadRoot, time.UnixMilli(f.Mod), zone)
+		e, err := v.EntryByPath(scope, vault.JoinPath(dir, f.Name))
+		held[i] = err == nil && e != nil && e.Size == f.Size
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"held": held})
+}

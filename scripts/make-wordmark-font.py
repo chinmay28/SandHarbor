@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build the wordmark's script face: a handful of glyphs, as a woff2.
+"""Build the wordmark's script face: five glyphs, as a woff2.
 
-The wordmarks draw two words — *Vault* and *Gallery* — so shipping a whole script
+The wordmark draws exactly one word — *Vault* — so shipping a whole script
 family to draw it would be a few hundred kilobytes of glyphs nobody ever sees,
 in a file the build embeds directly into index.html. This cuts the face down to
 the letters that are actually drawn, which is the difference between two
@@ -25,6 +25,14 @@ the source declares a Reserved Font Name the derivative may not use it, and
 the original name is both allowed and more honest about whose drawing it is.
 Either way the copyright, designer and licence records are preserved, and the
 licence text travels beside the font in web/fonts/OFL.txt.
+
+SAND Gallery's wordmark is written in a second face, made the same way:
+
+    curl -O https://raw.githubusercontent.com/google/fonts/main/ofl/dancingscript/DancingScript%5Bwght%5D.ttf
+    python scripts/make-wordmark-font.py 'DancingScript[wght].ttf' --weight 600 \
+        --text Gallery --out gallery-script.woff2 --family 'Sand Gallery Script'
+
+Dancing Script reserves its name, hence --family.
 """
 import argparse
 import subprocess
@@ -37,9 +45,8 @@ from fontTools.varLib import instancer
 REPO = Path(__file__).resolve().parent.parent
 OUT = REPO / "web" / "fonts" / "wordmark-script.woff2"
 
-# The words the wordmarks write, one per app: SAND Vault and SAND Gallery.
-# Nothing else needs to be in the file.
-TEXT = "Vault" + "Gallery"
+# The word the wordmark writes. Nothing else needs to be in the file.
+TEXT = "Vault"
 
 
 def main() -> int:
@@ -49,11 +56,16 @@ def main() -> int:
                     help="pin a variable font's wght axis to this value")
     ap.add_argument("--family", default=None,
                     help="rename the face — required when the source reserves its name")
+    ap.add_argument("--text", default=TEXT,
+                    help="the word the face has to write (default: %(default)s)")
+    ap.add_argument("--out", default=OUT.name,
+                    help="the file to write in web/fonts (default: %(default)s)")
     args = ap.parse_args()
+    out = OUT.parent / args.out
 
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    pinned = OUT.with_suffix(".pinned.ttf")
-    subset = OUT.with_suffix(".subset.ttf")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    pinned = out.with_suffix(".pinned.ttf")
+    subset = out.with_suffix(".subset.ttf")
     source = Path(args.source)
 
     if args.weight is not None:
@@ -66,7 +78,7 @@ def main() -> int:
     subprocess.run(
         [
             "pyftsubset", str(source),
-            f"--text={TEXT}",
+            f"--text={args.text}",
             # Keep the name table: the records below are the attribution, and
             # the licence requires them to survive the subsetting.
             "--name-IDs=*",
@@ -91,15 +103,15 @@ def main() -> int:
                 record.string = args.family.replace(" ", "") + "-Regular"
 
     font.flavor = "woff2"
-    font.save(OUT)
+    font.save(out)
     family = font["name"].getDebugName(1)
     font.close()
 
     for scratch in (pinned, subset):
         scratch.unlink(missing_ok=True)
 
-    print(f"{OUT.relative_to(REPO)} — {OUT.stat().st_size} bytes, "
-          f"{TEXT!r} in {family!r}")
+    print(f"{out.relative_to(REPO)} — {out.stat().st_size} bytes, "
+          f"{args.text!r} in {family!r}")
     return 0
 
 

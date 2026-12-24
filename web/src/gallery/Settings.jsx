@@ -64,6 +64,10 @@ export default function Settings({ gallery, onSaved, onLock }) {
   const [saved, setSaved] = useState(false)
   const [busy, setBusy] = useState(false)
 
+  // Inside the Android app the page is handed a bridge to the phone's own
+  // screens; in a browser there is none, and this section is not drawn.
+  const phone = typeof window !== 'undefined' ? window.SandGalleryApp : null
+
   const dirty = large !== gallery.settings.large_thumbs || root !== gallery.settings.upload_root ||
     shown.join('\n') !== gallery.settings.folders.join('\n')
   const now = new Date()
@@ -131,6 +135,23 @@ export default function Settings({ gallery, onSaved, onLock }) {
         <Button primary onClick={save} disabled={busy || !dirty}>{busy ? 'Saving…' : 'Save changes'}</Button>
         {saved && !dirty && <span role="status" style={{ fontSize: '14px', color: COLORS.success }}>Saved</span>}
       </div>
+
+      {phone && (
+        <>
+          <h2 style={heading}>This phone</h2>
+          <div style={card}>
+            <p style={{ margin: 0, fontSize: '14px', lineHeight: 1.45, color: COLORS.textDim }}>
+              {phone.backupEnabled()
+                ? 'New pictures on this phone are backed up to the vault automatically.'
+                : 'Back this phone\'s camera roll and other folders up to the vault automatically, as pictures are taken.'}
+            </p>
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+              <Button onClick={() => phone.openBackup()}><Icon name="upload" size={18} />Backup settings</Button>
+              <Button onClick={() => phone.changeVault()}>Connect to another vault</Button>
+            </div>
+          </div>
+        </>
+      )}
 
       <h2 style={heading}>Vault</h2>
       <div style={card}>

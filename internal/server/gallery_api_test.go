@@ -3,9 +3,11 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"image/jpeg"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -423,5 +425,51 @@ func TestGalleryPageIsServedBesideTheVaults(t *testing.T) {
 	// The vault's own page is still the vault's.
 	if w := c.do(http.MethodGet, "/", nil, ""); !strings.Contains(w.Body.String(), "SAND Vault") {
 		t.Error("GET / is no longer the vault's page")
+	}
+}
+
+func TestGallerySaysWhichFilesABackupNeedNotSend(t *testing.T) {
+	c := newTestClient(t)
+	c.setup("correct horse battery staple", 3)
+	c.mkdir("/Photos")
+
+	taken := time.Date(2026, 12, 19, 23, 30, 0, 0, time.UTC)
+	ask := func(files ...map[string]any) (*httptest.ResponseRecorder, map[string]any) {
+		return c.json(http.MethodPost, "/api/gallery/uploads/check", map[string]any{"tz": 120, "files": files})
+	}
+	file := func(name string, size int, at time.Time) map[string]any {
+		return map[string]any{"name": name, "size": size, "mod": at.UnixMilli()}
+	}
+	if w, _ := ask(); w.Code != http.StatusConflict {
+		t.Fatalf("asking before the gallery is set up: %d", w.Code)
+	}
+	c.json(http.MethodPut, "/api/gallery/settings", map[string]any{"home": "/Photos"})
+	c.galleryUpload(120, map[string]time.Time{"PXL_1.jpg": taken})
+	size := len("picture PXL_1.jpg")
+
+	w, body := ask(
+		file("PXL_1.jpg", size, taken),                    // held
+		file("PXL_1.jpg", size+1, taken),                  // same name, another file
+		file("PXL_1.jpg", size, taken.AddDate(0, 0, -30)), // would be filed in another month
+		file("PXL_2.jpg", size, taken),                    // never sent
+		map[string]any{"name": "PXL_1.jpg", "size": size}, // no date: cannot be placed
+	)
+	if w.Code != http.StatusOK {
+		t.Fatalf("check: %d %s", w.Code, w.Body.String())
+	}
+	got := fmt.Sprint(body["held"])
+	if got != "[true false false false false]" {
+		t.Errorf("held = %s", got)
+	}
+	// In UTC the picture was taken on the 19th; at +02:00 it is the 20th,
+	// the same month. One a month boundary divides is asked about in the
+	// zone it was uploaded in.
+	edge := time.Date(2026, 11, 30, 23, 30, 0, 0, time.UTC)
+	c.galleryUpload(120, map[string]time.Time{"PXL_9.jpg": edge})
+	if _, body := ask(file("PXL_9.jpg", len("picture PXL_9.jpg"), edge)); fmt.Sprint(body["held"]) != "[true]" {
+		t.Errorf("a picture filed across a month boundary: held = %v", body["held"])
+	}
+	if names := c.names("/Photos/2026/12"); !strings.Contains(names, "PXL_9.jpg") {
+		t.Errorf("/Photos/2026/12 holds %q", names)
 	}
 }

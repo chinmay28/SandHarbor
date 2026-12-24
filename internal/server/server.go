@@ -1069,6 +1069,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	protected["GET /api/gallery/timeline/{month}"] = s.handleTimelineMonth
 	protected["GET /api/gallery/files/{id}"] = s.handleGalleryFile
 	protected["POST /api/gallery/uploads"] = s.handleGalleryUpload
+	protected["POST /api/gallery/uploads/check"] = s.handleGalleryUploadCheck
 	protected["GET /api/gallery/files/{id}/preview"] = s.handleGalleryPreview
 	protected["PUT /api/gallery/files/{id}/preview"] = s.handleGalleryPreviewSet
 	protected["DELETE /api/gallery/files/{id}"] = s.handleGalleryFileDelete

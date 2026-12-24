@@ -9,7 +9,7 @@ export function Wordmark({ size = 17 }) {
   return (
     <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '6px', whiteSpace: 'nowrap' }}>
       <span style={{ fontFamily: FONT.mono, fontSize: `${size}px`, fontWeight: 700, letterSpacing: '0.2em' }}>SAND</span>
-      <span style={{ fontFamily: FONT.script, fontSize: `${Math.round(size * 1.5)}px`, color: COLORS.accentBright, lineHeight: 1 }}>Gallery</span>
+      <span style={{ fontFamily: "'Sand Gallery Script', 'Snell Roundhand', 'Apple Chancery', cursive", fontSize: `${Math.round(size * 1.45)}px`, color: COLORS.accentBright, lineHeight: 1 }}>Gallery</span>
     </span>
   )
 }

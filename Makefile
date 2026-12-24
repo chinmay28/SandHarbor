@@ -1,4 +1,4 @@
-.PHONY: build build-web build-go build-grind build-android test-android icons icons-check version release test test-cover test-e2e test-e2e-slow test-all clean
+.PHONY: build build-web build-go build-grind build-android test-android build-gallery test-gallery icons icons-check version release test test-cover test-e2e test-e2e-slow test-all clean
 
 # Build everything: frontend + Go binary
 build: build-web build-go
@@ -67,6 +67,17 @@ build-android:
 # The phone app's logic, as plain JVM tests: no Android SDK needed.
 test-android:
 	cd apps/android && ./gradlew -PcoreOnly :core:test
+
+# The SAND Gallery phone app (apps/gallery): the vault's /gallery/ page and a
+# backup of the phone's pictures. Needs JDK 17 and the Android SDK.
+build-gallery:
+	cd apps/gallery && ./gradlew assembleRelease \
+		-PsandVersionName=$(VERSION_STR) -PsandVersionCode=$(PATCH)
+
+# Its logic — what is backed up, when, and how it is sent — as plain JVM
+# tests: no Android SDK needed.
+test-gallery:
+	cd apps/gallery && ./gradlew -PcoreOnly :core:test
 
 # Print the version this tree would build as
 version:

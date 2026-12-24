@@ -1,0 +1,66 @@
+name: SAND Gallery (Android app)
+
+# Builds the Gallery phone app and runs its tests whenever it, or the server's
+# side of the gallery, changes — the app's whole contract with the server is
+# /api/vault and /api/gallery, so a change to either is a change worth building
+# the app against. The APK is kept as an artifact to sideload.
+
+on:
+  pull_request:
+    paths:
+      - "apps/gallery/**"
+      - "apps/sand-version.gradle.kts"
+      - "internal/gallery/**"
+      - "internal/server/handlers_gallery.go"
+      - ".github/workflows/gallery.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/gallery/**"
+      - "apps/sand-version.gradle.kts"
+      - "internal/gallery/**"
+      - "internal/server/handlers_gallery.go"
+      - ".github/workflows/gallery.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test the APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/gallery
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The APK is versioned vYEAR.MONTH.PATCH with PATCH the commit
+          # count (apps/sand-version.gradle.kts); a shallow checkout has no
+          # real count and builds as patch 0.
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # What is backed up, when, and how it is sent: plain Kotlin.
+      - name: Unit tests
+        run: ./gradlew --no-daemon :core:test
+
+      # The runner image ships the Android SDK; ANDROID_HOME points at it.
+      - name: Lint
+        run: ./gradlew --no-daemon :app:lintDebug
+
+      - name: Build
+        run: ./gradlew --no-daemon :app:assembleRelease
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sand-gallery-apk
+          path: apps/gallery/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error

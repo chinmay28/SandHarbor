@@ -33,9 +33,9 @@ export const FONT = {
      Drop a copy in web/fonts and the build embeds it; a machine with the
      desktop font installed finds it by name either way.
 
-     Otherwise the face in the repository: Caveat, cut down to the letters of
-     "Vault" and "Gallery" and pinned to one weight — five kilobytes, embedded
-     in the page by the build. It is what everyone sees, and it is the same everywhere.
+     Otherwise the face in the repository: Caveat, cut down to the five letters
+     of "Vault" and pinned to one weight — three kilobytes, embedded in the page
+     by the build. It is what everyone sees, and it is the same everywhere.
 
      And behind both, faces that ship with an operating system, so the mark is
      still written even if the woff2 will not decode. Nothing is ever fetched,

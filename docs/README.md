@@ -2,7 +2,8 @@
 
 Sand Harbor is a self-hosted home for files and media built on **SAND Vault**,
 an encrypted, erasure-coded store spread across cloud accounts. **SAND TV**
-plays its films on a Fire TV. Start with the [project README](../README.md) for
+plays its films on a Fire TV, and **SAND Gallery** shows its pictures as a
+timeline. Start with the [project README](../README.md) for
 the overview and quick start. This page indexes everything else.
 
 ## User guide
@@ -20,6 +21,7 @@ Task-oriented: how to do something, and what to expect.
 | [Films](guide/films.md) | Film details and folder pictures |
 | [Streaming](guide/streaming.md) | VLC, TVs, and mounting the vault as a drive over WebDAV |
 | [SAND TV](guide/sand-tv.md) | Installing, pairing and using the Fire TV app |
+| [SAND Gallery](guide/gallery.md) | The vault's pictures as a timeline with albums; backing up a phone |
 | [Android app](guide/android.md) | The phone app: a client for a server elsewhere, or the whole vault on the phone |
 | [Maintenance](guide/maintenance.md) | Self-maintaining folders, stray and lost parts, old versions, leftovers |
 | [Vault management](guide/vault-management.md) | Changing the password, sub vaults, several machines |
@@ -52,6 +54,7 @@ How it works inside, and why.
 | [Providers](design/providers.md) | The backend interface, sign-in, quotas, health |
 | [Server](design/server.md) | Partial success, errors, WebDAV, stream tickets, standalone mode |
 | [SAND TV](design/sand-tv.md) | Pairing codes, discovery, the player |
+| [SAND Gallery](design/gallery.md) | The library document, the timeline, uploads, previews, the phone backup |
 | [Android app](design/android.md) | The web view and its bridge, the server on the phone, navigation and trust |
 | [Recovery kit](design/recovery-kit.md) | The offline kit that rebuilds a vault |
 | [Paced password change](design/paced-rekey.md) | Re-keying a large vault without stopping it |
