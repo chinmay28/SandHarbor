@@ -48,9 +48,14 @@ the file's own — when it was taken, as recorded when it was stored — not whe
 it was uploaded, so a folder of scans from 2009 sits in 2009. The years down
 the right-hand side jump to a year.
 
-Tap a picture to open it; swipe or use the arrow keys to move through the rest.
-The viewer shows **which albums it is in** and **where the file lives in the
-vault**, and offers Save (the original file) and Delete.
+Tap a picture to open it. It fills the screen and nothing else is drawn; swipe
+or use the arrow keys to move through the rest, and Back closes it.
+
+- **Pinch** to go closer (Ctrl-scroll on a desktop), drag to move about, and
+  **double tap** to go closer and back.
+- **Tap once** for everything else: the date, **which albums it is in**,
+  **where the file lives in the vault**, and Add to album, Save (the original
+  file) and Delete. Tap again to put them away.
 
 Press and hold a picture, or use the circle at its corner, to select; with a
 selection the bar at the top offers **Add to album** and **Delete**. Delete

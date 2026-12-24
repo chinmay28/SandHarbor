@@ -338,7 +338,14 @@ export default function App() {
             const index = v.index + by
             return index < 0 || index >= v.items.length ? v : { ...v, index }
           })}
-          onAddToAlbum={setAdding} onOpenAlbum={(id) => { setViewer(null); go(`/albums/${id}`) }}
+          onAddToAlbum={setAdding}
+          onOpenAlbum={(id) => {
+            // The viewer's step in the history becomes the album's, so Back
+            // from the album returns to where the picture was opened from.
+            window.history.replaceState(null, '', `#/albums/${id}`)
+            window.dispatchEvent(new HashChangeEvent('hashchange'))
+            setViewer(null)
+          }}
           onDelete={(item) => removeFiles([item])} />
       )}
       {adding && (
