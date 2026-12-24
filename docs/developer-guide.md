@@ -31,8 +31,8 @@ All targets are in the [`Makefile`](../Makefile).
 | `make build-web` | `cd web && npm ci && npm run build`. Vite writes into `internal/server/dist/` |
 | `make build-go` | `CGO_ENABLED=0 go build -trimpath` of `./cmd/sand`, with `-ldflags "-s -w -X …/internal/version.Patch=… -X …/internal/version.Date=…"`. Output is `sand`, or `sand.exe` on Windows |
 | `make version` | Prints the version this tree would build as (`node scripts/version.mjs`) |
-| `make icons` | Redraws every app icon from the artwork in `brand/icon.png` |
-| `make icons-check` | Fails if a committed icon no longer matches `brand/icon.png` |
+| `make icons` | Redraws every icon from the artwork in `brand/` |
+| `make icons-check` | Fails if a committed icon no longer matches its artwork in `brand/` |
 | `make release` | `build-web`, then `scripts/build-release.sh` (all five platforms into `dist/`) |
 | `make clean` | Removes `sand`, `sand.exe`, coverage files, `web/node_modules`, `web/dist`. Leaves `internal/server/dist` alone on purpose (see below) |
 | `make dev` | `build-go`, then `./sand serve --port 8123` |
@@ -89,13 +89,14 @@ A change under `web/src` should be committed together with the rebuilt
 
 ### Icons and fonts
 
-Every SAND Harbor app wears one icon, the artwork in `brand/icon.png` (see
-[`brand/README.md`](../brand/README.md)). `cmd/sand-icons` (on
-`internal/brand`, standard library only) derives everything else from it: the
+The artwork is in `brand/` (see [`brand/README.md`](../brand/README.md)):
+`icon.png` for the project itself, and `vault.png`, `gallery.png` and `tv.png`
+for the apps. `cmd/sand-icons` (on `internal/brand`, standard library only)
+derives everything else from them: the README's `brand/icon-512.png`, the
 web app's PNGs (`icon-192.png`, which is also the favicon and header mark,
 `icon-512.png`, `apple-touch-icon.png`, `icon-maskable-512.png`), the TV
 page's `icon.png`, and the Android and Fire TV launcher and adaptive icons and
-banner. Replace the artwork, run `make icons`, and commit what changes. Never
+banner. Replace an artwork, run `make icons`, and commit what changes. Never
 edit an output by hand. `make icons-check` verifies them, and so does
 `go test ./cmd/sand-icons`.
 
@@ -267,12 +268,12 @@ and [guide/deployment.md](guide/deployment.md).
 
 ```
 SandHarbor/
-├── brand/                    icon.png, the one icon every app wears, and how it is used
+├── brand/                    the artwork: icon.png for the project, one image per app
 ├── cmd/
 │   ├── sand/                 the `sand` CLI and server entry point (cobra): serve, vault,
 │   │                         sub, remote, ls/find/put/get/rm/mkdir/mv/relocate/check,
 │   │                         replicate, snapshot, checksums, automation, git, archive/restore …
-│   └── sand-icons/           `make icons`: every app icon, derived from brand/icon.png
+│   └── sand-icons/           `make icons`: every icon, derived from the artwork in brand/
 ├── internal/
 │   ├── archive/              the per-file pipeline: compress → erasure-code → seal into
 │   │                         .sand parts and back; whole-file and chunked formats, k-of-n schemes
@@ -313,7 +314,7 @@ SandHarbor/
 │   │   │                     theme.js, oauth.js, version.js, …
 │   │   └── components/       one file per screen or dialog: LockScreen, FileBrowser,
 │   │                         AccountsPanel, ConnectCloud, PreviewModal, FilmDetails, ui.jsx …
-│   ├── public/               the icon PNGs (from brand/icon.png), manifest.json, developer badge
+│   ├── public/               the icon PNGs (from brand/vault.png), manifest.json, developer badge
 │   ├── fonts/                the wordmark's script face and its licence
 │   ├── build-version.js      feeds scripts/version.mjs into the bundle
 │   └── vite.config.js        build into internal/server/dist; dev proxy for /api
@@ -404,6 +405,6 @@ Read [`CONTRIBUTING.md`](../CONTRIBUTING.md). In short:
   An amend or rebase keeps the sign-off only if it also signs off, so check
   `git log -1 --format=%B` afterwards.
 - Before opening a PR: `make build`, `make test`, `make test-e2e` (CI runs
-  none of these), and `make icons-check` if you touched `brand/icon.png`.
+  none of these), and `make icons-check` if you touched an artwork in `brand/`.
 - Changes to cryptography, key handling, shard placement or the vault format
   are read closely, and §5 of the CLA applies to them.

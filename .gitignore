@@ -24,6 +24,7 @@ web/fonts/*.woff2
 web/fonts/*.otf
 web/fonts/*.ttf
 !web/fonts/wordmark-script.woff2
+!web/fonts/gallery-script.woff2
 
 # IDE
 .idea/

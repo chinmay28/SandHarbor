@@ -31,7 +31,7 @@ func TestCommittedIconsMatchTheArtwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range stale {
-		t.Errorf("%s does not match %s — run: make icons", f, artPath)
+		t.Errorf("%s does not match its artwork — run: make icons", f)
 	}
 }
 
@@ -67,6 +67,48 @@ func TestEveryOutputHasOneOwnerAndTheRightSize(t *testing.T) {
 				t.Errorf("%s is %dx%d, want %d", f.path, cfg.Width, cfg.Height, want)
 			}
 		}
+	}
+}
+
+// TestEveryImageInBrandIsAccountedFor fails when a PNG sits in brand/ that no
+// app wears and nothing derives: an artwork added without an entry in apps, or
+// a leftover from one that was retired.
+func TestEveryImageInBrandIsAccountedFor(t *testing.T) {
+	files, err := planned()
+	if err != nil {
+		t.Fatal(err)
+	}
+	known := map[string]bool{}
+	for _, a := range apps {
+		known[a.art.path] = true
+	}
+	for _, f := range files {
+		known[f.path] = true
+	}
+	found, err := filepath.Glob(filepath.Join(repoRoot, "brand", "*.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) == 0 {
+		t.Fatal("no artwork found in brand/")
+	}
+	for _, p := range found {
+		if rel := "brand/" + filepath.Base(p); !known[rel] {
+			t.Errorf("%s is neither an app's artwork nor a derived icon", rel)
+		}
+	}
+}
+
+// TestAnAppWithNoOutputsStillHasItsArtworkRead: an artwork that will not
+// load fails the plan even before any icon is derived from it.
+func TestAnAppWithNoOutputsStillHasItsArtworkRead(t *testing.T) {
+	_, err := plan(repoRoot, []app{{name: "ghost", art: artwork{"brand/no-such.png", "#000000"}}})
+	if err == nil || !strings.Contains(err.Error(), "ghost") {
+		t.Errorf("plan = %v, want an error naming the app", err)
+	}
+	out, err := plan(repoRoot, []app{{name: "an app to come", art: galleryArt}})
+	if err != nil || len(out) != 0 {
+		t.Errorf("plan = %d outputs, %v; want none and no error", len(out), err)
 	}
 }
 

@@ -1,10 +1,10 @@
-// Command sand-icons derives every SAND Harbor app icon from the one piece of
-// artwork in brand/icon.png.
+// Command sand-icons derives every SAND Harbor icon from the artwork in
+// brand/: one image for the project, and one for each app.
 //
 // Each platform wants the icon in its own sizes and shapes — rounded or full
 // bleed, square or a wide banner, PNGs for home screens and launcher mipmaps
 // for Android — and this writes all of them. The outputs are committed;
-// replace the artwork, run `make icons`, commit what falls out, and never
+// replace an artwork, run `make icons`, commit what falls out, and never
 // edit an output by hand.
 //
 // Usage:
@@ -58,7 +58,7 @@ func run(root string, check bool) error {
 		if len(stale) > 0 {
 			return fmt.Errorf("%d icon file(s) out of date — run: make icons", len(stale))
 		}
-		fmt.Println("icons match", artPath)
+		fmt.Println("icons match the artwork in brand/")
 		return nil
 	}
 
@@ -84,32 +84,44 @@ type output struct {
 	png bool
 }
 
-// loadArt reads the artwork and prepares it for drawing.
-func loadArt(root string) (brand.Art, error) {
-	f, err := os.Open(filepath.Join(root, artPath))
+// loadArt reads one artwork and prepares it for drawing.
+func loadArt(root string, a artwork) (brand.Art, error) {
+	f, err := os.Open(filepath.Join(root, a.path))
 	if err != nil {
 		return brand.Art{}, err
 	}
 	defer f.Close()
 	img, err := png.Decode(f)
 	if err != nil {
-		return brand.Art{}, fmt.Errorf("%s: %w", artPath, err)
+		return brand.Art{}, fmt.Errorf("%s: %w", a.path, err)
 	}
-	plate, err := parseHex(plateColour)
+	plate, err := parseHex(a.plate)
 	if err != nil {
-		return brand.Art{}, err
+		return brand.Art{}, fmt.Errorf("%s: %w", a.path, err)
 	}
-	return brand.NewArt(img, plate, plateRadius)
+	art, err := brand.NewArt(img, plate, plateRadius)
+	if err != nil {
+		return brand.Art{}, fmt.Errorf("%s: %w", a.path, err)
+	}
+	return art, nil
 }
 
-// plan renders every output for apps without writing anything.
+// plan renders every output for apps without writing anything. Each artwork
+// is read once, however many apps wear it, and an app with no outputs yet
+// still has its artwork read, so a bad image is caught before anything
+// depends on it.
 func plan(root string, apps []app) ([]output, error) {
-	art, err := loadArt(root)
-	if err != nil {
-		return nil, err
-	}
+	arts := map[artwork]brand.Art{}
 	var out []output
 	for _, a := range apps {
+		art, ok := arts[a.art]
+		if !ok {
+			var err error
+			if art, err = loadArt(root, a.art); err != nil {
+				return nil, fmt.Errorf("%s: %w", a.name, err)
+			}
+			arts[a.art] = art
+		}
 		for _, ic := range a.icons {
 			img, err := ic.draw(art)
 			if err != nil {

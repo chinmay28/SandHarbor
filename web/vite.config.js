@@ -34,6 +34,12 @@ const WORDMARK_FACES = [
   ['Nefelibata Script', 'nefelibata-script'],
   ['Caveat', 'wordmark-script'],
 ]
+/* SAND Gallery's page writes its own word in its own hand: a subset of
+ * Dancing Script, renamed because that face reserves its name. Each page is
+ * given only the faces it draws. */
+const GALLERY_FACES = [
+  ['Sand Gallery Script', 'gallery-script'],
+]
 const FORMATS = [
   ['woff2', 'font/woff2'],
   ['woff', 'font/woff'],
@@ -44,11 +50,12 @@ function wordmarkFont() {
 
   return {
     name: 'sand-wordmark-font',
-    transformIndexHtml() {
+    transformIndexHtml(html, ctx) {
       const rules = []
       const found = []
+      const gallery = (ctx?.path || '').includes('/gallery/')
 
-      for (const [family, stem] of WORDMARK_FACES) {
+      for (const [family, stem] of gallery ? GALLERY_FACES : WORDMARK_FACES) {
         for (const [format, mime] of FORMATS) {
           const file = path.resolve(here, 'fonts', `${stem}.${format}`)
           if (!fs.existsSync(file)) continue
@@ -67,8 +74,8 @@ function wordmarkFont() {
         }
       }
 
-      if (!announced) {
-        announced = true
+      if (!announced || gallery) {
+        announced = announced || !gallery
         console.log(found.length
           ? `wordmark: embedding ${found.join(', ')}`
           : 'wordmark: no font at web/fonts — falling back to the system script face')
@@ -87,6 +94,14 @@ export default defineConfig({
   build: {
     outDir: '../internal/server/dist',
     emptyOutDir: true,
+    // Two pages from one build: SAND Vault at /, SAND Gallery at /gallery/.
+    // They share the theme, the thumbnail maker and the HEIC decoder.
+    rollupOptions: {
+      input: {
+        main: path.resolve(here, 'index.html'),
+        gallery: path.resolve(here, 'gallery/index.html'),
+      },
+    },
   },
   server: {
     proxy: {

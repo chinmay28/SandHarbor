@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SAND Gallery</string>
+
+    <!-- First run -->
+    <string name="setup_title">Connect to your vault</string>
+    <string name="setup_intro">Gallery shows the pictures already in a SAND Vault, and backs this phone\'s pictures up to it. It does not move or rename anything in the vault.</string>
+    <string name="setup_address_label">Vault address</string>
+    <string name="setup_address_hint">192.168.1.20 or https://vault.example.com</string>
+    <string name="setup_password_label">Vault password</string>
+    <string name="setup_connect">Connect</string>
+    <string name="setup_connecting">Connecting…</string>
+    <string name="setup_bad_address">That is not an address. Try 192.168.1.20, or https://vault.example.com.</string>
+    <string name="setup_wrong_password">That is not the vault\'s password.</string>
+    <string name="setup_no_vault">There is a SAND server at %1$s, but no vault has been created on it yet. Create one in SAND Vault first.</string>
+    <string name="setup_unreachable">Cannot reach %1$s: %2$s</string>
+
+    <!-- Main screen -->
+    <string name="connecting">Connecting to %1$s…</string>
+    <string name="cannot_reach">Cannot reach %1$s</string>
+    <string name="password_changed">The vault no longer opens with the password this phone has. Connect again.</string>
+    <string name="retry">Retry</string>
+    <string name="change_server">Change vault</string>
+    <string name="saving">Saving %1$s to Downloads</string>
+
+    <!-- Backup -->
+    <string name="backup_title">Back up this phone</string>
+    <string name="backup_intro">New pictures are sent to the vault and filed by the year and month they were taken, under the upload folder chosen in Gallery\'s settings. Nothing is removed from the phone.</string>
+    <string name="backup_enabled">Back up automatically</string>
+    <string name="backup_wifi">Only on Wi-Fi</string>
+    <string name="backup_charging">Only while charging</string>
+    <string name="backup_videos">Include videos</string>
+    <string name="backup_folders">Folders on this phone</string>
+    <string name="backup_folders_hint">With none ticked, only the camera\'s pictures are backed up.</string>
+    <string name="backup_folder_count">%1$s · %2$d</string>
+    <string name="backup_no_folders">No pictures were found on this phone.</string>
+    <string name="backup_now">Back up now</string>
+    <string name="backup_need_permission">Gallery needs to see this phone\'s photos and videos to back them up.</string>
+    <string name="backup_grant">Allow access</string>
+    <string name="backup_status_off">Backup is off.</string>
+    <string name="backup_status_idle">%1$d backed up · %2$d waiting</string>
+    <string name="backup_status_done">%1$d backed up · all up to date</string>
+    <string name="backup_status_running">Backing up %1$d of %2$d · %3$s</string>
+    <string name="backup_status_error">Last run: %1$s</string>
+    <string name="backup_channel">Backup</string>
+    <string name="backup_notification">Backing up %1$d of %2$d</string>
+</resources>

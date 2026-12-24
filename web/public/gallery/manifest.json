@@ -1,0 +1,16 @@
+{
+  "id": "/gallery/",
+  "name": "SAND Gallery",
+  "short_name": "Gallery",
+  "description": "The pictures in a SAND Vault as a timeline, with albums. Nothing is moved: every picture stays in the folder it was stored in.",
+  "start_url": "/gallery/",
+  "scope": "/gallery/",
+  "display": "standalone",
+  "background_color": "#0a0e17",
+  "theme_color": "#0a0e17",
+  "icons": [
+    { "src": "/gallery/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/gallery/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/gallery/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

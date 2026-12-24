@@ -4,7 +4,7 @@
 
 ## Why sand
 
-<img src="web/public/icon-512.png" align="right" width="200" alt="The Sand Harbor icon: a sandcastle of amber and teal bricks with a flag on top, on a sandy beach beside the water">
+<img src="brand/icon-512.png" align="right" width="200" alt="The Sand Harbor icon: a sandcastle of amber and teal bricks with a flag on top, on a sandy beach beside the water">
 
 A grain of sand is small and means nothing on its own. Yet sand, refined into
 silicon, is what every chip, every phone and every computer is made of: billions
@@ -32,7 +32,8 @@ apps around one encrypted store.
 | **SAND Vault** | The vault. It compresses every file, erasure-codes it into *n* parts, encrypts them, and puts each part on a **different** cloud account. Any *m* parts rebuild the file; fewer are noise. Ships as the `sand` binary: CLI, web UI, HTTP API and WebDAV share. | Available |
 | **SAND Vault for Android** | The vault on a phone: a client for a server on another machine, or the whole vault running on the phone itself, switchable in settings. See [the guide](docs/guide/android.md). | Available |
 | **SAND TV** | A Fire TV app that plays a vault folder of films, unlocked on the TV with a four-character code. | Available |
-| SAND Gallery, SAND Pod | Pictures and music, on the same vault. | Ideas |
+| **SAND Gallery** | The vault's pictures as a timeline by date, with albums, at `/gallery/` and as an Android app that backs up the phone's camera roll. Folders stay as they are. See [the guide](docs/guide/gallery.md). | New |
+| SAND Pod | Music, on the same vault. | Idea |
 
 The key that turns the grains back into files never leaves your machine. You
 choose how many grains a file becomes (*n*) and how many bring it back (*m*):
@@ -121,11 +122,13 @@ internal/
   server/          HTTP API, sessions and the embedded web UI (server/dist)
   davfs/           WebDAV view of an unlocked vault
   tvaccess/ tvdiscover/   SAND TV pairing codes and LAN discovery
+  gallery/         SAND Gallery: timeline, albums and upload paths, with no I/O
   hostenv/         DNS and time zone for a host without them (the Android app)
   snapshot/ checksums/ filecheck/ movie/ thumb/ git/ sftp/ assistant/ tuning/ version/
 web/               React web UI (built into internal/server/dist)
 apps/android/      SAND Vault for Android: thin client or full stack (Kotlin/Gradle)
 apps/firetv/       SAND TV, the Fire TV app (Kotlin/Gradle)
+apps/gallery/      SAND Gallery for Android: the /gallery/ page and phone backup (Kotlin/Gradle)
 scripts/           installer, release build, deploy helpers, nginx template
 tests/             end-to-end tests (pytest: CLI, API, browser)
 docs/              everything else, starting at docs/README.md

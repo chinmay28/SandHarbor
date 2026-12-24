@@ -1,4 +1,4 @@
-.PHONY: build build-web build-go build-grind build-android test-android icons icons-check version release test test-cover test-e2e test-e2e-slow test-all clean
+.PHONY: build build-web build-go build-grind build-android test-android build-gallery test-gallery icons icons-check version release test test-cover test-e2e test-e2e-slow test-all clean
 
 # Build everything: frontend + Go binary
 build: build-web build-go
@@ -7,14 +7,15 @@ build: build-web build-go
 build-web:
 	cd web && npm ci && npm run build
 
-# Redraw every app icon (home-screen PNGs, the TV page icon, Android launcher
-# icons and banners) from the one artwork, brand/icon.png. The outputs are committed,
-# so run this whenever the artwork changes and commit the result. See
+# Redraw every icon (home-screen PNGs, the TV page icon, Android launcher
+# icons and banners) from the artwork in brand/: one image for the project and
+# one for each app. The outputs are committed, so run this whenever an artwork
+# changes and commit the result. See
 # brand/README.md.
 icons:
 	go run ./cmd/sand-icons
 
-# Fail if a committed icon no longer matches brand/icon.png. `go
+# Fail if a committed icon no longer matches its artwork in brand/. `go
 # test ./cmd/sand-icons` runs the same check.
 icons-check:
 	go run ./cmd/sand-icons -check
@@ -66,6 +67,17 @@ build-android:
 # The phone app's logic, as plain JVM tests: no Android SDK needed.
 test-android:
 	cd apps/android && ./gradlew -PcoreOnly :core:test
+
+# The SAND Gallery phone app (apps/gallery): the vault's /gallery/ page and a
+# backup of the phone's pictures. Needs JDK 17 and the Android SDK.
+build-gallery:
+	cd apps/gallery && ./gradlew assembleRelease \
+		-PsandVersionName=$(VERSION_STR) -PsandVersionCode=$(PATCH)
+
+# Its logic — what is backed up, when, and how it is sent — as plain JVM
+# tests: no Android SDK needed.
+test-gallery:
+	cd apps/gallery && ./gradlew -PcoreOnly :core:test
 
 # Print the version this tree would build as
 version:

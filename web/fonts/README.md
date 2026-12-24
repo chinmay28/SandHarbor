@@ -77,3 +77,21 @@ wordmark: no font at web/fonts — falling back to the system script face
 The last line is not a failure. Behind both faces the stack in
 `web/src/theme.js` still names the handwriting face each platform ships, so the
 mark is written either way.
+
+## SAND Gallery's face
+
+`gallery-script.woff2` — six glyphs, `G a l e r y`, embedded only in the page at
+`/gallery/`. It is a subset of
+[**Dancing Script**](https://fonts.google.com/specimen/Dancing+Script) by
+Impallari Type, pinned to **weight 600**, under the SIL Open Font License 1.1;
+its licence is `OFL-DancingScript.txt` beside it.
+
+Dancing Script *does* reserve its name, so the subset — a Modified Version — is
+renamed **Sand Gallery Script**, which is the family `web/src/gallery/ui.jsx`
+asks for. The copyright, designer and licence records are kept.
+
+```bash
+curl -O https://raw.githubusercontent.com/google/fonts/main/ofl/dancingscript/DancingScript%5Bwght%5D.ttf
+python scripts/make-wordmark-font.py 'DancingScript[wght].ttf' --weight 600 \
+    --text Gallery --out gallery-script.woff2 --family 'Sand Gallery Script'
+```

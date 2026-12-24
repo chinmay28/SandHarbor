@@ -209,6 +209,10 @@ type Server struct {
 	// jobs above, locking the vault does not end it — it waits for the next
 	// unlock. See thumb_make_run.go.
 	thumbMakes *thumbMakeWatch
+
+	// gallery is SAND Gallery's library document: one writer at a time, and
+	// the last copy read. See handlers_gallery.go.
+	gallery galleryState
 	// dateFiles is the run filing a folder by date: hundreds of index writes
 	// for a large one, which must not need a dialog held open for all of
 	// them. See date_file_run.go.
@@ -1058,6 +1062,22 @@ func (s *Server) Handler() (http.Handler, error) {
 		"GET /api/remote/{id}/export":          s.handleRemoteExportProgress,
 		"DELETE /api/remote/{id}/export/{run}": s.handleRemoteExportStop,
 	}
+	// SAND Gallery: the vault read as a photo library. See handlers_gallery.go.
+	protected["GET /api/gallery"] = s.handleGallery
+	protected["PUT /api/gallery/settings"] = s.handleGallerySettings
+	protected["GET /api/gallery/timeline"] = s.handleTimeline
+	protected["GET /api/gallery/timeline/{month}"] = s.handleTimelineMonth
+	protected["GET /api/gallery/files/{id}"] = s.handleGalleryFile
+	protected["POST /api/gallery/uploads"] = s.handleGalleryUpload
+	protected["POST /api/gallery/uploads/check"] = s.handleGalleryUploadCheck
+	protected["GET /api/gallery/files/{id}/preview"] = s.handleGalleryPreview
+	protected["PUT /api/gallery/files/{id}/preview"] = s.handleGalleryPreviewSet
+	protected["DELETE /api/gallery/files/{id}"] = s.handleGalleryFileDelete
+	protected["POST /api/gallery/albums"] = s.handleAlbumCreate
+	protected["PATCH /api/gallery/albums/{id}"] = s.handleAlbumUpdate
+	protected["DELETE /api/gallery/albums/{id}"] = s.handleAlbumDelete
+	protected["GET /api/gallery/albums/{id}/items"] = s.handleAlbumItems
+	protected["POST /api/gallery/albums/{id}/items"] = s.handleAlbumItemsChange
 	// Minting the codes is the owner's, behind the session like the rest.
 	protected["GET /api/tv/codes"] = s.handleTVCodes
 	protected["POST /api/tv/codes"] = s.handleTVCodeCreate
@@ -1090,9 +1110,18 @@ func (s *Server) Handler() (http.Handler, error) {
 			writeError(w, http.StatusNotFound, "no such endpoint", "NOT_FOUND")
 			return
 		}
-		// SPA routing: anything without a file extension renders the app.
+		// SPA routing: anything without a file extension renders the app —
+		// SAND Gallery's under /gallery, the vault's own everywhere else.
 		if r.URL.Path != "/" && !strings.Contains(filepath.Base(r.URL.Path), ".") {
-			r.URL.Path = "/"
+			if r.URL.Path == "/gallery" {
+				http.Redirect(w, r, "/gallery/", http.StatusMovedPermanently)
+				return
+			}
+			if strings.HasPrefix(r.URL.Path, "/gallery/") {
+				r.URL.Path = "/gallery/"
+			} else {
+				r.URL.Path = "/"
+			}
 		}
 		setAssetCaching(w, r.URL.Path, etags)
 		fileServer.ServeHTTP(w, r)

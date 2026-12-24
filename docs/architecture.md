@@ -237,8 +237,8 @@ locked.
   TV's time-limited token for one folder.
 - **File sync.** SAND Vault is a store, not a sync engine. Several machines share
   one index, but nothing keeps a folder on disk in step with a vault folder.
-- **SAND Gallery and SAND Pod** are possible future Sand Harbor components; neither
-  exists yet.
+- **SAND Pod** is a possible future Sand Harbor component; it does not exist
+  yet.
 
 ## Design pages
 
