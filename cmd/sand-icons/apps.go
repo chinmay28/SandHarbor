@@ -8,14 +8,28 @@ import (
 	"github.com/chinmay28/SandHarbor/internal/brand"
 )
 
-// The artwork every SAND Harbor app wears, and what is known about it. The
-// plate colour and corner radius are measured off brand/icon.png; if the
-// artwork is ever redrawn, measure them again (brand/README.md says how).
-const (
-	artPath     = "brand/icon.png"
-	plateColour = "#030b26"
-	plateRadius = 0.223 // of the width
+// artwork is one master image and what is known about its plate: the flat
+// colour behind the scene. The colour is measured off the image (the median
+// of the plate's pixels); if an artwork is redrawn, measure it again
+// (brand/README.md says how).
+type artwork struct {
+	path  string
+	plate string // #rrggbb
+}
+
+// The artworks. Sand Harbor itself, the project, keeps the plain sandcastle;
+// each app wears the same castle with its own purpose built into it: a vault
+// door, a stack of pictures, a television.
+var (
+	harborArt  = artwork{"brand/icon.png", "#030b26"}
+	vaultArt   = artwork{"brand/vault.png", "#000821"}
+	galleryArt = artwork{"brand/gallery.png", "#010a20"}
+	tvArt      = artwork{"brand/tv.png", "#000b24"}
 )
+
+// plateRadius is the plate's corner radius as a fraction of the width. Every
+// artwork is drawn on the same plate shape, so they share it.
+const plateRadius = 0.223
 
 // icon is one derived PNG.
 type icon struct {
@@ -29,19 +43,26 @@ type text struct {
 	data func(brand.Art) []byte
 }
 
-// app is one SAND Harbor app and the files it carries the icon in. Every app
-// uses the same artwork; what differs is the shapes and sizes its platform
-// wants. Adding an app is one more entry here, usually made of the helpers
-// below.
+// app is one SAND Harbor app, the artwork it wears and the files it carries
+// that icon in: the shapes and sizes its platform wants. Adding an app is one
+// more entry here, usually made of the helpers below.
 type app struct {
 	name  string
+	art   artwork
 	icons []icon
 	texts []text
 }
 
 var apps = []app{
 	{
+		// The project's own image, as the README shows it.
+		name:  "Sand Harbor, the project",
+		art:   harborArt,
+		icons: []icon{{"brand/icon-512.png", rounded(512)}},
+	},
+	{
 		name: "SAND Vault, web",
+		art:  vaultArt,
 		icons: append(
 			webIcons("web/public"),
 			// The embedded build of web/; vite copies public/ into it, and
@@ -50,25 +71,34 @@ var apps = []app{
 	},
 	{
 		name: "SAND Vault for Android",
+		art:  vaultArt,
 		icons: append(launcherIcons("apps/android/app/src/main/res"),
 			// The mark on the app's own screens (main and setup), 72dp at most:
 			// one xxxhdpi-sized image, scaled down by the view.
 			icon{"apps/android/app/src/main/res/drawable-nodpi/sand_logo.png", rounded(288)},
 		),
-		texts: adaptiveIcon("apps/android/app/src/main/res"),
+		texts: adaptiveIcon("apps/android/app/src/main/res", vaultArt),
 	},
 	{
 		name:  "SAND TV, the page a TV opens",
+		art:   tvArt,
 		icons: []icon{{"internal/server/tvui/icon.png", rounded(256)}},
 	},
 	{
 		name: "SAND TV for Fire TV",
+		art:  tvArt,
 		icons: append(launcherIcons("apps/firetv/app/src/main/res"),
 			icon{"apps/firetv/app/src/main/assets/icon.png", rounded(256)},
 			// The home-screen tile: 320×180dp, drawn at xhdpi.
 			icon{"apps/firetv/app/src/main/res/drawable-xhdpi/banner.png", placed(640, 360, 0.92)},
 		),
-		texts: adaptiveIcon("apps/firetv/app/src/main/res"),
+		texts: adaptiveIcon("apps/firetv/app/src/main/res", tvArt),
+	},
+	{
+		// The app is not built yet, so nothing is derived: its artwork is
+		// claimed here, and checked with the others, until it is.
+		name: "SAND Gallery",
+		art:  galleryArt,
 	},
 }
 
@@ -128,11 +158,11 @@ func launcherIcons(res string) []icon {
 
 // adaptiveIcon is the Android 8+ adaptive icon that puts the foreground
 // layer over a background of the plate colour.
-func adaptiveIcon(res string) []text {
+func adaptiveIcon(res string, art artwork) []text {
 	return []text{
 		{path.Join(res, "mipmap-anydpi-v26/ic_launcher.xml"), func(brand.Art) []byte {
 			return []byte(`<?xml version="1.0" encoding="utf-8"?>
-<!-- Generated from ` + artPath + ` by ` + "`make icons`" + `; edit that, not this. -->
+<!-- Generated from ` + art.path + ` by ` + "`make icons`" + `; edit that, not this. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_launcher_background" />
     <foreground android:drawable="@mipmap/ic_launcher_foreground" />
@@ -146,7 +176,7 @@ func adaptiveIcon(res string) []text {
 <resources>
     <color name="ic_launcher_background">#%02X%02X%02X</color>
 </resources>
-`, artPath, p.R, p.G, p.B)
+`, art.path, p.R, p.G, p.B)
 		}},
 	}
 }

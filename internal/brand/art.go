@@ -1,7 +1,7 @@
 // Package brand turns the SAND Harbor icon artwork into every size and shape
 // a platform asks for.
 //
-// The artwork is one square image, brand/icon.png: a scene on a navy plate
+// An artwork is one square image, such as brand/icon.png: a scene on a navy plate
 // that runs edge to edge with rounded corners, and black outside those
 // corners. Platforms disagree about corners. A browser tab or an unmasked
 // launcher wants the rounded plate on transparency; iOS and Android's
