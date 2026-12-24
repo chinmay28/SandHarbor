@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/chinmay28/SandHarbor/internal/gallery"
+	"github.com/chinmay28/SandHarbor/internal/thumb"
 	"github.com/chinmay28/SandHarbor/internal/vault"
 )
 
@@ -133,7 +134,8 @@ func (s *Server) saveLibrary(ctx context.Context, v *vault.Vault, scope vault.Sc
 // galleryItems reads the pictures and videos under folders out of the index.
 // A folder that is gone is skipped: a setting naming it should not empty the
 // whole timeline.
-func galleryItems(v *vault.Vault, scope vault.Scope, folders []string) []gallery.Item {
+func galleryItems(v *vault.Vault, scope vault.Scope, home string, folders []string) []gallery.Item {
+	previews := previewIDs(v, scope, home)
 	seen := map[string]bool{}
 	thumbs := map[string]map[string]bool{}
 	var out []gallery.Item
@@ -159,7 +161,24 @@ func galleryItems(v *vault.Vault, scope vault.Scope, folders []string) []gallery
 				}
 				thumbs[e.Dir] = held
 			}
-			out = append(out, galleryItem(e, kind, held[e.ID]))
+			item := galleryItem(e, kind, held[e.ID])
+			item.Preview = previews[e.ID]
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// previewIDs is the files the gallery holds a larger preview of.
+func previewIDs(v *vault.Vault, scope vault.Scope, home string) map[string]bool {
+	out := map[string]bool{}
+	entries, err := v.Descendants(scope, gallery.PreviewsDir(home))
+	if err != nil {
+		return out // no previews folder: none kept
+	}
+	for _, e := range entries {
+		if id, ok := gallery.PreviewOf(e.Name); ok {
+			out[id] = true
 		}
 	}
 	return out
@@ -212,7 +231,8 @@ func viewOfAlbum(a *gallery.Album, items []gallery.Item) albumView {
 
 // resolver finds the file a reference points at: by ID, and failing that by
 // the path it had, which is what survives an index rebuilt with new IDs.
-func resolver(v *vault.Vault, scope vault.Scope) func(gallery.Ref) (gallery.Item, bool) {
+func resolver(v *vault.Vault, scope vault.Scope, home string) func(gallery.Ref) (gallery.Item, bool) {
+	previews := previewIDs(v, scope, home)
 	return func(r gallery.Ref) (gallery.Item, bool) {
 		e, err := v.Entry(r.ID)
 		if err != nil && r.Path != "" {
@@ -232,7 +252,9 @@ func resolver(v *vault.Vault, scope vault.Scope) func(gallery.Ref) (gallery.Item
 				break
 			}
 		}
-		return galleryItem(e, kind, thumb), true
+		item := galleryItem(e, kind, thumb)
+		item.Preview = previews[e.ID]
+		return item, true
 	}
 }
 
@@ -242,7 +264,7 @@ func (s *Server) viewOfLibrary(v *vault.Vault, scope vault.Scope, lib *gallery.L
 	}
 	settings := lib.Settings
 	view := galleryView{Configured: true, Home: home, Settings: &settings, Albums: []albumView{}}
-	find := resolver(v, scope)
+	find := resolver(v, scope, home)
 	for _, a := range lib.Albums {
 		view.Albums = append(view.Albums, viewOfAlbum(a, a.Resolve(find)))
 	}
@@ -489,7 +511,7 @@ func (s *Server) handleAlbumItems(w http.ResponseWriter, r *http.Request) {
 	scope := requestScope(r)
 
 	s.gallery.mu.Lock()
-	lib, _, err := s.loadLibrary(ctx, v, scope)
+	lib, home, err := s.loadLibrary(ctx, v, scope)
 	s.gallery.mu.Unlock()
 	if err != nil {
 		vaultErrorResponse(w, err)
@@ -504,7 +526,7 @@ func (s *Server) handleAlbumItems(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error(), "NO_ALBUM")
 		return
 	}
-	items := album.Resolve(resolver(v, scope))
+	items := album.Resolve(resolver(v, scope, home))
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Taken.After(items[j].Taken) })
 	writeJSON(w, http.StatusOK, map[string]any{"album": viewOfAlbum(album, items), "items": items})
 }
@@ -518,7 +540,7 @@ func (s *Server) timelineFor(w http.ResponseWriter, r *http.Request) *gallery.Ti
 	scope := requestScope(r)
 
 	s.gallery.mu.Lock()
-	lib, _, err := s.loadLibrary(ctx, v, scope)
+	lib, home, err := s.loadLibrary(ctx, v, scope)
 	s.gallery.mu.Unlock()
 	if err != nil {
 		vaultErrorResponse(w, err)
@@ -528,7 +550,7 @@ func (s *Server) timelineFor(w http.ResponseWriter, r *http.Request) *gallery.Ti
 		writeError(w, http.StatusConflict, "the gallery has not been set up in this vault", "NOT_SET_UP")
 		return nil
 	}
-	return gallery.NewTimeline(galleryItems(v, scope, lib.Settings.Folders), galleryZone(r.URL.Query().Get("tz")))
+	return gallery.NewTimeline(galleryItems(v, scope, home, lib.Settings.Folders), galleryZone(r.URL.Query().Get("tz")))
 }
 
 // handleTimeline lists the months that hold pictures and how many each holds:
@@ -630,4 +652,175 @@ func (s *Server) handleGalleryUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Form.Set("path", lib.Settings.UploadRoot)
 	s.handleFilesUpload(w, r)
+}
+
+// galleryHome is the home folder of the gallery a request is for, or an
+// answer already written and "".
+func (s *Server) galleryHome(w http.ResponseWriter, r *http.Request) string {
+	ctx, cancel := contextWithTimeout(r, 2*time.Minute)
+	defer cancel()
+	v, _ := s.Vault()
+	s.gallery.mu.Lock()
+	lib, home, err := s.loadLibrary(ctx, v, requestScope(r))
+	s.gallery.mu.Unlock()
+	if err != nil {
+		vaultErrorResponse(w, err)
+		return ""
+	}
+	if lib == nil {
+		writeError(w, http.StatusConflict, "the gallery has not been set up in this vault", "NOT_SET_UP")
+		return ""
+	}
+	return home
+}
+
+// previewEntry finds the stored preview of a file, or nil.
+func previewEntry(v *vault.Vault, scope vault.Scope, home, id string) *vault.Entry {
+	dir, name := gallery.PreviewPath(home, id)
+	e, err := v.EntryByPath(scope, vault.JoinPath(dir, name))
+	if err != nil {
+		return nil
+	}
+	return e
+}
+
+// handleGalleryPreview serves the larger preview of a picture. It is a
+// picture of the file's contents, so it is given only where the file itself
+// would be: a restricted file's preview is as shut as the file.
+func (s *Server) handleGalleryPreview(w http.ResponseWriter, r *http.Request) {
+	home := s.galleryHome(w, r)
+	if home == "" {
+		return
+	}
+	v, _ := s.Vault()
+	id := r.PathValue("id")
+	if err := v.CheckReadable(id); err != nil {
+		vaultErrorResponse(w, err)
+		return
+	}
+	entry := previewEntry(v, requestScope(r), home, id)
+	if entry == nil {
+		writeError(w, http.StatusNotFound, "no preview is stored for this file", "NO_PREVIEW")
+		return
+	}
+	ctx, cancel := contextWithTimeout(r, 2*time.Minute)
+	defer cancel()
+	src, _, err := v.OpenSequential(ctx, entry.ID)
+	if err != nil {
+		vaultErrorResponse(w, err)
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(src, thumb.MaxInputBytes))
+	if err != nil {
+		vaultErrorResponse(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Write(data)
+}
+
+// handleGalleryPreviewSet stores the larger preview of a picture, which the
+// app drew — the browser is where a HEIC can be decoded. It is re-encoded
+// here to the size a preview is, as a thumbnail is, so what is stored is an
+// image of that size whatever was sent. Only kept when the gallery's settings
+// ask for larger thumbnails, and never for a restricted file.
+func (s *Server) handleGalleryPreviewSet(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, thumb.MaxInputBytes)
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "could not read the image", "BAD_REQUEST")
+		return
+	}
+
+	ctx, cancel := contextWithTimeout(r, 5*time.Minute)
+	defer cancel()
+	v, _ := s.Vault()
+	scope := requestScope(r)
+	id := r.PathValue("id")
+
+	s.gallery.mu.Lock()
+	lib, home, err := s.loadLibrary(ctx, v, scope)
+	s.gallery.mu.Unlock()
+	switch {
+	case err != nil:
+		vaultErrorResponse(w, err)
+		return
+	case lib == nil:
+		writeError(w, http.StatusConflict, "the gallery has not been set up in this vault", "NOT_SET_UP")
+		return
+	case !lib.Settings.LargeThumbs:
+		writeError(w, http.StatusConflict, "larger thumbnails are turned off in the gallery's settings", "PREVIEWS_OFF")
+		return
+	}
+
+	entry, err := v.Entry(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error(), "NOT_FOUND")
+		return
+	}
+	if gallery.KindOf(entry.Name, entry.MIME) != gallery.Picture {
+		writeError(w, http.StatusBadRequest, entry.Name+" is not a picture", "BAD_REQUEST")
+		return
+	}
+	if restricted, err := v.Restricted(id); err != nil || restricted {
+		writeError(w, http.StatusForbidden, "a restricted file keeps no preview", "RESTRICTED")
+		return
+	}
+
+	picture, err := thumb.Fit(data, gallery.PreviewEdge)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error(), "BAD_IMAGE")
+		return
+	}
+	dir, name := gallery.PreviewPath(home, id)
+	if err := v.Mkdirs(scope, []string{dir}); err != nil {
+		vaultErrorResponse(w, err)
+		return
+	}
+	if _, _, err := v.Upload(ctx, scope, dir, name, picture, vault.UploadOptions{Overwrite: true}); err != nil {
+		vaultErrorResponse(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "stored", "size": len(picture)})
+}
+
+// handleGalleryFileDelete erases a picture from the vault, and the preview
+// the gallery kept of it. The file is deleted exactly as DELETE
+// /api/files/{id} deletes it; the preview goes after, and one that will not
+// go is left for the next tidy rather than failing a delete that has
+// already happened.
+func (s *Server) handleGalleryFileDelete(w http.ResponseWriter, r *http.Request) {
+	v, _ := s.Vault()
+	var preview *vault.Entry
+	ctx, cancel := contextWithTimeout(r, time.Minute)
+	s.gallery.mu.Lock()
+	if lib, home, err := s.loadLibrary(ctx, v, requestScope(r)); err == nil && lib != nil {
+		preview = previewEntry(v, requestScope(r), home, r.PathValue("id"))
+	}
+	s.gallery.mu.Unlock()
+	cancel()
+
+	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+	s.handleFileDelete(rec, r)
+	if rec.status != http.StatusOK || preview == nil {
+		return
+	}
+	detached, cancel := detachedContextWithTimeout(r, 5*time.Minute)
+	defer cancel()
+	v.Delete(detached, preview.ID)
+}
+
+// statusRecorder notes the status a handler answered with.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(status int) {
+	r.status = status
+	r.ResponseWriter.WriteHeader(status)
 }

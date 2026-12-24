@@ -21,6 +21,8 @@ type Item struct {
 	// Thumb says the vault holds a thumbnail for the file, so a grid knows
 	// which tiles to ask for without asking for each.
 	Thumb bool `json:"thumb,omitempty"`
+	// Preview says the gallery holds a larger preview of it as well.
+	Preview bool `json:"preview,omitempty"`
 }
 
 // Path is the item's full path in the vault.

@@ -278,3 +278,26 @@ func TestSetSettings(t *testing.T) {
 		t.Error("a refused change altered the settings")
 	}
 }
+
+func TestPreviewPaths(t *testing.T) {
+	dir, name := PreviewPath("/Photos", "AB12cd")
+	if dir != "/Photos/.sand-gallery/previews/ab" || name != "AB12cd.jpg" {
+		t.Errorf("PreviewPath = %q, %q", dir, name)
+	}
+	if dir, _ := PreviewPath("/", "x"); dir != "/.sand-gallery/previews/00" {
+		t.Errorf("a short ID fans out to %q", dir)
+	}
+	if id, ok := PreviewOf("AB12cd.jpg"); !ok || id != "AB12cd" {
+		t.Errorf("PreviewOf = %q, %v", id, ok)
+	}
+	for _, bad := range []string{".jpg", "notes.txt", ""} {
+		if _, ok := PreviewOf(bad); ok {
+			t.Errorf("PreviewOf(%q) took it for a preview", bad)
+		}
+	}
+	// A preview is never itself shown as a picture.
+	tl := NewTimeline([]Item{{ID: "p", Dir: dir, Name: name}}, nil)
+	if tl.Len() != 0 {
+		t.Error("a preview appeared on the timeline")
+	}
+}

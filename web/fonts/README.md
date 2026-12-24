@@ -1,12 +1,12 @@
 # The wordmark's script face
 
-The second half of the wordmark — *Vault* — is written rather than set. This is
-where the face it is written in lives.
+The second half of each wordmark — *Vault*, *Gallery* — is written rather than
+set. This is where the face it is written in lives.
 
 ## What ships here
 
-`wordmark-script.woff2` — **3.4 KB**, five glyphs: `V a u l t`, and nothing
-else. It is a subset of [**Caveat**](https://fonts.google.com/specimen/Caveat)
+`wordmark-script.woff2` — **5.1 KB**, nine glyphs: `V a u l t` and `G e r y`,
+which between them write both words, and nothing else. It is a subset of [**Caveat**](https://fonts.google.com/specimen/Caveat)
 by Pablo Impallari, used under the SIL Open Font License 1.1, whose full text is
 in `OFL.txt` beside it. A monoline hand with a large x-height and short
 ascenders — which is why it stays legible at the 17px the header sets it in,

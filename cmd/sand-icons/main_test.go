@@ -106,7 +106,7 @@ func TestAnAppWithNoOutputsStillHasItsArtworkRead(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "ghost") {
 		t.Errorf("plan = %v, want an error naming the app", err)
 	}
-	out, err := plan(repoRoot, []app{{name: "SAND Gallery", art: galleryArt}})
+	out, err := plan(repoRoot, []app{{name: "an app to come", art: galleryArt}})
 	if err != nil || len(out) != 0 {
 		t.Errorf("plan = %d outputs, %v; want none and no error", len(out), err)
 	}

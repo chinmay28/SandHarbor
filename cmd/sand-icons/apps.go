@@ -95,10 +95,13 @@ var apps = []app{
 		texts: adaptiveIcon("apps/firetv/app/src/main/res", tvArt),
 	},
 	{
-		// The app is not built yet, so nothing is derived: its artwork is
-		// claimed here, and checked with the others, until it is.
-		name: "SAND Gallery",
+		// Served by the vault at /gallery/, from the same build as its own
+		// page, so its icons sit in a folder of their own inside it.
+		name: "SAND Gallery, web",
 		art:  galleryArt,
+		icons: append(
+			webIcons("web/public/gallery"),
+			webIcons("internal/server/dist/gallery")...),
 	},
 }
 

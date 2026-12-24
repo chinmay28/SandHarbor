@@ -1069,6 +1069,9 @@ func (s *Server) Handler() (http.Handler, error) {
 	protected["GET /api/gallery/timeline/{month}"] = s.handleTimelineMonth
 	protected["GET /api/gallery/files/{id}"] = s.handleGalleryFile
 	protected["POST /api/gallery/uploads"] = s.handleGalleryUpload
+	protected["GET /api/gallery/files/{id}/preview"] = s.handleGalleryPreview
+	protected["PUT /api/gallery/files/{id}/preview"] = s.handleGalleryPreviewSet
+	protected["DELETE /api/gallery/files/{id}"] = s.handleGalleryFileDelete
 	protected["POST /api/gallery/albums"] = s.handleAlbumCreate
 	protected["PATCH /api/gallery/albums/{id}"] = s.handleAlbumUpdate
 	protected["DELETE /api/gallery/albums/{id}"] = s.handleAlbumDelete
@@ -1106,9 +1109,18 @@ func (s *Server) Handler() (http.Handler, error) {
 			writeError(w, http.StatusNotFound, "no such endpoint", "NOT_FOUND")
 			return
 		}
-		// SPA routing: anything without a file extension renders the app.
+		// SPA routing: anything without a file extension renders the app —
+		// SAND Gallery's under /gallery, the vault's own everywhere else.
 		if r.URL.Path != "/" && !strings.Contains(filepath.Base(r.URL.Path), ".") {
-			r.URL.Path = "/"
+			if r.URL.Path == "/gallery" {
+				http.Redirect(w, r, "/gallery/", http.StatusMovedPermanently)
+				return
+			}
+			if strings.HasPrefix(r.URL.Path, "/gallery/") {
+				r.URL.Path = "/gallery/"
+			} else {
+				r.URL.Path = "/"
+			}
 		}
 		setAssetCaching(w, r.URL.Path, etags)
 		fileServer.ServeHTTP(w, r)

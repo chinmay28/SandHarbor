@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build the wordmark's script face: five glyphs, as a woff2.
+"""Build the wordmark's script face: a handful of glyphs, as a woff2.
 
-The wordmark draws exactly one word — *Vault* — so shipping a whole script
+The wordmarks draw two words — *Vault* and *Gallery* — so shipping a whole script
 family to draw it would be a few hundred kilobytes of glyphs nobody ever sees,
 in a file the build embeds directly into index.html. This cuts the face down to
 the letters that are actually drawn, which is the difference between two
@@ -37,8 +37,9 @@ from fontTools.varLib import instancer
 REPO = Path(__file__).resolve().parent.parent
 OUT = REPO / "web" / "fonts" / "wordmark-script.woff2"
 
-# The word the wordmark writes. Nothing else needs to be in the file.
-TEXT = "Vault"
+# The words the wordmarks write, one per app: SAND Vault and SAND Gallery.
+# Nothing else needs to be in the file.
+TEXT = "Vault" + "Gallery"
 
 
 def main() -> int:

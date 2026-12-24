@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"image/jpeg"
 	"mime/multipart"
 	"net/http"
 	"strconv"
@@ -327,4 +328,100 @@ func jsonBody(t *testing.T, v any) *bytes.Reader {
 		t.Fatal(err)
 	}
 	return bytes.NewReader(raw)
+}
+
+func TestGalleryKeepsLargerPreviewsOnlyWhenAskedTo(t *testing.T) {
+	c := newTestClient(t)
+	c.setup("correct horse battery staple", 3)
+	c.mkdir("/Photos")
+	lake := c.uploadAt("lake.jpg", "/Photos", []byte("a"), time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC))["id"].(string)
+	doc := c.uploadAt("notes.txt", "/Photos", []byte("c"), time.Time{})["id"].(string)
+	c.json(http.MethodPut, "/api/gallery/settings", map[string]any{"home": "/Photos"})
+
+	big := samplePNG(t, 2400, 1200)
+	put := func(id string, body []byte) int {
+		return c.do(http.MethodPut, "/api/gallery/files/"+id+"/preview", bytes.NewReader(body), "image/png").Code
+	}
+	if code := put(lake, big); code != http.StatusConflict {
+		t.Fatalf("a preview with the setting off: %d", code)
+	}
+	if w := c.do(http.MethodGet, "/api/gallery/files/"+lake+"/preview", nil, ""); w.Code != http.StatusNotFound {
+		t.Errorf("a preview that was never stored: %d", w.Code)
+	}
+
+	c.json(http.MethodPut, "/api/gallery/settings", map[string]any{"folders": []string{"/Photos"}, "upload_root": "/Photos", "large_thumbs": true})
+	if code := put(doc, big); code != http.StatusBadRequest {
+		t.Errorf("a preview of a text file: %d", code)
+	}
+	if code := put(lake, []byte("not an image")); code != http.StatusBadRequest {
+		t.Errorf("a preview that is not an image: %d", code)
+	}
+	if code := put(lake, big); code != http.StatusOK {
+		t.Fatalf("storing a preview: %d", code)
+	}
+
+	// Stored at the size a preview is, whatever was sent.
+	w := c.do(http.MethodGet, "/api/gallery/files/"+lake+"/preview", nil, "")
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("GET preview: %d %s", w.Code, w.Header().Get("Content-Type"))
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(w.Body.Bytes()))
+	if err != nil || cfg.Width != 1600 || cfg.Height != 800 {
+		t.Errorf("the stored preview is %dx%d (%v), want 1600x800", cfg.Width, cfg.Height, err)
+	}
+
+	// The timeline says which pictures have one, and never shows one as a picture.
+	var dec itemsBody
+	c.galleryGet("/api/gallery/timeline/2026-12", &dec)
+	if len(dec.Items) != 1 || dec.Items[0].ID != lake {
+		t.Fatalf("December = %+v", dec.Items)
+	}
+	var raw struct {
+		Items []map[string]any `json:"items"`
+	}
+	c.galleryGet("/api/gallery/timeline/2026-12", &raw)
+	if raw.Items[0]["preview"] != true {
+		t.Errorf("the item does not say it has a preview: %v", raw.Items[0])
+	}
+	var tl struct {
+		Total int `json:"total"`
+	}
+	c.galleryGet("/api/gallery/timeline", &tl)
+	if tl.Total != 1 {
+		t.Errorf("total = %d: a preview is being counted as a picture", tl.Total)
+	}
+
+	// Deleting the picture through the gallery takes its preview with it.
+	if w := c.do(http.MethodDelete, "/api/gallery/files/"+lake, nil, ""); w.Code != http.StatusOK {
+		t.Fatalf("delete: %d %s", w.Code, w.Body.String())
+	}
+	dir := "/Photos/.sand-gallery/previews/" + strings.ToLower(lake[:2])
+	if names := c.names(dir); names != "" {
+		t.Errorf("%s still holds %q", dir, names)
+	}
+}
+
+func TestGalleryPageIsServedBesideTheVaults(t *testing.T) {
+	c := newTestClient(t)
+	if w := c.do(http.MethodGet, "/gallery", nil, ""); w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != "/gallery/" {
+		t.Errorf("GET /gallery: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	for _, path := range []string{"/gallery/", "/gallery/albums"} {
+		w := c.do(http.MethodGet, path, nil, "")
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<title>SAND Gallery</title>") {
+			t.Errorf("GET %s: %d, and not the gallery's page", path, w.Code)
+		}
+		if w.Header().Get("Cache-Control") != "no-cache" {
+			t.Errorf("GET %s is cached as %q", path, w.Header().Get("Cache-Control"))
+		}
+	}
+	for _, path := range []string{"/gallery/manifest.json", "/gallery/icon-192.png"} {
+		if w := c.do(http.MethodGet, path, nil, ""); w.Code != http.StatusOK {
+			t.Errorf("GET %s: %d", path, w.Code)
+		}
+	}
+	// The vault's own page is still the vault's.
+	if w := c.do(http.MethodGet, "/", nil, ""); !strings.Contains(w.Body.String(), "SAND Vault") {
+		t.Error("GET / is no longer the vault's page")
+	}
 }

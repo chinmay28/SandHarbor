@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0e17" />
+    <title>SAND Gallery</title>
+    <!-- Nothing is fetched from anywhere, as in SAND Vault: see ../index.html. -->
+    <link rel="icon" type="image/png" sizes="192x192" href="/gallery/icon-192.png" />
+    <link rel="manifest" href="/gallery/manifest.json" />
+    <link rel="apple-touch-icon" href="/gallery/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-title" content="SAND Gallery" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <style>
+      html, body, #root { height: 100%; margin: 0; }
+      body { background: #0a0e17; color: #e2e8f0; }
+      button { font-family: inherit; cursor: pointer; }
+      a { color: #f59e0b; }
+      *:focus-visible { outline: 2px solid #f59e0b; outline-offset: 2px; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/gallery/main.jsx"></script>
+  </body>
+</html>

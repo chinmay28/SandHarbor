@@ -87,6 +87,14 @@ export default defineConfig({
   build: {
     outDir: '../internal/server/dist',
     emptyOutDir: true,
+    // Two pages from one build: SAND Vault at /, SAND Gallery at /gallery/.
+    // They share the theme, the thumbnail maker and the HEIC decoder.
+    rollupOptions: {
+      input: {
+        main: path.resolve(here, 'index.html'),
+        gallery: path.resolve(here, 'gallery/index.html'),
+      },
+    },
   },
   server: {
     proxy: {

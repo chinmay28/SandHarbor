@@ -39,7 +39,15 @@ const maxInputPixels = 8192
 
 // Normalize decodes an image and re-encodes it as a JPEG no larger than Size
 // on its longest edge.
-func Normalize(data []byte) ([]byte, error) {
+func Normalize(data []byte) ([]byte, error) { return Fit(data, Size) }
+
+// Fit is Normalize for a picture of another size: the image re-encoded as a
+// JPEG no larger than edge on its longest side, under the same limits on what
+// it is given. It is what SAND Gallery's larger previews are held to.
+func Fit(data []byte, edge int) ([]byte, error) {
+	if edge <= 0 {
+		return nil, fmt.Errorf("a picture cannot be %d pixels across", edge)
+	}
 	if len(data) == 0 {
 		return nil, fmt.Errorf("thumbnail is empty")
 	}
@@ -64,7 +72,7 @@ func Normalize(data []byte) ([]byte, error) {
 	}
 
 	var out bytes.Buffer
-	if err := jpeg.Encode(&out, shrink(src, Size), &jpeg.Options{Quality: Quality}); err != nil {
+	if err := jpeg.Encode(&out, shrink(src, edge), &jpeg.Options{Quality: Quality}); err != nil {
 		return nil, fmt.Errorf("encoding the thumbnail: %w", err)
 	}
 	return out.Bytes(), nil
