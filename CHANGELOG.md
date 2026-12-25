@@ -10,6 +10,58 @@ Each section below is the body of the corresponding GitHub release. A heading
 must name the tag exactly — a tag whose commit builds a different version is a
 tag that shouldn't be published.
 
+## v2026.12.289
+
+**Downloads:** `sand-v2026.12.289-linux-arm64` (the server),
+**`sand-vault.apk`** (SAND Vault for Android — on the phone, open
+`https://github.com/chinmay28/SandHarbor/releases/latest/download/sand-vault.apk`;
+it installs over the previous version) and **`sand-tv.apk`** (the SAND TV app
+for Fire TV). All are in `SHA256SUMS`.
+
+### SAND Gallery
+
+The vault read as a photo library, served at `/gallery/`: a timeline by day,
+albums that are lists of links, uploads filed by year and month, and a
+full-screen viewer — pinch or Ctrl-scroll to go closer, drag to move about,
+double tap to go closer and back, swipe for the next picture. SAND Gallery for
+Android shows the same page and backs the phone's pictures up by itself; it is
+built from `apps/gallery` and is not attached to releases yet. See the
+[Gallery guide](docs/guide/gallery.md).
+
+The page is part of the server, so **updating the server** (or SAND Vault for
+Android, where the vault is on the phone) is what updates the Gallery. This
+release fixes the faint lines that crossed a picture when it was zoomed in, and
+the gap between the page's footer and Android's navigation bar.
+
+### Restricted files and folders
+
+A file or folder can be marked restricted: it stays listed, but its contents
+and thumbnail are not served until restricted files are opened with a password
+of their own, and they close again after an idle time. Vault settings ›
+Restricted files opens and closes them; `sand restricted` does the same from
+the command line. This is an access check, not a second key — sub vaults remain
+the way to keep files unreadable to the vault password.
+
+### Transport streams
+
+A film kept as a `.ts` is known by its bytes, not its name, so it is offered as
+a film with **Stream in VLC** and **Convert to MKV** rather than previewed as
+text. Converting checks the MKV against the stream before the stream is
+replaced, conversions queue instead of being refused, and a stream arriving
+over WebDAV can be converted on arrival.
+
+### Also
+
+- WebDAV takes a file in parts (`Content-Range`) and carries on from the last
+  whole part after an interruption.
+- Huge folders open a page at a time; many small files store quickly in a large
+  vault.
+- Filing a folder by date, flattening, removing empty folders and fixing
+  timestamps run as jobs on the server; deleting by type does too.
+- Archives brought from a machine can be extracted into folders on import.
+- Each app has its own artwork; a long name is written out whole in its menu,
+  and SAND Vault's name is no longer cut off in the phone header.
+
 ## v2026.12.273
 
 ### Android: switch between the phone and a server in one tap
