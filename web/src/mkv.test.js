@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  describeMkv, mkvNameFor, mkvOutcomeText, mkvQueuePlace, mkvRecentLine, mkvWaitingText,
+  describeMkv, folderMkvCount, folderMkvDeepChoice, folderMkvRow,
+  mkvNameFor, mkvOutcomeText, mkvQueuePlace, mkvRecentLine, mkvWaitingText,
 } from './mkv.js'
 import { fileIcon, isPlayable, isTransportStream, previewKind } from './theme.js'
 
@@ -112,4 +113,46 @@ test('each of the last conversions is one line', () => {
     { tone: 'error', text: 'Film.ts: Film.mkv is already in this folder.' },
   )
   assert.equal(mkvRecentLine({ file: '/Film.ts', error: 'the conversion was stopped' }).tone, 'info')
+})
+
+const folderPlan = (here, all, extra = {}) => ({
+  available: true,
+  here: { streams: here, bytes: here * MB, taken: 0 },
+  all: { streams: all, bytes: all * MB, taken: 0 },
+  ...extra,
+})
+
+test('converting a folder is offered only where there is a stream to convert', () => {
+  // Not until the server has answered, and not on a failure to ask.
+  assert.equal(folderMkvRow(null).disabled, true)
+  assert.equal(folderMkvRow(undefined).disabled, true)
+  // Nothing here or below.
+  const none = folderMkvRow(folderPlan(0, 0))
+  assert.equal(none.disabled, true)
+  assert.match(none.hint, /No transport streams/)
+  // Streams, and every one already has its MKV.
+  const done = folderMkvRow({ available: true, here: { streams: 0, taken: 2 }, all: { streams: 0, taken: 2 } })
+  assert.equal(done.disabled, true)
+  assert.match(done.hint, /already has its MKV/)
+  // No ffmpeg on the server's machine, whatever the folder holds.
+  const off = folderMkvRow(folderPlan(3, 3, { available: false, reason: 'ffmpeg is not installed.' }))
+  assert.equal(off.disabled, true)
+  assert.equal(off.hint, 'ffmpeg is not installed.')
+})
+
+test('the row says how many streams there are, and where', () => {
+  assert.equal(folderMkvRow(folderPlan(1, 1)).disabled, false)
+  assert.match(folderMkvRow(folderPlan(1, 1)).hint, /^1 transport stream in this folder/)
+  assert.match(folderMkvRow(folderPlan(0, 4)).hint, /^4 transport streams in the folders below/)
+  assert.match(folderMkvRow(folderPlan(2, 5)).hint, /^5 transport streams here and below, 2 of them in this folder/)
+})
+
+test('the folders below are a choice only when both have streams', () => {
+  assert.deepEqual(folderMkvDeepChoice(folderPlan(2, 2)), { offered: false, forced: false })
+  assert.deepEqual(folderMkvDeepChoice(folderPlan(2, 5)), { offered: true, forced: false })
+  assert.deepEqual(folderMkvDeepChoice(folderPlan(0, 5)), { offered: false, forced: true })
+  assert.deepEqual(folderMkvDeepChoice(null), { offered: false, forced: false })
+  assert.equal(folderMkvCount(folderPlan(2, 5), false).streams, 2)
+  assert.equal(folderMkvCount(folderPlan(2, 5), true).streams, 5)
+  assert.equal(folderMkvCount(null, true).streams, 0)
 })

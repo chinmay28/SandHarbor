@@ -1044,6 +1044,7 @@ export default function FileBrowser({
       {organizing && (
         <OrganizerMenu
           path={path}
+          vault={vault}
           automation={automation}
           repoCount={repoCount}
           onClose={() => setOrganizing(false)}
