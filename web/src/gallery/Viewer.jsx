@@ -145,8 +145,12 @@ function Stage({ resetKey, zoomable, onTap, onStep, children }) {
     <div ref={box} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}
       style={{ position: 'absolute', inset: 0, overflow: 'hidden', touchAction: 'none', background: '#000',
         cursor: view.scale > 1 ? 'grab' : 'default' }}>
+      {/* No will-change here: it has the browser paint the picture once, at
+          rest size, in squares, and stretch those when it is enlarged — soft,
+          and with a line where each square meets the next. Left alone, the
+          picture is painted again at the size it is being looked at. */}
       <div ref={content} style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-        transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, willChange: 'transform' }}>
+        transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>
         {children}
       </div>
     </div>
