@@ -131,6 +131,14 @@ export function useMkvConvert() {
   return useServerJob(api.mkvStatus, api.mkvStart, 'sand:mkv-convert', mkvWatching)
 }
 
+/* The same job, started for every transport stream in a folder at once; see
+   Organizer.jsx's ConvertFolder. `start` takes (path, {deep, vault}). It is
+   the same status on the same channel, so the strip over the file list picks
+   the run up as it does one started from a single film. */
+export function useFolderMkv() {
+  return useServerJob(api.mkvStatus, api.folderMkvStart, 'sand:mkv-convert', mkvWatching)
+}
+
 /* A job the server runs apart from any request (see jobWatch on the server):
    `ask` answers its status, `begin` starts one or joins the one going. Both
    must be stable functions. `status` is null until the first answer, then

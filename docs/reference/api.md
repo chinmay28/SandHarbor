@@ -134,6 +134,7 @@ status each is sent with:
 | `NO_TICKET` | 404 | The stream link has expired, was voided by a lock, or its TV code was revoked |
 | `DISC_ENCRYPTED` | 422 | A TV asked to play, or a conversion was asked of, a Blu-ray disc image that is still encrypted |
 | `NOT_CONVERTIBLE` | 422 | A conversion to MKV was asked of a file that is neither a disc image nor a transport stream |
+| `NOTHING_TO_CONVERT` | 422 | A folder was asked to convert its transport streams to MKV and holds none |
 | `NO_FFMPEG` | 501 | Converting to MKV needs ffmpeg, which is not installed on the server's machine |
 | `DISC_UNPLAYABLE` | 422 | A TV asked to play, or a conversion was asked of, a disc image that is not a Blu-ray or has no title that could be found |
 | `NO_BACKUP` | 404 | The account named for recovery holds no backup |
@@ -320,6 +321,8 @@ unlocked vault; **quiet** is a session check that does not count as use;
 | GET | `/api/mkv` | session | Whether this machine can convert, the conversion running or last run, and those waiting |
 | DELETE | `/api/mkv` | session | Stop the conversion and empty the queue |
 | PUT | `/api/mkv/auto` | session | Convert transport streams as they arrive over WebDAV, or stop doing so |
+| GET | `/api/folders/mkv` | session | How many transport streams a folder holds that converting it would queue |
+| POST | `/api/folders/mkv` | session | Queue every transport stream in a folder for conversion to MKV |
 | GET | `/stream/{token}`, `/stream/{token}/{name}` | ticket | Play a stream link |
 | GET | `/api/stream/{token}/network` | ticket | How the server is connected, for SAND TV's Stats panel |
 | GET · PUT | `/api/files/{id}/thumb` | session | Thumbnail |
@@ -1106,6 +1109,28 @@ Body `{"on": true|false}`. While on, a transport stream that finishes arriving
 over WebDAV is queued for conversion as if `POST /api/files/{id}/mkv` had been
 asked of it. The setting is stored per machine, with the vault's other
 machine-local settings. → the status above.
+
+#### GET /api/folders/mkv, POST /api/folders/mkv
+
+Every transport stream in a folder, converted as `POST /api/files/{id}/mkv`
+converts one. `?vault=` names a sub vault, as for every endpoint that takes a
+path.
+
+`GET ?path=` → `{path, available, reason?, here, all}`, read from the index
+alone. `here` counts the streams directly in the folder and `all` those in the
+folders below it as well, each as `{streams, bytes, taken}`: how many would be
+queued, what they come to, and how many are left out because the `.mkv` each
+would make is already beside it. A file counts as a stream when it was stored
+as one (`video/mp2t`), or is named like one, is at least 1 MiB and was not
+stored as some other video, audio or image. `available` and `reason` are as in
+`GET /api/mkv`.
+
+`POST` with body `{"path": "/films", "deep": false}` puts those streams in the
+queue, in path order; `deep` includes the folders below. → the `GET /api/mkv`
+status plus `{queued, taken}`. `202` when any were queued, `200` when every one
+was already running or waiting, `422 NOTHING_TO_CONVERT` when there is no
+stream to queue, `501 NO_FFMPEG`. Each file is checked again when its turn
+comes, as any queued file is.
 
 #### GET /stream/{token}/{name}
 

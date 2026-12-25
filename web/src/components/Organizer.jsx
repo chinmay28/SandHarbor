@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { COLORS, FONT, formatBytes, formatDate, formatDay } from '../theme'
 import { api } from '../api'
-import { useDateFiling, useFlattening, useIsMobile, usePruning, useTimeFixing } from '../hooks'
+import { useDateFiling, useFlattening, useFolderMkv, useIsMobile, usePruning, useTimeFixing } from '../hooks'
+import { folderMkvCount, folderMkvDeepChoice, folderMkvRow, mkvWaitingText } from '../mkv'
 import { ActionSheet, Banner, Button, IconButton, Modal, Spinner } from './ui'
 import { BulkDelete } from './BulkActions'
 import { DuplicatesTool } from './Duplicates'
@@ -55,6 +56,15 @@ import SetDateDialog from './SetDate'
                      folder and every folder below it that has no thumbnail,
                      draw one here in the browser, and store it. It runs in the background, in this
                      tab, while the folder is browsed. See ThumbBackfill.jsx.
+
+   One rewrites what is there into something that plays:
+
+     · Convert streams to MKV — every transport stream (a ".ts" film) in this
+                     folder, or in it and below, handed to the server's
+                     conversion queue: one at a time, each MKV checked against
+                     its stream before it takes the stream's place. The row is
+                     off where there is no stream to convert, or no ffmpeg to
+                     convert it with. See ConvertFolder below.
 
    Two put the folder somewhere else whole, and bring it back:
 
@@ -138,14 +148,29 @@ export function OrganizerButton({ automation, mobile, onOpen }) {
    that is the difference worth drawing: the rows above are things you are about
    to do, and these two are things already happening — or not, which is equally
    worth being told at the moment you are looking for them. */
-export function OrganizerMenu({ path, automation, repoCount = 0, onClose, onPick }) {
+export function OrganizerMenu({ path, vault = '', automation, repoCount = 0, onClose, onPick }) {
   const here = path === '/' ? 'the vault' : path
   const trouble = !!automation?.trouble
+
+  /* Whether there is a stream here to convert is asked as the menu opens — a
+     read of the index, no account contacted — so the row can be off rather
+     than open a dialog that has nothing to offer. A failure to ask leaves it
+     off: the server that could not answer could not convert either. */
+  const [mkvPlan, setMkvPlan] = useState(null)
+  useEffect(() => {
+    let live = true
+    setMkvPlan(null)
+    api.folderMkvPlan(path, vault)
+      .then((plan) => { if (live) setMkvPlan(plan) })
+      .catch((err) => { if (live) setMkvPlan({ available: false, reason: err.message }) })
+    return () => { live = false }
+  }, [path, vault])
+  const mkvRow = folderMkvRow(mkvPlan)
 
   return (
     <ActionSheet
       title="Organize and automate"
-      subtitle={`Seven ways to tidy ${here} and everything under it, each counting what it would do before it does any of it — three ways to ask whether the files there still come back right — thumbnails for the pictures that have none — a snapshot of it all to take or to restore — and two standing instructions that keep going afterwards.`}
+      subtitle={`Seven ways to tidy ${here} and everything under it, each counting what it would do before it does any of it — three ways to ask whether the files there still come back right — thumbnails for the pictures that have none — MKVs for the films kept as streams — a snapshot of it all to take or to restore — and two standing instructions that keep going afterwards.`}
       onClose={onClose}
       items={[
         {
@@ -224,6 +249,14 @@ export function OrganizerMenu({ path, automation, repoCount = 0, onClose, onPick
           label: 'Make missing thumbnails',
           hint: 'Draw a thumbnail for every picture and PDF in this folder and below that has none — in the background, while you keep browsing',
           onSelect: () => onPick('thumbs'),
+        },
+        {
+          key: 'mkv',
+          glyph: '⇄',
+          label: 'Convert streams to MKV',
+          hint: mkvRow.hint,
+          disabled: mkvRow.disabled,
+          onSelect: () => onPick('mkv'),
         },
         {
           key: 'snap-take',
@@ -306,7 +339,8 @@ export function OrganizerTool({ tool, path, vault, providers = [], onClose, onDo
   const sums = tool === 'sums-verify' || tool === 'sums-compute'
   const snaps = tool === 'snap-take' || tool === 'snap-restore'
   const thumbs = tool === 'thumbs'
-  const standing = tool === 'automate' || tool === 'repos' || tool === 'check' || sums || snaps || thumbs
+  const mkv = tool === 'mkv'
+  const standing = tool === 'automate' || tool === 'repos' || tool === 'check' || sums || snaps || thumbs || mkv
 
   useEffect(() => {
     if (dupes || bydate || flatten || times || standing) return undefined
@@ -370,6 +404,14 @@ export function OrganizerTool({ tool, path, vault, providers = [], onClose, onDo
      pictures land, so it has no onDone of its own to call. */
   if (thumbs) {
     return <MakeThumbnails path={path} vault={vault} onClose={onClose} />
+  }
+
+  /* Converting the folder's streams asks its own question too — which files
+     are streams is their stored type, which a survey does not carry. Its
+     dialog closes as the queue is filled, and the strip over the file list
+     redraws the listing as each MKV lands. */
+  if (mkv) {
+    return <ConvertFolder path={path} vault={vault} onClose={onClose} />
   }
 
   if (tool === 'repos') {
@@ -438,6 +480,132 @@ const TITLES = {
   prune: 'Remove empty folders',
   purge: 'Remove files by type',
   pick: 'Select files by type',
+  mkv: 'Convert streams to MKV',
+}
+
+/* --- Convert streams to MKV -------------------------------------------- */
+
+/* Every transport stream in the folder, as an MKV.
+
+   A ".ts" is what a film saved from an HLS playlist is: a whole film in a
+   container that does not say how long it runs, cannot be sought in, and
+   that no browser plays. One of them is converted from its own preview
+   (ConvertMkv.jsx); a season of them is forty previews to open, which is the
+   reason for this.
+
+   It is not a new job. The server converts one film at a time with the rest
+   in a queue, and this fills the queue in one ask — so each film gets what a
+   single conversion promises: nothing re-encoded, the MKV held against the
+   stream's tracks and running time before the stream is removed, and a
+   stream that fails that is left exactly as it was.
+
+   The count comes first, as in every dialog here, and is the server's
+   (api.folderMkvPlan): which files are streams is told by the type each was
+   stored with. The folders below are a choice only when there is something
+   in both places to choose between. Pressing the button queues them and
+   closes; the strip above the file list carries it from there, and stops
+   it. */
+function ConvertFolder({ path, vault, onClose }) {
+  const [plan, setPlan] = useState(null)
+  const [error, setError] = useState(null)
+  const [below, setBelow] = useState(false)
+  const [starting, setStarting] = useState(false)
+  const job = useFolderMkv()
+
+  useEffect(() => {
+    let live = true
+    setPlan(null)
+    setError(null)
+    api.folderMkvPlan(path, vault)
+      .then((resp) => { if (live) setPlan(resp) })
+      .catch((err) => { if (live) setError(err.message) })
+    return () => { live = false }
+  }, [path, vault])
+
+  const title = TITLES.mkv
+  const here = path === '/' ? 'The whole vault' : path
+
+  if (error || !plan) {
+    return (
+      <Modal title={title} subtitle={here} onClose={onClose} width={480}>
+        {error
+          ? <Banner tone="error">{error}</Banner>
+          : <div style={{ padding: '28px', textAlign: 'center' }}><Spinner size={18} /></div>}
+        <Buttons onClose={onClose} />
+      </Modal>
+    )
+  }
+
+  const choice = folderMkvDeepChoice(plan)
+  const deep = choice.forced || (choice.offered && below)
+  const count = folderMkvCount(plan, deep)
+  const row = folderMkvRow(plan)
+  const waiting = job.status?.running
+    ? `A film is being converted now${mkvWaitingText(job.status) ? `, with ${mkvWaitingText(job.status)}` : ''}; these go behind it.`
+    : ''
+
+  const begin = async () => {
+    setStarting(true)
+    const started = await job.start(path, { deep, vault })
+    setStarting(false)
+    if (started) onClose()
+  }
+
+  if (row.disabled) {
+    return (
+      <Modal title={title} subtitle={here} onClose={onClose} width={480}>
+        <Banner tone="info">{row.hint}.</Banner>
+        <Buttons onClose={onClose} />
+      </Modal>
+    )
+  }
+
+  return (
+    <Modal title={title} subtitle={here} onClose={onClose} width={480}>
+      <Count lines={[
+        [count.streams, `transport stream${count.streams === 1 ? '' : 's'} to convert, ${formatBytes(count.bytes)} in all${choice.forced ? ' — all in the folders below this one' : ''}`],
+        count.taken > 0 && [count.taken, `left alone: ${count.taken === 1 ? 'its MKV is' : 'their MKVs are'} already beside ${count.taken === 1 ? 'it' : 'them'}`],
+      ].filter(Boolean)} />
+
+      {choice.offered && (
+        <Choice
+          checked={below}
+          onChange={setBelow}
+          label="And the folders below this one"
+          hint={`${plan.all.streams - plan.here.streams} more in the folders under here. Off, only the ${plan.here.streams} directly in this folder ${plan.here.streams === 1 ? 'is' : 'are'} converted.`}
+        />
+      )}
+
+      <ul style={{
+        margin: '0 0 14px', paddingLeft: '18px',
+        fontFamily: FONT.sans, fontSize: '11.5px', lineHeight: 1.6, color: COLORS.textDim,
+      }}>
+        <li>Every track is copied into an MKV of the same name; nothing is re-encoded.</li>
+        <li>Each MKV is checked against its stream — the same tracks, the same running time — and only then takes the stream’s place. One that is not the same film is not stored, and its stream stays as it is.</li>
+        <li>One film at a time. Each is read from the accounts, written to this machine’s disk, and stored again, so a folder of films is hours rather than minutes.</li>
+      </ul>
+
+      {waiting && <Banner tone="info">{waiting}</Banner>}
+      {job.error && <Banner tone="error">{job.error}</Banner>}
+
+      <p style={{
+        margin: '0 0 16px', fontFamily: FONT.sans, fontSize: '11.5px',
+        color: COLORS.textMuted, lineHeight: 1.6,
+      }}>
+        It runs on the server: this closes, and you can close the page or let the phone
+        sleep — the bar above the file list says where it has got to. Stopping it there
+        stops the film in hand, which keeps nothing, and empties the queue; what has
+        already been converted stays converted.
+      </p>
+
+      <Actions>
+        <Button variant="primary" disabled={starting || count.streams === 0} onClick={begin}>
+          {starting ? 'Starting…' : `Convert ${count.streams} to MKV`}
+        </Button>
+        <Button variant="ghost" onClick={onClose}>Cancel</Button>
+      </Actions>
+    </Modal>
+  )
 }
 
 /* --- Flatten ---------------------------------------------------------- */

@@ -3,7 +3,7 @@
 `🗂` in the toolbar (**Organize and automate**) acts on the folder you are
 standing in and everything under it. This page covers its entries: seven that tidy
 the tree, three that check whether files still come back right, one that makes
-missing thumbnails, and two for snapshots. It also covers the figures a folder's own menu shows. The two
+missing thumbnails, one that converts films kept as streams, and two for snapshots. It also covers the figures a folder's own menu shows. The two
 standing instructions at the bottom of the menu have pages of their own:
 
 | Entry | Covered in |
@@ -12,6 +12,7 @@ standing instructions at the bottom of the menu have pages of their own:
 | Find and fix corrupt files | [Finding corrupt files](#finding-corrupt-files-and-fixing-them) |
 | Check files against their checksums, Calculate missing checksums | [Checksums](#checksums-and-the-ledger) |
 | Make missing thumbnails | [Thumbnails](#making-missing-thumbnails) |
+| Convert streams to MKV | [Converting a folder's streams](#converting-a-folders-streams-to-mkv) |
 | Take a snapshot, Restore a snapshot | [Snapshots](#snapshots-of-a-folder) |
 | Look after this folder | [Maintenance](maintenance.md) |
 | Repositories kept here | [Repositories](repositories.md) |
@@ -364,6 +365,31 @@ it again tries the failed ones once more.
 PNG, GIF and HEIC/HEIF (iPhone photos) on every machine. A PDF's first page
 needs `pdftoppm` on the server (`sudo apt install poppler-utils` on a Pi); on a
 machine without it, PDFs are counted as failed with a note saying so.
+
+## Converting a folder's streams to MKV
+
+**Convert streams to MKV** converts every transport stream in the folder (a
+`.ts` film, as saved from an HLS playlist; also `.m2ts`, `.mts`) to an MKV of
+the same name. It is the conversion a single film's preview offers — see
+[Convert a disc image to MKV](streaming.md#convert-a-disc-image-to-mkv) —
+asked of a whole folder at once:
+
+- The dialog counts the streams first. Where the folders below hold streams
+  too, **And the folders below this one** includes them; off, only the files
+  directly in the folder are converted.
+- The films are converted one at a time, in the background, on the server. The
+  bar above the file list shows the one in hand and how many are waiting, and
+  **Stop** there stops it and empties the queue. What has already been
+  converted stays converted.
+- Nothing is re-encoded. Each MKV is checked against its stream — the same
+  tracks, the same running time — and only then takes the stream's place. One
+  that fails is not stored, and its stream is left as it was.
+- A stream whose MKV is already beside it is left alone, and so is a `.ts`
+  that is source code rather than a film.
+
+The entry is greyed out when the folder has no stream to convert, in it or
+below it, and when the machine running SAND has no ffmpeg; the line under it
+says which.
 
 ## Snapshots of a folder
 

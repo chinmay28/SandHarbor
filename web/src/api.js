@@ -1325,6 +1325,18 @@ export const api = {
   mkvStop: () => request('/api/mkv', { method: 'DELETE' }),
   /* Whether transport streams are converted as they arrive over WebDAV. */
   mkvAuto: (on) => request('/api/mkv/auto', { method: 'PUT', body: { on } }),
+  /* Every transport stream in a folder at once (internal/server/folder_mkv.go).
+     The plan is read from the index alone: {path, available, reason?, here,
+     all}, where `here` counts the streams directly in the folder and `all`
+     those below it too, each as {streams, bytes, taken} — `taken` being the
+     streams left alone because their MKV is already beside them. Starting
+     puts them in the queue behind whatever is running, and answers with
+     mkvStatus plus {queued, taken}. */
+  folderMkvPlan: (path, vault = '') =>
+    request(`/api/folders/mkv?path=${encodeURIComponent(path)}${vaultParam(vault)}`),
+  folderMkvStart: (path, { deep = false, vault = '' } = {}) =>
+    request(`/api/folders/mkv${vault ? `?vault=${encodeURIComponent(vault)}` : ''}`,
+      { method: 'POST', body: { path, deep } }),
 
   movie: (id) => request(`/api/files/${encodeURIComponent(id)}/movie`),
   /* Look one file up now. With nothing passed it searches for whatever the

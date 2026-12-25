@@ -80,3 +80,51 @@ export function mkvRecentLine(o) {
   if (o.kept) return { tone: 'warn', text: `${name}${auto}: ${o.name} made. ${o.kept}` }
   return { tone: 'success', text: `${name}${auto}: ${o.name} made beside it.` }
 }
+
+/* --- A whole folder ---------------------------------------------------- */
+
+const streams = (n) => `${n} transport stream${n === 1 ? '' : 's'}`
+
+/* Whether the organizer's menu should offer converting a folder, and what
+   the row says either way. `plan` is api.folderMkvPlan's answer — null while
+   it is being asked, and undefined-safe when asking failed. The row is off
+   until there is an answer, off on a machine with no ffmpeg, and off for a
+   folder with no stream in it or under it. */
+export function folderMkvRow(plan) {
+  if (!plan) return { disabled: true, hint: 'Looking for transport streams (.ts films) here…' }
+  if (!plan.available) {
+    return { disabled: true, hint: plan.reason || 'This machine cannot convert films to MKV.' }
+  }
+  const here = plan.here?.streams || 0
+  const all = plan.all?.streams || 0
+  if (all === 0) {
+    return {
+      disabled: true,
+      hint: (plan.all?.taken || 0) > 0
+        ? 'Every transport stream here already has its MKV beside it'
+        : 'No transport streams (.ts films) in this folder or below it',
+    }
+  }
+  const where = here === all
+    ? 'in this folder'
+    : here === 0 ? 'in the folders below' : `here and below, ${here} of them in this folder`
+  return {
+    disabled: false,
+    hint: `${streams(all)} ${where} — each rewritten as an MKV that seeks and plays anywhere, one after another in the background`,
+  }
+}
+
+/* What the dialog's button would take on: the folder's own streams, or with
+   `deep` those in the folders below as well. */
+export function folderMkvCount(plan, deep) {
+  return (deep ? plan?.all : plan?.here) || { streams: 0, bytes: 0, taken: 0 }
+}
+
+/* Whether the dialog has a choice to offer at all: only when the folders
+   below hold streams this one does not. With none here, below is all there
+   is and the choice is made. */
+export function folderMkvDeepChoice(plan) {
+  const here = plan?.here?.streams || 0
+  const all = plan?.all?.streams || 0
+  return { offered: here > 0 && all > here, forced: here === 0 && all > 0 }
+}
