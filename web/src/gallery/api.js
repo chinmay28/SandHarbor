@@ -53,7 +53,10 @@ export const api = {
     request(`/api/gallery/albums/${id}/items`, { method: 'POST', body: { add, remove } }),
 
   upload: (formData, signal) => request('/api/gallery/uploads', { method: 'POST', formData, signal }),
-  deleteFile: (id) => request(`/api/gallery/files/${id}`, { method: 'DELETE' }),
+  // A delete is a run on the vault: started here, followed and stopped below.
+  deletePictures: (ids) => request('/api/gallery/delete', { method: 'POST', body: { ids } }),
+  deleteRuns: () => request('/api/delete/runs'),
+  stopDelete: (run) => request(`/api/delete/runs/${run}`, { method: 'DELETE' }),
   setPreview: (id, blob) => fetch(`/api/gallery/files/${id}/preview`, { method: 'PUT', body: blob, credentials: 'same-origin' }),
   previewURL: (id) => `/api/gallery/files/${id}/preview`,
   setThumb: (id, blob) => fetch(`/api/files/${id}/thumb`, { method: 'PUT', body: blob, credentials: 'same-origin' }),

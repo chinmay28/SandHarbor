@@ -127,6 +127,12 @@ type erasePlan struct {
 	// rather than an error: a selection deleted twice names files the first
 	// time took.
 	missing []string
+
+	// after, when set, runs once the files in ids have been dealt with,
+	// however that went — finished, stopped or failed. It is for what must
+	// follow the files out (the gallery's previews of them) and is no part
+	// of the count.
+	after func()
 }
 
 type eraseFolder struct {
@@ -211,6 +217,9 @@ func (s *Server) runErase(ctx context.Context, v *vault.Vault, plan *erasePlan, 
 
 	if len(plan.ids) > 0 {
 		got, err := v.DeleteMany(ctx, plan.ids, watch)
+		if plan.after != nil {
+			plan.after()
+		}
 		if got != nil {
 			report.Deleted += got.Deleted
 			report.Missing = append(report.Missing, got.Missing...)

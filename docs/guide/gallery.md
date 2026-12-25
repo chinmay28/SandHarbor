@@ -62,6 +62,13 @@ selection the bar at the top offers **Add to album** and **Delete**. Delete
 means what it says: the file is erased from the vault, as it would be in SAND
 Vault.
 
+A delete is the vault's work, not the page's. A selection shows how far it has
+got, with two choices: **Cancel**, which stops it and keeps whatever has not
+been erased yet, and **Run in background**, which tucks it into a line above
+the pictures. It carries on with the page closed, and is shown again when the
+page is reopened. A single picture deleted from the viewer goes straight to
+that line.
+
 ## Albums
 
 An album is a named list of pictures. Adding a picture to an album does not

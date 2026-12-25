@@ -111,6 +111,22 @@ ordinary small vault file at
 - `DELETE /api/gallery/files/{id}` deletes the file as the vault does, then its
   preview.
 
+## Deleting
+
+The page deletes with `POST /api/gallery/delete {"ids": [...]}`, one picture or
+a selection alike. It answers `202` with a detached delete run — the same run
+SAND Vault's own deletes are (`internal/server/erase_runs.go`) — so the
+pictures are erased a few abreast (`Tuning.EraseWindow`) in one index write,
+with no request held open. The page follows the run through
+`GET /api/delete/runs`, stops or dismisses it with
+`DELETE /api/delete/runs/{run}`, and on loading picks up any still going. IDs
+that name nothing are reported as missing rather than failing the rest; a
+selection none of which exists is answered `200` with nothing deleted.
+
+The run counts pictures only. Their previews follow once the pictures are out
+of the index, and only those of pictures that are actually gone, so a delete
+stopped part-way keeps the previews of what it did not reach.
+
 Previews are disposable: deleting the folder loses nothing that cannot be made
 again.
 

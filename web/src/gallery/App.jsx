@@ -7,6 +7,8 @@ import Viewer from './Viewer'
 import { AddToAlbums, AlbumGrid, AlbumView } from './Albums'
 import Settings, { Setup } from './Settings'
 import { uploadFiles } from './uploads'
+import { followRun, outcomeText } from './deletes'
+import { DeleteSheet, DeleteStrip } from './Deletes'
 
 /* Where the app is, read from the address so Back works and a reload stays
    put: #/ is the timeline, #/albums, #/albums/<id>, #/settings. */
@@ -97,7 +99,10 @@ export default function App() {
   const [selection, setSelection] = useState(() => new Map())
   const [viewer, setViewer] = useState(null)
   const [adding, setAdding] = useState(null)
-  const [deleting, setDeleting] = useState(false)
+  const [deleting, setDeleting] = useState(false) // false | 'asking' | 'starting'
+  const [erases, setErases] = useState([])        // deletes under way: { id, run, background, stopping }
+  const following = useRef(new Set())
+  const asking = useRef(false)
   const [upload, setUpload] = useState(null)
   const [notice, setNotice] = useState('')
   const picker = useRef(null)
@@ -117,6 +122,41 @@ export default function App() {
     } catch (err) { if (!guard(err)) setNotice(err.message) }
   }, [guard])
 
+  /* What a delete changes: the timeline, and the albums' counts. */
+  const refresh = useCallback(async () => {
+    setVersion((n) => n + 1)
+    try { setGallery(await api.gallery()) } catch { /* the next load says */ }
+    loadTimeline()
+  }, [loadTimeline])
+
+  /* Follow a delete the vault is running until it ends, then say how it
+     went. One started here is dismissed from the vault's list when it is
+     over; one found already running is left for whoever started it. */
+  const follow = useCallback(async (run, { background, mine }) => {
+    if (following.current.has(run.id)) return
+    following.current.add(run.id)
+    setErases((list) => [...list, { id: run.id, run, background, stopping: false }])
+    const final = await followRun(run.id, {
+      list: api.deleteRuns,
+      halt: guard,
+      onProgress: (now) => setErases((list) => list.map((e) => (e.id === run.id ? { ...e, run: now } : e))),
+    })
+    following.current.delete(run.id)
+    setErases((list) => list.filter((e) => e.id !== run.id))
+    if (final === undefined) return
+    if (final && mine) api.stopDelete(final.id).catch(() => {})
+    setNotice(outcomeText(final))
+    refresh()
+  }, [guard, refresh])
+
+  /* Deletes sent to the background outlive the page: pick up any still going. */
+  const adoptDeletes = useCallback(async () => {
+    try {
+      const { runs = [] } = await api.deleteRuns()
+      for (const run of runs) if (run.detached && !run.done) follow(run, { background: true, mine: false })
+    } catch { /* nothing to show */ }
+  }, [follow])
+
   const start = useCallback(async () => {
     try {
       const status = await api.status()
@@ -126,13 +166,14 @@ export default function App() {
       setGallery(g)
       if (!g.configured) return setPhase('setup')
       await loadTimeline()
+      adoptDeletes()
       return setPhase('ready')
     } catch (err) {
       if (guard(err)) return undefined
       setFatal(err.message)
       return setPhase('error')
     }
-  }, [guard, loadTimeline])
+  }, [guard, loadTimeline, adoptDeletes])
 
   useEffect(() => { start() }, [start])
 
@@ -157,17 +198,34 @@ export default function App() {
     loadTimeline()
   }
 
+  /* Hand pictures to the vault to erase, as one run. A selection's run opens
+     in front, where it can be watched, cancelled or sent to the background;
+     a single picture's goes straight to the background. */
   const removeFiles = async (items) => {
-    let failed = 0
-    for (const item of items) {
-      try { await api.deleteFile(item.id) } catch (err) { if (guard(err)) return; failed++ }
-    }
-    if (failed) setNotice(`${failed} could not be deleted`)
-    clearSelection(); setDeleting(false); setViewer(null)
-    setVersion((n) => n + 1)
-    try { setGallery(await api.gallery()) } catch { /* the next load says */ }
-    loadTimeline()
+    if (asking.current) return // a second tap while the first is being answered
+    asking.current = true
+    setDeleting((was) => (was ? 'starting' : was))
+    try {
+      const resp = await api.deletePictures(items.map((item) => item.id))
+      setViewer(null); clearSelection()
+      if (resp.run) follow(resp.run, { background: items.length === 1, mine: true })
+      else { setNotice('Already deleted'); refresh() }
+    } catch (err) {
+      if (!guard(err)) setNotice(`Could not delete: ${err.message}`)
+    } finally { asking.current = false; setDeleting(false) }
   }
+
+  const stopDelete = async (id) => {
+    setErases((list) => list.map((e) => (e.id === id ? { ...e, stopping: true } : e)))
+    try { await api.stopDelete(id) } catch (err) {
+      if (guard(err)) return
+      // 404: it ended in the meantime, and the follower is about to say so.
+      if (err.status !== 404) setNotice(`Could not cancel: ${err.message}`)
+      setErases((list) => list.map((e) => (e.id === id ? { ...e, stopping: false } : e)))
+    }
+  }
+  const setBackground = (id, background) =>
+    setErases((list) => list.map((e) => (e.id === id ? { ...e, background } : e)))
 
   const removeFromAlbum = async () => {
     try {
@@ -207,6 +265,7 @@ export default function App() {
   }
 
   const selecting = selection.size > 0
+  const front = erases.find((e) => !e.background)
   const openViewer = (items, index) => setViewer({ items, index })
   const title = TABS.find((t) => t.id === route.tab).label
 
@@ -226,7 +285,7 @@ export default function App() {
       <span role="status" style={{ flex: 1, fontSize: '17px', fontWeight: 650, paddingLeft: '4px' }}>{selection.size} selected</span>
       <IconButton icon="albums" label="Add to album" onClick={() => setAdding([...selection.values()])} />
       {route.album && <IconButton icon="link" label="Remove from this album" onClick={removeFromAlbum} />}
-      <IconButton icon="trash" label="Delete from vault" onClick={() => setDeleting(true)} />
+      <IconButton icon="trash" label="Delete from vault" onClick={() => setDeleting('asking')} />
     </header>
   ) : !wide && (
     <header style={{ display: 'flex', alignItems: 'center', gap: '10px', minHeight: '60px', padding: '0 10px 0 14px', flexShrink: 0 }}>
@@ -320,6 +379,9 @@ export default function App() {
             </span>
           </div>
         )}
+        {erases.filter((e) => e.background).map((e) => (
+          <DeleteStrip key={e.id} entry={e} onShow={() => setBackground(e.id, false)} onStop={() => stopDelete(e.id)} />
+        ))}
         <main id="gallery-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: wide ? '0 12px 0 10px' : 0 }}>
           {!wide && !selecting && route.tab !== 'photos' && !route.album && (
             <h1 style={{ margin: 0, padding: '6px 14px 12px', fontSize: '22px', fontWeight: 650 }}>{title}</h1>
@@ -356,8 +418,12 @@ export default function App() {
         <Sheet title={`Delete ${selection.size} from the vault?`} onClose={() => setDeleting(false)} wide={wide}>
           <p style={{ margin: 0, fontSize: '14px', lineHeight: 1.5, color: COLORS.textDim }}>
             This erases the files themselves, from every cloud, and takes them out of every album. It cannot be undone.</p>
-          <Button danger onClick={() => removeFiles([...selection.values()])}>Delete</Button>
+          <Button danger disabled={deleting === 'starting'} onClick={() => removeFiles([...selection.values()])}>
+            {deleting === 'starting' ? 'Starting…' : 'Delete'}</Button>
         </Sheet>
+      )}
+      {front && (
+        <DeleteSheet entry={front} wide={wide} onBackground={() => setBackground(front.id, true)} onStop={() => stopDelete(front.id)} />
       )}
       {notice && (
         <p role="status" style={{ position: 'fixed', left: '50%', bottom: wide ? '24px' : '84px', transform: 'translateX(-50%)', margin: 0, zIndex: 20,

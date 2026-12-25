@@ -1073,6 +1073,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	protected["GET /api/gallery/files/{id}/preview"] = s.handleGalleryPreview
 	protected["PUT /api/gallery/files/{id}/preview"] = s.handleGalleryPreviewSet
 	protected["DELETE /api/gallery/files/{id}"] = s.handleGalleryFileDelete
+	protected["POST /api/gallery/delete"] = s.handleGalleryDelete
 	protected["POST /api/gallery/albums"] = s.handleAlbumCreate
 	protected["PATCH /api/gallery/albums/{id}"] = s.handleAlbumUpdate
 	protected["DELETE /api/gallery/albums/{id}"] = s.handleAlbumDelete
