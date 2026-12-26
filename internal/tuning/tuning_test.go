@@ -386,3 +386,70 @@ func TestFormatBytes(t *testing.T) {
 		}
 	}
 }
+
+// A systemd service is not in the root cgroup: its MemoryMax and CPUQuota are
+// written to the unit's own directory, which /proc/self/cgroup names. Reading
+// the root alone finds no limit there, and the process is then sized to the
+// whole machine however little its unit allows it.
+func TestDetectReadsTheLimitsOfTheProcessesOwnCgroup(t *testing.T) {
+	dir := t.TempDir()
+	cg, proc := filepath.Join(dir, "cgroup"), filepath.Join(dir, "proc")
+	unit := filepath.Join(cg, "system.slice", "sand.service")
+	os.MkdirAll(unit, 0o755)
+	os.MkdirAll(filepath.Join(proc, "self"), 0o755)
+	t.Cleanup(func() { cgroupRoot, procRoot = "/sys/fs/cgroup", "/proc" })
+	cgroupRoot, procRoot = cg, proc
+
+	os.WriteFile(filepath.Join(proc, "meminfo"), []byte("MemTotal:       65536000 kB\n"), 0o644)
+	os.WriteFile(filepath.Join(proc, "self", "cgroup"), []byte("0::/system.slice/sand.service\n"), 0o644)
+	// As on a real host: the root has neither file, the slice has no limit.
+	os.WriteFile(filepath.Join(cg, "system.slice", "memory.max"), []byte("max\n"), 0o644)
+	os.WriteFile(filepath.Join(cg, "system.slice", "cpu.max"), []byte("max 100000\n"), 0o644)
+	os.WriteFile(filepath.Join(unit, "memory.max"), []byte("8589934592\n"), 0o644)
+	os.WriteFile(filepath.Join(unit, "cpu.max"), []byte("400000 100000\n"), 0o644)
+
+	if mem, source := DetectMemory(); mem != 8*gib || source != "its cgroup allows" {
+		t.Errorf("DetectMemory = %d, %q; want the unit's 8 GiB", mem, source)
+	}
+	if cpus, source := DetectCPUs(); cpus != 4 || source != "its cgroup allows" {
+		t.Errorf("DetectCPUs = %d, %q; want the unit's 4", cpus, source)
+	}
+
+	// A tighter limit on the slice binds the unit inside it.
+	os.WriteFile(filepath.Join(cg, "system.slice", "memory.max"), []byte("2147483648\n"), 0o644)
+	os.WriteFile(filepath.Join(cg, "system.slice", "cpu.max"), []byte("100000 100000\n"), 0o644)
+	if mem, _ := DetectMemory(); mem != 2*gib {
+		t.Errorf("DetectMemory = %d; want the slice's 2 GiB, the lower of the two", mem)
+	}
+	if cpus, _ := DetectCPUs(); cpus != 1 {
+		t.Errorf("DetectCPUs = %d; want the slice's 1, the lower of the two", cpus)
+	}
+}
+
+func TestCgroupDirsRunFromTheProcessesOwnCgroupUpToTheRoot(t *testing.T) {
+	proc := t.TempDir()
+	os.MkdirAll(filepath.Join(proc, "self"), 0o755)
+	write := func(text string) {
+		os.WriteFile(filepath.Join(proc, "self", "cgroup"), []byte(text), 0o644)
+	}
+	cases := []struct {
+		name, file string
+		want       []string
+	}{
+		{"a service", "0::/system.slice/sand.service\n", []string{"/cg/system.slice/sand.service", "/cg/system.slice", "/cg"}},
+		{"a container", "0::/\n", []string{"/cg"}},
+		{"cgroup v1 beside v2", "12:memory:/x\n0::/user.slice\n", []string{"/cg/user.slice", "/cg"}},
+		{"cgroup v1 alone", "12:memory:/x\n", []string{"/cg"}},
+		{"outside the namespace", "0::/../../system.slice\n", []string{"/cg"}},
+	}
+	for _, c := range cases {
+		write(c.file)
+		got := CgroupDirs("/cg", proc)
+		if strings.Join(got, " ") != strings.Join(c.want, " ") {
+			t.Errorf("%s: CgroupDirs = %v, want %v", c.name, got, c.want)
+		}
+	}
+	if got := CgroupDirs("/cg", filepath.Join(proc, "nowhere")); len(got) != 1 || got[0] != "/cg" {
+		t.Errorf("with no /proc/self/cgroup: CgroupDirs = %v, want the root alone", got)
+	}
+}

@@ -171,3 +171,33 @@ func TestGateStopsWithItsContext(t *testing.T) {
 		t.Fatalf("err = %v, want cancelled", err)
 	}
 }
+
+// A unit's MemoryMax is on the unit's own cgroup, not on the root, and a
+// limit on the slice above binds it too: the one with the least left counts.
+func TestReadMemoryFindsTheCeilingOnTheProcessesOwnCgroup(t *testing.T) {
+	dir := t.TempDir()
+	proc, cg := filepath.Join(dir, "proc"), filepath.Join(dir, "cg")
+	unit := filepath.Join(cg, "system.slice", "sand.service")
+	os.MkdirAll(filepath.Join(proc, "self"), 0o755)
+	os.MkdirAll(unit, 0o755)
+	os.WriteFile(filepath.Join(proc, "meminfo"), []byte("MemAvailable:    8000000 kB\n"), 0o644)
+	os.WriteFile(filepath.Join(proc, "self", "cgroup"), []byte("0::/system.slice/sand.service\n"), 0o644)
+	os.WriteFile(filepath.Join(unit, "memory.max"), []byte("4194304\n"), 0o644)
+	os.WriteFile(filepath.Join(unit, "memory.current"), []byte("1048576\n"), 0o644)
+
+	defer func(p, c string) { procRoot, cgroupRoot = p, c }(procRoot, cgroupRoot)
+	procRoot, cgroupRoot = proc, cg
+
+	m := ReadMemory()
+	if m.Limit != 4194304 || m.Used != 1048576 || m.Headroom() != 3145728 {
+		t.Fatalf("got %+v with headroom %d, want the unit's ceiling and use", m, m.Headroom())
+	}
+
+	// The slice allows more in all but has less of it left.
+	os.WriteFile(filepath.Join(cg, "system.slice", "memory.max"), []byte("8388608\n"), 0o644)
+	os.WriteFile(filepath.Join(cg, "system.slice", "memory.current"), []byte("7340032\n"), 0o644)
+	m = ReadMemory()
+	if m.Limit != 8388608 || m.Headroom() != 1048576 {
+		t.Fatalf("got %+v with headroom %d, want the slice's ceiling, which has the least left", m, m.Headroom())
+	}
+}

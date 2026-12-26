@@ -57,10 +57,18 @@ func ReadMemory() Memory {
 	if kb, ok := meminfoField(procRoot+"/meminfo", "MemAvailable:"); ok {
 		m.Available = kb << 10
 	}
-	if limit, ok := readInt(cgroupRoot + "/memory.max"); ok && limit > 0 {
-		m.Limit = limit
-		if used, ok := readInt(cgroupRoot + "/memory.current"); ok {
-			m.Used = used
+	// The ceiling that counts is the one with the least left under it, and it
+	// may be the process's own cgroup or any above it: a unit's MemoryMax is
+	// on the unit's cgroup, a slice's on the slice.
+	left := int64(-1)
+	for _, dir := range tuning.CgroupDirs(cgroupRoot, procRoot) {
+		limit, ok := readInt(dir + "/memory.max")
+		if !ok || limit <= 0 {
+			continue
+		}
+		used, _ := readInt(dir + "/memory.current")
+		if room := max(limit-used, 0); left < 0 || room < left {
+			left, m.Limit, m.Used = room, limit, used
 		}
 	}
 	return m

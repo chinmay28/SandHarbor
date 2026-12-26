@@ -75,47 +75,98 @@ func DetectCPUs() (int, string) {
 	return cpus, "this machine has"
 }
 
-// cgroupMemoryLimit reads the memory ceiling of the cgroup this process is in.
+// CgroupDirs lists the directories that hold the limits on this process: its
+// own cgroup first, then each cgroup above it, ending at the root of the
+// hierarchy. cgroupRoot is where cgroup v2 is mounted and procRoot is /proc.
+//
+// The process's own cgroup is what /proc/self/cgroup names, and it is not the
+// root unless the process is in a container that was given a cgroup namespace
+// of its own. A systemd service is in /system.slice/<unit>, and that
+// directory is where the unit's MemoryMax and CPUQuota are written — the root
+// has no memory.max at all. The cgroups above are listed because a limit on a
+// slice binds everything inside it just the same.
+//
+// Where /proc/self/cgroup cannot be read, or names no cgroup v2 path, the
+// answer is the root alone.
 //
 // Only cgroup v2 is consulted. Every distribution SAND is deployed on — and
 // Raspberry Pi OS in particular — has used the unified hierarchy for years.
-func cgroupMemoryLimit() (int64, bool) {
-	text, ok := readTrimmed(cgroupRoot + "/memory.max")
-	if !ok || text == "" || text == "max" {
-		return 0, false
+func CgroupDirs(cgroupRoot, procRoot string) []string {
+	own := "/"
+	if raw, err := os.ReadFile(procRoot + "/self/cgroup"); err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			// cgroup v2 is the one line with hierarchy 0 and no controllers.
+			if path, ok := strings.CutPrefix(line, "0::"); ok {
+				own = strings.TrimSpace(path)
+				break
+			}
+		}
 	}
-	value, err := strconv.ParseInt(text, 10, 64)
-	if err != nil || value <= 0 {
-		return 0, false
+	// A path that climbs out of this process's cgroup namespace cannot be
+	// followed from inside it.
+	if !strings.HasPrefix(own, "/") || strings.Contains(own, "..") {
+		own = "/"
 	}
-	return value, true
+
+	var dirs []string
+	for path := strings.TrimRight(own, "/"); path != ""; path = path[:strings.LastIndex(path, "/")] {
+		dirs = append(dirs, cgroupRoot+path)
+	}
+	return append(dirs, cgroupRoot)
 }
 
-// cgroupCPUQuota reads the CPU ceiling of the cgroup this process is in, as a
-// whole number of CPUs rounded up: "150000 100000" is one and a half CPUs,
-// which is two threads' worth of work to schedule.
+// cgroupMemoryLimit reads the memory ceiling this process is under: the
+// lowest memory.max of its own cgroup and the ones above it.
+func cgroupMemoryLimit() (int64, bool) {
+	var lowest int64
+	for _, dir := range CgroupDirs(cgroupRoot, procRoot) {
+		text, ok := readTrimmed(dir + "/memory.max")
+		if !ok || text == "" || text == "max" {
+			continue
+		}
+		value, err := strconv.ParseInt(text, 10, 64)
+		if err != nil || value <= 0 {
+			continue
+		}
+		if lowest == 0 || value < lowest {
+			lowest = value
+		}
+	}
+	return lowest, lowest > 0
+}
+
+// cgroupCPUQuota reads the CPU ceiling this process is under — the lowest
+// cpu.max of its own cgroup and the ones above it — as a whole number of CPUs
+// rounded up: "150000 100000" is one and a half CPUs, which is two threads'
+// worth of work to schedule.
 func cgroupCPUQuota() (int, bool) {
-	text, ok := readTrimmed(cgroupRoot + "/cpu.max")
-	if !ok {
-		return 0, false
+	lowest := 0
+	for _, dir := range CgroupDirs(cgroupRoot, procRoot) {
+		text, ok := readTrimmed(dir + "/cpu.max")
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(text)
+		if len(fields) != 2 || fields[0] == "max" {
+			continue
+		}
+		quota, err := strconv.ParseInt(fields[0], 10, 64)
+		if err != nil || quota <= 0 {
+			continue
+		}
+		period, err := strconv.ParseInt(fields[1], 10, 64)
+		if err != nil || period <= 0 {
+			continue
+		}
+		cpus := int((quota + period - 1) / period)
+		if cpus < 1 {
+			cpus = 1
+		}
+		if lowest == 0 || cpus < lowest {
+			lowest = cpus
+		}
 	}
-	fields := strings.Fields(text)
-	if len(fields) != 2 || fields[0] == "max" {
-		return 0, false
-	}
-	quota, err := strconv.ParseInt(fields[0], 10, 64)
-	if err != nil || quota <= 0 {
-		return 0, false
-	}
-	period, err := strconv.ParseInt(fields[1], 10, 64)
-	if err != nil || period <= 0 {
-		return 0, false
-	}
-	cpus := int((quota + period - 1) / period)
-	if cpus < 1 {
-		cpus = 1
-	}
-	return cpus, true
+	return lowest, lowest > 0
 }
 
 // totalSystemMemory reports the machine's physical memory.
