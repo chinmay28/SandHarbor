@@ -120,6 +120,10 @@ func (v *Vault) scatterChunked(ctx context.Context, scope Scope, name string, da
 	// index honest at the cost of some bytes already uploaded.
 	for shard, failure := range failures {
 		out.warnings = append(out.warnings, failure.String())
+		out.failures = append(out.failures, failure)
+		if failure.Skipped {
+			continue
+		}
 		v.eraseShardChunks(context.WithoutCancel(ctx), target, plan, out.archiveID, shard, chunks.ChunkCount)
 	}
 
@@ -308,6 +312,22 @@ func (v *Vault) putChunkParts(
 		cfg := target.byID[providerID]
 		blob := encoded.Parts[number-1]
 		key := ChunkShardKey(idHex, int(index), number)
+
+		if reason, resting := target.resting[accountIDOf(cfg.ID)]; resting {
+			mu.Lock()
+			if _, already := failures[number]; !already {
+				failures[number] = ShardFailure{
+					Part:      number,
+					AccountID: accountIDOf(cfg.ID),
+					Account:   cfg.Name,
+					Kind:      string(cfg.Kind),
+					Reason:    reason,
+					Skipped:   true,
+				}
+			}
+			mu.Unlock()
+			continue
+		}
 
 		wg.Add(1)
 		go func(number int, cfg provider.Config, key string, blob []byte) {

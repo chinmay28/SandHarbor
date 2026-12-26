@@ -241,9 +241,18 @@ In the browser:
 - A folder's **⋯** menu has **Replicate this folder**, and a file's has
   **Replicate this file** and **Drop the replica**. Each shows the cost before
   anything moves.
-- Replicas are made while the vault is open, smallest file first, at the pace
-  you set. A replica is made again when the file's bytes change, when the key
-  changes after a password change, or when the policy changes.
+- Replicas are made while the vault is open, smallest file first and several
+  files at once, at the pace you set. A replica is made again when the file's
+  bytes change, when the key changes after a password change, or when the
+  policy changes.
+- A replication cloud that is down does not hold the others up. A k-of-n
+  replica that reaches at least k clouds is kept: it reads back as it is, and
+  is counted as replicated and **a shard short**. A cloud that refuses three
+  writes in a row is left out for ten minutes at a time, and the panel names
+  it. Once it takes writes again, only the missing shard is cut and written
+  to it — the file is not copied again. The one case that waits is a file
+  whose present replica is on more clouds than a new one could reach; that
+  replica is kept until the cloud is back.
 - Deleting a file erases its replica too. `--clear` keeps replicas on the
   current key and erases the ones on a retired key.
 

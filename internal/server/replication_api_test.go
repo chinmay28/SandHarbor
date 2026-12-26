@@ -5,7 +5,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 )
 
 // replicaObjectsIn counts the objects in a replica folder, which a local
@@ -124,11 +123,12 @@ func TestReplicatedFolderIsCopiedAndReadBackOverHTTP(t *testing.T) {
 		t.Errorf("root listing's replicated folders = %v", root["replicated_folders"])
 	}
 
-	// One step of the worker, as the loop would take it.
+	// One run of the worker, as the loop would take it: it goes on until
+	// there is nothing left to start.
 	v, _ := c.server.Vault()
-	step, err := c.server.replicateStep(v, time.Now())
-	if err != nil || !step.Done || step.Path != "/photos/hike.jpg" {
-		t.Fatalf("step = %+v, %v; want the photo replicated", step, err)
+	step, err := c.server.replicateRun(v)
+	if err != nil || !step.Idle {
+		t.Fatalf("run = %+v, %v; want the photo replicated and nothing left", step, err)
 	}
 	_, status = c.json(http.MethodGet, "/api/vault/replication", nil)
 	if status["replicated"] != float64(1) || status["pending"] != float64(0) {

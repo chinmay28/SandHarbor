@@ -184,7 +184,7 @@ Verified against each package's doc comment.
   `backupMu`, `rekeyMu`, `replicateMu`, `ledgerMu`, `local.mu` (the local cache's pins-wanted set and store handle). `thumbLoad` is the exception,
   taken before `mu`.
 - **One-at-a-time slots**, taken with `TryLock` and never waited on: `migrateMu`
-  (a re-encryption pass), `replicateSlot` (making a replica), `local.fill` (filling the local cache), and the automation
+  (a re-encryption pass), `local.fill` (filling the local cache), and the automation
   runner (`autoMu`). The loser returns a busy error (`ErrMigrationBusy`,
   `ErrAutomationBusy`) or retries later.
 - **Deferred work runs off the lock.** The manifest backup is *scheduled* while

@@ -144,6 +144,14 @@ type spread struct {
 	// picked to top a spread up — a part sent there would not land, and the
 	// file would come back a part short for the sake of trying.
 	avoid map[string]bool
+
+	// resting names accounts of the placement that are known not to be
+	// taking writes, each with why. Unlike avoid they stay in the placement —
+	// a replica's accounts are the policy's, and its code is as wide as they
+	// are — but nothing is sent to them: their shards are reported as
+	// failures carrying the reason given here (ShardFailure.Skipped), and
+	// the file comes back those shards short. See replicarest.go.
+	resting map[string]string
 }
 
 // check is the scheme check a spread is held to: Check for parts, and for
@@ -207,6 +215,10 @@ type placement struct {
 	scheme       archive.Scheme
 	warnings     []string
 
+	// failures is every shard that did not land, the ones warnings words.
+	// Set by the chunked paths, and on a scatter that fell short as well.
+	failures []ShardFailure
+
 	// chunkSize and chunkCount describe how the file was cut up, and are set
 	// only by the chunked path. Zero means the file was stored whole.
 	chunkSize  int64
@@ -242,6 +254,9 @@ type transferTarget struct {
 	// fallback is the vault's own default code, applied only where it fits the
 	// accounts a file actually lands on. See schemeFor.
 	fallback archive.Scheme
+
+	// resting is spread.resting: accounts nothing is sent to.
+	resting map[string]string
 }
 
 // schemeFor settles which code a file going to n accounts is cut with.
@@ -315,6 +330,7 @@ func (v *Vault) snapshotTarget(scope Scope, sp spread) (*transferTarget, error) 
 		dataKey:       dataKey,
 		policy:        v.store.Policy,
 		scheme:        sp.scheme,
+		resting:       sp.resting,
 	}
 	defaults, fallback := v.defaultsForLocked(scope)
 	t.fallback = fallback

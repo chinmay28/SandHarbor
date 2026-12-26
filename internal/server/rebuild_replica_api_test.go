@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // emptyFolder removes everything under one account's folder, which is a
@@ -55,8 +54,8 @@ func TestRebuildFromReplicaOverHTTP(t *testing.T) {
 		t.Fatalf("flagging /photos = %d %v", w.Code, status)
 	}
 	v, _ := c.server.Vault()
-	if step, err := c.server.replicateStep(v, time.Now()); err != nil || !step.Done {
-		t.Fatalf("step = %+v, %v; want the photo replicated", step, err)
+	if step, err := c.server.replicateRun(v); err != nil || !step.Idle {
+		t.Fatalf("run = %+v, %v; want the photo replicated and nothing left", step, err)
 	}
 
 	// Two of the three parts folders go dark. The parts cannot answer; the

@@ -1397,10 +1397,15 @@ A `target` is `{"account": "<id>"}` or `{"machine": "<id>", "dir?": "…"}`. Gui
 
 | Endpoint | Request | Response |
 |---|---|---|
-| `GET /api/vault/replication` | | `{policy?: {accounts, data_shards, total_shards, bytes_per_day?, paused?, level?, level_at}, folders?: {path: setting}, replicated, pending, stale, pending_bytes, replica_bytes, current?, current_done?, current_size?, warnings?, left_alone?, eta_seconds?}` |
+| `GET /api/vault/replication` | | `{policy?: {accounts, data_shards, total_shards, bytes_per_day?, paused?, level?, level_at}, folders?: {path: setting}, replicated, pending, stale, pending_bytes, short?, replica_bytes, active?: [{path, done?, size?, top_up?}], current?, current_done?, current_size?, warnings?, left_alone?, resting?: [{account_id, reason, until}], eta_seconds?}` |
 | `PUT /api/vault/replication` | `{accounts: [{id, replica_folder}], scheme, bytes_per_day, paused}` (empty `accounts` clears) | the status |
 | `POST /api/replicate` | `{path, enabled}`: `true` replicate, `false` exclude, `null` follow the parent | the status |
 | `DELETE /api/files/{id}/replica` | | `{warnings}`; `404 NO_REPLICA` |
+
+`replicated` counts every file with a readable replica of the policy's making; `short` is how many of those
+are missing a shard a cloud would not take, which is written once the cloud takes writes again. `active` is
+the files being copied now (`top_up` marks a missing shard being put on); `current*` is the first of them.
+`resting` is the replication clouds left out for now after refusing writes, and when each is next tried.
 
 ## Kept on this machine
 

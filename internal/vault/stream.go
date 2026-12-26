@@ -288,6 +288,10 @@ func (v *Vault) scatterStream(ctx context.Context, scope Scope, name string, src
 
 	for shard, failure := range failures {
 		out.warnings = append(out.warnings, failure.String())
+		out.failures = append(out.failures, failure)
+		if failure.Skipped {
+			continue
+		}
 		v.eraseShardChunks(context.WithoutCancel(ctx), target, plan, out.archiveID, shard, chunks.ChunkCount)
 	}
 

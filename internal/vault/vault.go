@@ -276,12 +276,11 @@ type Vault struct {
 	rekeyMu sync.Mutex
 	rekey   rekeyMemory
 
-	// replicateSlot is the one slot a replica is made in, taken with TryLock
-	// the way migrateMu is; replicate is what the worker remembers between
-	// steps, under replicateMu, a leaf lock like rekeyMu. See replica.go.
-	replicateSlot sync.Mutex
-	replicateMu   sync.Mutex
-	replicate     replicateMemory
+	// replicate is what the replication worker remembers between steps —
+	// the files in hand among it — under replicateMu, a leaf lock like
+	// rekeyMu. See replica.go.
+	replicateMu sync.Mutex
+	replicate   replicateMemory
 
 	// local is the cache of sealed parts kept on this machine's disk for the
 	// files and folders pinned to it, and what is remembered about it. Its
