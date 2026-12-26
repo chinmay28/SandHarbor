@@ -131,7 +131,8 @@ The machine is somebody's, and doing other things, so:
   than it is.
 - **Memory is planned per file** (`grind.Plan`) from live readings:
   `MemAvailable`, and the cgroup's `memory.max` less `memory.current` when it
-  has one, whichever is tighter. One chunk in flight is reckoned at about 7×
+  has one — its own cgroup or any above it, the one with the least left —
+  whichever is tighter. One chunk in flight is reckoned at about 7×
   the chunk size: plaintext, compressed copy, coded shards, sealed parts and
   the compressor's state. One file's work may take at most half of the
   headroom, and the window is also held to one less than the cores (a
