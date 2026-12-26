@@ -1038,7 +1038,9 @@ Erases one file's replica now; its parts are untouched.
 sand replicate status
 ```
 
-Shows the policy and how far the copies have got.
+Shows the policy and how far the copies have got: the files replicated, how
+many of those are a shard short, the files still pending, the files being
+copied now, and any cloud being left out because it keeps refusing writes.
 
 ### sand replicate run
 
@@ -1046,8 +1048,15 @@ Shows the policy and how far the copies have got.
 sand replicate run
 ```
 
-Makes the wanted replicas in the foreground, keeping to `--per-day`, for a
-machine that does not run the server. Ctrl-C stops between files.
+Makes the wanted replicas in the foreground, several files at once (as many
+as `ingest_window`, weighing no more between them than one upload window),
+keeping to `--per-day`, for a machine that does not run the server. Ctrl-C
+stops it.
+
+A cloud that refuses a shard does not stop a replica being made: it is kept on
+the clouds that took it, as long as that is enough to read it, and the missing
+shard is written by a later run. When all that is left is waiting on a cloud
+that is not taking writes, the command says so and exits.
 
 ---
 

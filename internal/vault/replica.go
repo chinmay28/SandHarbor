@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -32,6 +33,10 @@ import (
 // A replica is derived data. Everything about it can be rebuilt from the
 // parts, so a recovery drops it and the worker makes it again; and it is
 // never the copy a file depends on unless somebody asks to read from it.
+//
+// A replica cut k-of-n does not wait for all n clouds. One that lands on k
+// or more is kept and read like any other; the shards a cloud would not take
+// are put on later, cut again from the ones that did land (replicatopup.go).
 
 // Replica is one file's second placement. Immutable once committed: see the
 // note on Entry.Replica.
@@ -384,6 +389,11 @@ func (v *Vault) setReplication(s ReplicationSettings) error {
 	for _, cfg := range updated {
 		v.forgetLiveReplica(cfg.ID)
 	}
+	// And a policy set again is a reason to ask every cloud again: whatever
+	// one was being rested for may be what was just changed.
+	v.replicateMu.Lock()
+	v.replicate.rests.reset()
+	v.replicateMu.Unlock()
 	return nil
 }
 
@@ -536,12 +546,15 @@ func replicatedFoldersUnder(m *Manifest, folders []string) map[string]bool {
 // ---------------------------------------------------------------------------
 // Whether a replica is current
 
-// replicaCurrentLocked reports whether a file's replica is the one the policy
-// would make now: present, cut from the file as it is, on the policy's
-// accounts with the policy's code, and sealed under the current key. Anything
-// else is a replica to make again — the old one is erased once the new one is
-// committed, so a file is never without one in between.
-func (v *Vault) replicaCurrentLocked(e *Entry, p *ReplicationPolicy) bool {
+// replicaFitsLocked reports whether a file's replica is one the policy would
+// make now, give or take shards that have not landed: cut from the file as it
+// is, with the policy's code, sealed under the current key, on the policy's
+// accounts and nowhere else, and holding enough shards to be read. One that
+// fits is never made again — at worst it is short, and a short replica is
+// topped up (replicatopup.go). One that does not is made again, and the old
+// one erased once the new one is committed, so a file is never without one in
+// between.
+func (v *Vault) replicaFitsLocked(e *Entry, p *ReplicationPolicy) bool {
 	r := e.Replica
 	if r == nil || p == nil {
 		return false
@@ -561,7 +574,7 @@ func (v *Vault) replicaCurrentLocked(e *Entry, p *ReplicationPolicy) bool {
 	if r.DataShards != p.DataShards || r.TotalShards != p.TotalShards {
 		return false
 	}
-	if r.Redundancy() < r.TotalShards {
+	if !r.Recoverable() {
 		return false
 	}
 	for _, s := range r.Shards {
@@ -572,27 +585,74 @@ func (v *Vault) replicaCurrentLocked(e *Entry, p *ReplicationPolicy) bool {
 	return true
 }
 
+// replicaCurrentLocked reports whether a file's replica is exactly the one
+// the policy asks for: one that fits, with every shard on its cloud. Nothing
+// is left to do for it.
+func (v *Vault) replicaCurrentLocked(e *Entry, p *ReplicationPolicy) bool {
+	return v.replicaFitsLocked(e, p) && e.Replica.Redundancy() >= e.Replica.TotalShards
+}
+
 // ---------------------------------------------------------------------------
 // The worker
+//
+// Two kinds of work, and several files of it at once.
+//
+// Making a replica is the whole job: the parts come down, the bytes are cut
+// again and go out to the policy's clouds. It does not need all of them. A
+// replica is k-of-n like anything else, so one that lands on k or more is
+// committed as it stands — readable, and a shard or two short — rather than
+// thrown away because one cloud would not take its share. A cloud that keeps
+// refusing is rested (replicarest.go) so the files behind it are not each
+// held up finding that out.
+//
+// Topping up is the catching up: a short replica gets the shards it is
+// missing cut again from the ones it has and written to the clouds that owe
+// them, once those are taking writes. Replicas still to be made go first — a
+// file with no second copy is worse off than one a shard short of a full one.
+//
+// Abreast as an import is (ingestBounds): as many files as the machine is set
+// to, weighing between them no more than one upload window, so a folder of
+// photographs is not one round trip at a time and a film still goes through
+// with nothing beside it.
 
 // replicateRetryAfter is how long a file that would not replicate is left
 // alone before being tried again.
 const replicateRetryAfter = time.Hour
 
+// replicateBusyWait is how long a caller is told to wait when every slot is
+// taken by a file already moving.
+const replicateBusyWait = 30 * time.Second
+
+// replicateFileTimeout bounds one file, as generously as a re-encryption's.
+const replicateFileTimeout = 12 * time.Hour
+
 const maxReplicateWarnings = 20
 
 // replicateMemory is what the worker keeps between steps and tells nobody
-// to persist: which files to leave alone for a while, what went wrong, and
-// what is moving right now.
+// to persist: which files to leave alone for a while, what went wrong, which
+// clouds are being rested, and what is moving right now.
 type replicateMemory struct {
 	skip     map[string]time.Time
 	warnings []string
+	rests    accountRests
 
-	current   string
-	currentID string
-	done      int64
-	size      int64
-	cancel    context.CancelFunc
+	// active is the files in hand, by entry ID, and seq numbers them in the
+	// order they were taken up.
+	active map[string]*replicateJob
+	seq    int
+}
+
+// replicateJob is one file the worker has taken up. Everything but done and
+// of is settled when it is claimed; those two move under replicateMu.
+type replicateJob struct {
+	id    string
+	path  string
+	seq   int
+	size  int64 // the file's, which is what it weighs against the window
+	cost  int64 // what the meter was charged for it
+	topUp bool
+
+	done, of int64
 }
 
 // ReplicateStep is what one turn of the worker did.
@@ -601,84 +661,263 @@ type ReplicateStep struct {
 	// replica, or the policy is off.
 	Idle bool `json:"idle"`
 	// Wait is how long until the next step is worth taking, when the meter
-	// or the single slot said not now.
+	// said not now, every slot is busy, or what is left is waiting on a
+	// cloud.
 	Wait time.Duration `json:"-"`
-	// Done means a replica was made, of Path, Bytes long.
-	Done    bool   `json:"done"`
-	Path    string `json:"path,omitempty"`
-	Bytes   int64  `json:"bytes,omitempty"`
-	Warning string `json:"warning,omitempty"`
+	// Done means a replica was made, or topped up, for Path; Bytes is what
+	// it came to against the daily budget.
+	Done  bool   `json:"done"`
+	Path  string `json:"path,omitempty"`
+	Bytes int64  `json:"bytes,omitempty"`
+	// Short says the replica is readable but still missing a shard a cloud
+	// would not take, which a later step puts on. ToppedUp says this step
+	// was one of those.
+	Short    bool   `json:"short,omitempty"`
+	ToppedUp bool   `json:"topped_up,omitempty"`
+	Warning  string `json:"warning,omitempty"`
 }
 
-// nextReplicateLocked picks the smallest file whose replica is wanted and
-// not current, passing over the ones being left alone. nil with idle true
-// means nothing is waiting at all; nil with idle false means everything
-// waiting is being left alone for now. The caller must hold the lock.
-func (v *Vault) nextReplicateLocked(now time.Time) (*Entry, bool) {
+// replicaGap is one shard a replica is missing, and the policy account that
+// should be holding it.
+type replicaGap struct {
+	part      int
+	accountID string
+}
+
+// replicaGaps pairs the shards a replica does not record with the policy's
+// accounts that hold none of it, lowest shard with first account. A replica
+// keeps one shard to an account, so the two lists are the same length unless
+// the policy has changed under it; whichever is shorter bounds the answer.
+func replicaGaps(r *Replica, accounts []string) []replicaGap {
+	held := map[int]bool{}
+	on := map[string]bool{}
+	for _, s := range r.Shards {
+		held[s.Part] = true
+		on[s.ProviderID] = true
+	}
+	var free []string
+	for _, id := range accounts {
+		if !on[id] {
+			free = append(free, id)
+		}
+	}
+	var gaps []replicaGap
+	for part := 1; part <= r.TotalShards && len(gaps) < len(free); part++ {
+		if !held[part] {
+			gaps = append(gaps, replicaGap{part: part, accountID: free[len(gaps)]})
+		}
+	}
+	return gaps
+}
+
+// awakeGaps is the gaps whose account is not being rested.
+func awakeGaps(gaps []replicaGap, resting map[string]string) []replicaGap {
+	out := gaps[:0:0]
+	for _, g := range gaps {
+		if _, rested := resting[g.accountID]; !rested {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// replicatePick is what the worker would take up next.
+type replicatePick struct {
+	entry *Entry
+	topUp bool
+	cost  int64
+
+	// idle means nothing is waiting at all. With no entry and idle false,
+	// everything waiting is in hand already, being left alone, or waiting on
+	// a rested cloud, and wait is how long until that may have changed.
+	idle bool
+	wait time.Duration
+}
+
+// nextReplicateLocked picks the next file to work on: the smallest one
+// wanting a replica made, and when none can be started, the smallest short
+// replica that can be topped up. Passed over are the files in hand, the ones
+// being left alone, and the ones a rested cloud stands in the way of:
+//
+//   - a top-up whose every missing shard belongs on a rested cloud;
+//   - a replica to make when so many clouds are resting that it could not
+//     land on k of them;
+//   - a replica to make again when the file's present one holds more shards
+//     than the new one could land on — it would be refused in favour of the
+//     one already there (replicateFile), for the price of a whole copy.
+//
+// The caller must hold mu and replicateMu.
+func (v *Vault) nextReplicateLocked(now time.Time) replicatePick {
 	p := v.manifest.Replication
 	if !p.Active() {
-		return nil, true
+		return replicatePick{idle: true}
 	}
-	v.replicateMu.Lock()
-	skip := v.replicate.skip
-	v.replicateMu.Unlock()
+	mem := &v.replicate
+	resting := mem.rests.resting(now)
+	reachable := p.TotalShards
+	for _, id := range p.Accounts {
+		if _, rested := resting[id]; rested {
+			reachable--
+		}
+	}
 
 	var best *Entry
+	var bestTopUp bool
+	var bestCost int64
 	waiting := false
 	for _, e := range v.manifest.Entries {
 		if !replicatedLocked(v.manifest, e) || v.replicaCurrentLocked(e, p) {
 			continue
 		}
 		waiting = true
-		if until, ok := skip[e.ID]; ok && now.Before(until) {
+		if mem.active[e.ID] != nil {
 			continue
 		}
-		if best == nil || e.Size < best.Size {
-			best = e
+		if until, ok := mem.skip[e.ID]; ok && now.Before(until) {
+			continue
 		}
+
+		topUp, cost := false, e.Size
+		if v.replicaFitsLocked(e, p) {
+			gaps := awakeGaps(replicaGaps(e.Replica, p.Accounts), resting)
+			if len(gaps) == 0 {
+				continue
+			}
+			// One shard is a k-th of the file, and a whole replica — n of
+			// them — is charged as the file's size.
+			topUp, cost = true, e.Size*int64(len(gaps))/int64(p.TotalShards)
+		} else {
+			if reachable < p.DataShards {
+				continue
+			}
+			if r := e.Replica; r != nil && r.Recoverable() && r.Redundancy() > reachable {
+				continue
+			}
+		}
+
+		switch {
+		case best == nil:
+		case topUp != bestTopUp:
+			if topUp {
+				continue
+			}
+		case e.Size >= best.Size:
+			continue
+		}
+		best, bestTopUp, bestCost = e, topUp, cost
 	}
-	return best, !waiting
+
+	if best != nil {
+		return replicatePick{entry: best, topUp: bestTopUp, cost: bestCost}
+	}
+	if !waiting {
+		return replicatePick{idle: true}
+	}
+	wait := replicateRetryAfter / 4
+	if until, ok := mem.rests.wakes(now); ok && until.Sub(now) < wait {
+		wait = until.Sub(now)
+	}
+	return replicatePick{wait: wait}
 }
 
-// ReplicateStep makes one replica, if one is wanted and the budget allows.
-// It is the worker's whole loop body: the server calls it on a tick while the
-// vault is unlocked, and the CLI calls it in a loop of its own.
-func (v *Vault) ReplicateStep(ctx context.Context, now time.Time) (ReplicateStep, error) {
-	if !v.replicateSlot.TryLock() {
-		return ReplicateStep{Wait: 30 * time.Second}, nil
-	}
-	defer v.replicateSlot.Unlock()
+// claimReplicate takes up the next file, if there is one, the window has
+// room for it and the budget allows it. With no job the step says why: idle,
+// or how long to wait.
+func (v *Vault) claimReplicate(now time.Time) (*replicateJob, ReplicateStep, error) {
+	slots, budget := v.ingestBounds()
 
 	v.mu.Lock()
+	defer v.mu.Unlock()
 	if v.dataKey == nil {
-		v.mu.Unlock()
-		return ReplicateStep{}, ErrLocked
+		return nil, ReplicateStep{}, ErrLocked
 	}
-	entry, idle := v.nextReplicateLocked(now)
-	if idle {
-		v.mu.Unlock()
-		return ReplicateStep{Idle: true}, nil
+	v.replicateMu.Lock()
+	defer v.replicateMu.Unlock()
+	mem := &v.replicate
+
+	pick := v.nextReplicateLocked(now)
+	if pick.idle {
+		return nil, ReplicateStep{Idle: true}, nil
 	}
-	if entry == nil {
-		v.mu.Unlock()
-		return ReplicateStep{Wait: replicateRetryAfter / 4}, nil
+	if pick.entry == nil {
+		if len(mem.active) > 0 && pick.wait > replicateBusyWait {
+			pick.wait = replicateBusyWait
+		}
+		return nil, ReplicateStep{Wait: pick.wait}, nil
 	}
+
+	// The window: so many files, weighing so much between them, and a file
+	// past that weight with nothing beside it.
+	if n := len(mem.active); n > 0 {
+		var weight int64
+		for _, job := range mem.active {
+			weight += job.size
+		}
+		if n >= slots || weight+pick.entry.Size > budget {
+			return nil, ReplicateStep{Wait: replicateBusyWait}, nil
+		}
+	}
+
 	policy := v.manifest.Replication
 	meter := policy.pacer()
 	ready, wait := meter.Ready(now)
 	policy.adopt(meter)
 	if !ready {
-		v.mu.Unlock()
-		return ReplicateStep{Wait: wait}, nil
+		return nil, ReplicateStep{Wait: wait}, nil
 	}
-	meter.Spend(now, entry.Size)
+	meter.Spend(now, pick.cost)
 	policy.adopt(meter)
-	id, path, size := entry.ID, entry.Path(), entry.Size
-	v.mu.Unlock()
 
-	made, warnings, err := v.replicateTracked(ctx, id)
-	if err == nil && made {
-		return ReplicateStep{Done: true, Path: path, Bytes: size, Warning: strings.Join(warnings, "; ")}, nil
+	mem.seq++
+	job := &replicateJob{
+		id:    pick.entry.ID,
+		path:  pick.entry.Path(),
+		seq:   mem.seq,
+		size:  pick.entry.Size,
+		cost:  pick.cost,
+		topUp: pick.topUp,
+	}
+	if mem.active == nil {
+		mem.active = map[string]*replicateJob{}
+	}
+	mem.active[job.id] = job
+	return job, ReplicateStep{}, nil
+}
+
+// runReplicate does a claimed job and lets go of it. now is the moment the
+// job was claimed at, by the caller's clock; what happens later is dated from
+// it by how long the work took, so a caller that supplies its own clock is
+// not mixed with the wall's.
+func (v *Vault) runReplicate(ctx context.Context, job *replicateJob, now time.Time) (ReplicateStep, error) {
+	started := time.Now()
+	at := func() time.Time { return now.Add(time.Since(started)) }
+
+	fileCtx, cancel := context.WithTimeout(ctx, replicateFileTimeout)
+	defer cancel()
+	progress := func(done, size int64) {
+		v.replicateMu.Lock()
+		job.done, job.of = done, size
+		v.replicateMu.Unlock()
+	}
+
+	var out replicaOutcome
+	var err error
+	if job.topUp {
+		out, err = v.topUpReplica(fileCtx, job.id, at, progress)
+	} else {
+		out, err = v.replicateFile(fileCtx, job.id, at, progress)
+	}
+
+	v.replicateMu.Lock()
+	delete(v.replicate.active, job.id)
+	v.replicateMu.Unlock()
+
+	if err == nil && out.made {
+		return ReplicateStep{
+			Done: true, Path: job.path, Bytes: job.cost,
+			Short: out.short, ToppedUp: job.topUp,
+			Warning: strings.Join(out.warnings, "; "),
+		}, nil
 	}
 
 	// Deleted while it was being chosen, or would not replicate: either way
@@ -686,7 +925,7 @@ func (v *Vault) ReplicateStep(ctx context.Context, now time.Time) (ReplicateStep
 	v.mu.Lock()
 	if p := v.manifest.Replication; p != nil {
 		meter := p.pacer()
-		meter.Refund(now, size)
+		meter.Refund(now, job.cost)
 		p.adopt(meter)
 		if err != nil {
 			_ = v.persistLocked()
@@ -700,15 +939,115 @@ func (v *Vault) ReplicateStep(ctx context.Context, now time.Time) (ReplicateStep
 	if errors.Is(err, ErrLocked) || ctx.Err() != nil {
 		return ReplicateStep{}, err
 	}
-	warning := fmt.Sprintf("%s: %v", path, err)
+	warning := fmt.Sprintf("%s: %v", job.path, err)
 	v.replicateMu.Lock()
 	if v.replicate.skip == nil {
 		v.replicate.skip = map[string]time.Time{}
 	}
-	v.replicate.skip[id] = now.Add(replicateRetryAfter)
+	v.replicate.skip[job.id] = at().Add(replicateRetryAfter)
 	v.replicateMu.Unlock()
 	v.noteReplicateWarnings([]string{warning})
-	return ReplicateStep{Path: path, Warning: warning}, nil
+	return ReplicateStep{Path: job.path, Warning: warning}, nil
+}
+
+// ReplicateStep makes one replica, or tops one up, if one is wanted, the
+// window has room and the budget allows. It may be called from several
+// goroutines at once — each call takes up a different file — and is what
+// ReplicateRun is made of.
+func (v *Vault) ReplicateStep(ctx context.Context, now time.Time) (ReplicateStep, error) {
+	job, step, err := v.claimReplicate(now)
+	if err != nil || job == nil {
+		return step, err
+	}
+	return v.runReplicate(ctx, job, now)
+}
+
+// ReplicateRunOptions is what a run of the worker may be told.
+type ReplicateRunOptions struct {
+	// Clock is the time the meter and the rests are read against. Nil is
+	// time.Now.
+	Clock func() time.Time
+
+	// OnStep is called, from the goroutine that called ReplicateRun, for
+	// every file that was worked on: made, topped up, or tried and left
+	// with a warning.
+	OnStep func(ReplicateStep)
+
+	// Continue is asked before each file is taken up. False stops the run
+	// taking up more; the files in hand are finished. Nil is always true.
+	Continue func() bool
+}
+
+// ReplicateRun is the worker's loop: it keeps as many files in hand as the
+// window allows, taking up another as each one finishes, until nothing more
+// can be started — and returns once the last one in hand is done.
+//
+// What it returns is why it stopped, as a step: Idle when every replicated
+// file has a current replica, a Wait when the budget or a rested cloud says
+// later, and neither when Continue said stop. The error is the vault being
+// locked or ctx ending, either of which stops it taking up files; it still
+// waits for the ones in hand, which end promptly on a cancelled ctx.
+//
+// The server calls it on a tick while the vault is unlocked, and the CLI
+// calls it in a loop of its own.
+func (v *Vault) ReplicateRun(ctx context.Context, opts ReplicateRunOptions) (ReplicateStep, error) {
+	clock := opts.Clock
+	if clock == nil {
+		clock = time.Now
+	}
+
+	type result struct {
+		step ReplicateStep
+		err  error
+	}
+	results := make(chan result)
+	running := 0
+
+	var last ReplicateStep
+	var stopped error
+	halted := false
+	for {
+		for stopped == nil && !halted {
+			if err := ctx.Err(); err != nil {
+				stopped = err
+				break
+			}
+			if opts.Continue != nil && !opts.Continue() {
+				halted, last = true, ReplicateStep{}
+				break
+			}
+			now := clock()
+			job, step, err := v.claimReplicate(now)
+			if err != nil {
+				stopped = err
+				break
+			}
+			if job == nil {
+				last = step
+				break
+			}
+			running++
+			go func() {
+				step, err := v.runReplicate(ctx, job, now)
+				results <- result{step, err}
+			}()
+		}
+		if running == 0 {
+			return last, stopped
+		}
+
+		r := <-results
+		running--
+		if r.err != nil {
+			if stopped == nil {
+				stopped = r.err
+			}
+			continue
+		}
+		if opts.OnStep != nil && (r.step.Done || r.step.Warning != "") {
+			opts.OnStep(r.step)
+		}
+	}
 }
 
 // noteReplicateWarnings keeps the latest few things that went wrong around
@@ -725,60 +1064,73 @@ func (v *Vault) noteReplicateWarnings(warnings []string) {
 	}
 }
 
-// replicateTracked is replicateFile with the file's progress on show.
-func (v *Vault) replicateTracked(ctx context.Context, id string) (bool, []string, error) {
-	fileCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	v.mu.RLock()
-	path := ""
-	if e := v.manifest.ByID(id); e != nil {
-		path = e.Path()
-	}
-	v.mu.RUnlock()
-
+// restingReplicaAccounts is the replication clouds being left out at now,
+// each with why.
+func (v *Vault) restingReplicaAccounts(now time.Time) map[string]string {
 	v.replicateMu.Lock()
-	v.replicate.current, v.replicate.currentID, v.replicate.cancel = path, id, cancel
-	v.replicate.done, v.replicate.size = 0, 0
-	v.replicateMu.Unlock()
-	defer func() {
-		v.replicateMu.Lock()
-		v.replicate.current, v.replicate.currentID, v.replicate.cancel = "", "", nil
-		v.replicate.done, v.replicate.size = 0, 0
-		v.replicateMu.Unlock()
-	}()
+	defer v.replicateMu.Unlock()
+	resting := v.replicate.rests.resting(now)
+	for id, reason := range resting {
+		resting[id] = "left out for now, having refused: " + reason
+	}
+	return resting
+}
 
-	return v.replicateFile(fileCtx, id, func(done, size int64) {
-		v.replicateMu.Lock()
-		v.replicate.done, v.replicate.size = done, size
-		v.replicateMu.Unlock()
-	})
+// noteReplicaWrites tells the rests what a round of writes to the replica
+// folders came to: the accounts that took a shard, and the shards that were
+// refused. A shard that was never sent says nothing new about its account.
+func (v *Vault) noteReplicaWrites(now time.Time, landed []Shard, failures []ShardFailure) {
+	v.replicateMu.Lock()
+	defer v.replicateMu.Unlock()
+	for _, f := range failures {
+		if !f.Skipped {
+			v.replicate.rests.failed(f.AccountID, f.Reason, now)
+		}
+	}
+	for _, s := range landed {
+		v.replicate.rests.succeeded(accountIDOf(s.ProviderID))
+	}
+}
+
+// replicaOutcome is what making or topping up one replica came to. made
+// false with no error is nothing to do: the file is gone, or its replica
+// needs nothing after all.
+type replicaOutcome struct {
+	made     bool
+	short    bool
+	warnings []string
 }
 
 // replicateFile makes one file's replica: the parts are read back, the bytes
 // cut again under the policy's code and the current key, and scattered into
 // the replica folders of the policy's accounts. The index moves in one write
-// once every shard has landed, and the previous replica, if there was one,
+// once the shards have landed, and the previous replica, if there was one,
 // is erased after that — so at no point is the file without a replica it
 // had, and a failure anywhere leaves the index exactly as it was.
 //
-// It returns false, nil when there was nothing to do: the file is gone, or
-// its replica is current after all.
-func (v *Vault) replicateFile(ctx context.Context, id string, progress func(done, size int64)) (bool, []string, error) {
+// A cloud being rested is sent nothing, and a cloud that refuses is not
+// waited for: a replica that landed on enough clouds to be read is kept, a
+// shard or more short, for a later step to top up. The one exception is a
+// file whose present replica holds more shards than the new one managed —
+// that one is the better copy, so the new one is erased and the file left
+// alone for a while.
+//
+// at is the time now, by the clock the rests are kept on.
+func (v *Vault) replicateFile(ctx context.Context, id string, at func() time.Time, progress func(done, size int64)) (replicaOutcome, error) {
 	v.mu.RLock()
 	if v.dataKey == nil {
 		v.mu.RUnlock()
-		return false, nil, ErrLocked
+		return replicaOutcome{}, ErrLocked
 	}
 	entry := v.manifest.ByID(id)
 	if entry == nil {
 		v.mu.RUnlock()
-		return false, nil, nil
+		return replicaOutcome{}, nil
 	}
 	policy := v.manifest.Replication
-	if !policy.Active() || v.replicaCurrentLocked(entry, policy) {
+	if !policy.Active() || v.replicaFitsLocked(entry, policy) {
 		v.mu.RUnlock()
-		return false, nil, nil
+		return replicaOutcome{}, nil
 	}
 	stale := *entry
 	stale.Shards = append([]Shard(nil), entry.Shards...)
@@ -791,10 +1143,12 @@ func (v *Vault) replicateFile(ctx context.Context, id string, progress func(done
 		exact:     true,
 		scheme:    scheme,
 		role:      provider.Replicas,
+		resting:   v.restingReplicaAccounts(at()),
 	}, ReadParts, progress)
 	defer v.releaseDataKey(placed.keyID)
+	v.noteReplicaWrites(at(), placed.shards, placed.failures)
 	if err != nil {
-		return false, placed.warnings, err
+		return replicaOutcome{warnings: placed.warnings}, err
 	}
 	// A scatter at the replica root records shards under the suffixed IDs
 	// its configs carried. The index names accounts by their real IDs.
@@ -813,37 +1167,34 @@ func (v *Vault) replicateFile(ctx context.Context, id string, progress func(done
 	if fresh.Hash == "" {
 		fresh.Hash = hexHash(placed.originalHash)
 	}
-
-	// The scatter tolerates a failed shard, as an upload does: a k-of-n
-	// replica that landed on k is still a replica. But it is not the one the
-	// policy asks for, so replicaCurrentLocked would send it back here on the
-	// next step, which — while the account that refused stays down — is a
-	// full download and upload every step, each one erasing the last, with
-	// nothing to show for it. A short placement is refused instead: its
-	// objects go, the file is left alone for a while (ReplicateStep), and
-	// the replica it had, if any, stays.
-	if stored := distinctShards(fresh.Shards); stored < fresh.TotalShards {
-		warnings := append(placed.warnings, v.deleteReplicaShards(context.WithoutCancel(ctx), fresh)...)
-		return false, warnings, fmt.Errorf(
-			"stored only %d of the %d shards the replica calls for, so it was not kept; %s",
-			stored, fresh.TotalShards, strings.Join(placed.warnings, "; "))
+	stored := distinctShards(fresh.Shards)
+	out := replicaOutcome{short: stored < fresh.TotalShards, warnings: placed.warnings}
+	discard := func() []string {
+		return append(out.warnings, v.deleteReplicaShards(context.WithoutCancel(ctx), fresh)...)
 	}
 
 	v.mu.Lock()
 	if err := v.placedKeyHeldLocked(placed.keyID); err != nil {
 		v.mu.Unlock()
-		warnings := v.deleteReplicaShards(context.WithoutCancel(ctx), fresh)
-		return false, append(placed.warnings, warnings...), err
+		return replicaOutcome{warnings: discard()}, err
 	}
 	current := v.manifest.ByID(id)
 	if current == nil || current.Hash != stale.Hash {
 		// Deleted or overwritten while the copy was being made. What was
 		// written answers to bytes nothing points at any more.
 		v.mu.Unlock()
-		warnings := v.deleteReplicaShards(context.WithoutCancel(ctx), fresh)
-		return false, append(placed.warnings, warnings...), nil
+		return replicaOutcome{warnings: discard()}, nil
 	}
 	previous := current.Replica
+	if out.short && previous != nil && previous.Recoverable() && previous.Redundancy() > stored {
+		// The file has a replica already, and it is on more clouds than this
+		// one reached. Swapping it for a shorter one would be trading the
+		// better copy for the newer one.
+		v.mu.Unlock()
+		return replicaOutcome{warnings: discard()}, fmt.Errorf(
+			"stored only %d of the %d shards the replica calls for, and the replica the file already has holds %d, so that one was kept; %s",
+			stored, fresh.TotalShards, previous.Redundancy(), strings.Join(placed.warnings, "; "))
+	}
 	previousHash := current.Hash
 	current.Replica = fresh
 	if current.Hash == "" {
@@ -861,16 +1212,15 @@ func (v *Vault) replicateFile(ctx context.Context, id string, progress func(done
 		current.Replica = previous
 		current.Hash = previousHash
 		v.mu.Unlock()
-		warnings := v.deleteReplicaShards(context.WithoutCancel(ctx), fresh)
-		return false, append(placed.warnings, warnings...), err
+		return replicaOutcome{warnings: discard()}, err
 	}
 	v.mu.Unlock()
 
-	warnings := placed.warnings
+	out.made = true
 	if previous != nil {
-		warnings = append(warnings, v.deleteReplicaShards(context.WithoutCancel(ctx), previous)...)
+		out.warnings = append(out.warnings, v.deleteReplicaShards(context.WithoutCancel(ctx), previous)...)
 	}
-	return true, warnings, nil
+	return out, nil
 }
 
 // deleteReplicaShards erases a replica's objects from the replica folders.
@@ -1005,27 +1355,49 @@ type ReplicationStatus struct {
 	Policy  *ReplicationPolicy `json:"policy,omitempty"`
 	Folders map[string]string  `json:"folders,omitempty"`
 
-	// Replicated counts the files with a current replica, Pending the ones
-	// wanting one — made yet or not — and Stale the pending ones that have a
-	// replica, only an outdated one. PendingBytes is what Pending weighs.
+	// Replicated counts the files with a replica of the policy's making that
+	// can be read, Pending the ones wanting one — made yet or not — and Stale
+	// the pending ones that have a replica, only an outdated one.
+	// PendingBytes is what Pending weighs.
+	//
+	// Short is how many of the Replicated are missing a shard a cloud would
+	// not take when they were made. They read back as they are, and are
+	// topped up once the cloud takes writes again.
 	Replicated   int   `json:"replicated"`
 	Pending      int   `json:"pending"`
 	Stale        int   `json:"stale"`
 	PendingBytes int64 `json:"pending_bytes"`
+	Short        int   `json:"short,omitempty"`
 
 	// ReplicaBytes is what every replica occupies across the clouds.
 	ReplicaBytes int64 `json:"replica_bytes"`
 
-	// Current is the file being copied right now, if one is.
-	Current     string   `json:"current,omitempty"`
-	CurrentDone int64    `json:"current_done,omitempty"`
-	CurrentSize int64    `json:"current_size,omitempty"`
-	Warnings    []string `json:"warnings,omitempty"`
-	LeftAlone   int      `json:"left_alone,omitempty"`
+	// Active is the files being copied right now, the one taken up first
+	// first. Current, CurrentDone and CurrentSize are that first one, for a
+	// reader from when there was only ever one.
+	Active      []ReplicaActive `json:"active,omitempty"`
+	Current     string          `json:"current,omitempty"`
+	CurrentDone int64           `json:"current_done,omitempty"`
+	CurrentSize int64           `json:"current_size,omitempty"`
+	Warnings    []string        `json:"warnings,omitempty"`
+	LeftAlone   int             `json:"left_alone,omitempty"`
+
+	// Resting is the replication clouds being left out for now because they
+	// kept refusing writes. Replicas go on being made on the others.
+	Resting []ReplicaRest `json:"resting,omitempty"`
 	// ETA is how long the meter says what is pending will take, when it is
 	// metered and something is pending.
 	ETA        time.Duration `json:"-"`
 	ETASeconds int64         `json:"eta_seconds,omitempty"`
+}
+
+// ReplicaActive is one file the worker has in hand.
+type ReplicaActive struct {
+	Path string `json:"path"`
+	Done int64  `json:"done,omitempty"`
+	Size int64  `json:"size,omitempty"`
+	// TopUp says a missing shard is being put on, not a replica made.
+	TopUp bool `json:"top_up,omitempty"`
 }
 
 // ReplicationStatus reports the policy and the worker's progress.
@@ -1048,10 +1420,22 @@ func (v *Vault) ReplicationStatus(now time.Time) (ReplicationStatus, error) {
 		out.Policy = &copied
 	}
 	v.replicateMu.Lock()
+	defer v.replicateMu.Unlock()
 	skip := v.replicate.skip
 	out.Warnings = append([]string(nil), v.replicate.warnings...)
-	out.Current, out.CurrentDone, out.CurrentSize = v.replicate.current, v.replicate.done, v.replicate.size
-	v.replicateMu.Unlock()
+	out.Resting = v.replicate.rests.list(now)
+	jobs := make([]*replicateJob, 0, len(v.replicate.active))
+	for _, job := range v.replicate.active {
+		jobs = append(jobs, job)
+	}
+	sort.Slice(jobs, func(i, j int) bool { return jobs[i].seq < jobs[j].seq })
+	for _, job := range jobs {
+		out.Active = append(out.Active, ReplicaActive{Path: job.path, Done: job.done, Size: job.of, TopUp: job.topUp})
+	}
+	if len(out.Active) > 0 {
+		first := out.Active[0]
+		out.Current, out.CurrentDone, out.CurrentSize = first.Path, first.Done, first.Size
+	}
 
 	for _, e := range v.manifest.Entries {
 		if e.Replica != nil {
@@ -1066,13 +1450,18 @@ func (v *Vault) ReplicationStatus(now time.Time) (ReplicationStatus, error) {
 			out.Replicated++
 			continue
 		}
+		if until, ok := skip[e.ID]; ok && now.Before(until) {
+			out.LeftAlone++
+		}
+		if v.replicaFitsLocked(e, p) {
+			out.Replicated++
+			out.Short++
+			continue
+		}
 		out.Pending++
 		out.PendingBytes += e.Size
 		if e.Replica != nil {
 			out.Stale++
-		}
-		if until, ok := skip[e.ID]; ok && now.Before(until) {
-			out.LeftAlone++
 		}
 	}
 	if p != nil && out.Pending > 0 && p.BytesPerDay > 0 {
@@ -1087,7 +1476,7 @@ func (v *Vault) ReplicationStatus(now time.Time) (ReplicationStatus, error) {
 func (v *Vault) ReplicationKeepsBusy() bool {
 	v.replicateMu.Lock()
 	defer v.replicateMu.Unlock()
-	return v.replicate.currentID != ""
+	return len(v.replicate.active) > 0
 }
 
 // ReplicationSummary is the one line about replication a vault's Stats
@@ -1098,6 +1487,8 @@ type ReplicationSummary struct {
 	Paused     bool   `json:"paused,omitempty"`
 	Replicated int    `json:"replicated"`
 	Pending    int    `json:"pending"`
+	// Short is how many of the Replicated are a shard short for now.
+	Short int `json:"short,omitempty"`
 }
 
 // replicationSummaryLocked is the summary for Stats. The caller must hold at
@@ -1115,9 +1506,13 @@ func (v *Vault) replicationSummaryLocked() *ReplicationSummary {
 		if !replicatedLocked(v.manifest, e) {
 			continue
 		}
-		if v.replicaCurrentLocked(e, p) {
+		switch {
+		case v.replicaCurrentLocked(e, p):
 			out.Replicated++
-		} else {
+		case v.replicaFitsLocked(e, p):
+			out.Replicated++
+			out.Short++
+		default:
 			out.Pending++
 		}
 	}

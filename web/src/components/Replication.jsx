@@ -32,6 +32,7 @@ export function replicationStatusLine(stats) {
   const parts = [`${r.accounts} cloud${r.accounts === 1 ? '' : 's'}`, r.scheme === 'whole' ? 'whole copy' : r.scheme]
   if (r.paused) parts.push('paused')
   else if (r.pending > 0) parts.push(`${r.pending} to go`)
+  else if (r.short > 0) parts.push(`${r.replicated} copied, ${r.short} a shard short`)
   else parts.push(`${r.replicated} copied`)
   return parts.join(' · ')
 }
@@ -323,6 +324,12 @@ function ReplicationProgress({ status, providers }) {
   const total = status.replicated + status.pending
   const fraction = total > 0 ? status.replicated / total : 1
   const name = (id) => providers.find((p) => p.id === id)?.name || id
+  // Several files are copied at once. A status from before that names one.
+  const active = status.active?.length
+    ? status.active
+    : status.current ? [{ path: status.current, done: status.current_done, size: status.current_size }] : []
+  const shown = active.slice(0, 3)
+  const resting = status.runs_here !== false ? (status.resting || []) : []
 
   return (
     <div style={{
@@ -347,9 +354,24 @@ function ReplicationProgress({ status, providers }) {
           </span>
         )}
       </div>
-      {status.current && (
-        <div style={{ marginTop: '6px', color: COLORS.textDim, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          Copying {status.current}{status.current_size > 0 ? ` · ${formatBytes(status.current_done)} of ${formatBytes(status.current_size)}` : ''}
+      {shown.map((job, i) => (
+        <div key={job.path} style={{ marginTop: i === 0 ? '6px' : '2px', color: COLORS.textDim, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {job.top_up ? 'Topping up' : 'Copying'} {job.path}{job.size > 0 ? ` · ${formatBytes(job.done || 0)} of ${formatBytes(job.size)}` : ''}
+        </div>
+      ))}
+      {active.length > shown.length && (
+        <div style={{ marginTop: '2px', color: COLORS.textMuted }}>and {active.length - shown.length} more at once</div>
+      )}
+      {resting.map((rest) => (
+        <div key={rest.account_id} style={{ marginTop: '6px', color: COLORS.warn, wordBreak: 'break-word' }}>
+          {name(rest.account_id)} is not taking replicas, so it is left out until {clockTime(rest.until)} and
+          the copies carry on across the other clouds: {rest.reason}
+        </div>
+      ))}
+      {status.short > 0 && (
+        <div style={{ marginTop: '6px', color: COLORS.textDim }}>
+          {status.short} replica{status.short === 1 ? ' is' : 's are'} a shard short. {status.short === 1 ? 'It reads' : 'They read'} as
+          {status.short === 1 ? ' it is' : ' they are'}, and the missing shard is put on once its cloud takes writes again.
         </div>
       )}
       {status.runs_here === false && status.pending > 0 && !status.policy.paused && (
@@ -367,6 +389,13 @@ function ReplicationProgress({ status, providers }) {
       </div>
     </div>
   )
+}
+
+/* A moment today, as the clock on the wall shows it. */
+function clockTime(iso) {
+  const at = new Date(iso)
+  if (Number.isNaN(at.getTime())) return 'later'
+  return at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
 function durationPhrase(seconds) {

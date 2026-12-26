@@ -1232,8 +1232,9 @@ func (s *Server) Start() error {
 	// locked or while the index has not changed — see checksumLedgerLoop.
 	go s.checksumLedgerLoop()
 	go s.rekeyLoop()
-	// And the second copies the replication policy asks for, made one at a
-	// time at its pace, and nothing while locked — see replicationLoop.
+	// And the second copies the replication policy asks for, made a few
+	// files abreast at its pace, and nothing while locked — see
+	// replicationLoop.
 	go s.replicationLoop()
 	// And what the other machines opening this vault wrote to the index,
 	// pulled on its schedule, and nothing while locked — see syncLoop.

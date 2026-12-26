@@ -122,8 +122,18 @@ func printReplicationStatus(v *vault.Vault) error {
 		}
 		fmt.Println()
 	}
-	if status.Current != "" {
-		fmt.Printf("Copying:    %s (%s of %s)\n", status.Current, formatBytes(status.CurrentDone), formatBytes(status.CurrentSize))
+	if status.Short > 0 {
+		fmt.Printf("Short:      %d of those are missing a shard a cloud would not take, to be put on later\n", status.Short)
+	}
+	for _, rest := range status.Resting {
+		fmt.Printf("Left out:   %s until %s: %s\n", names[rest.AccountID], rest.Until.Local().Format("15:04"), rest.Reason)
+	}
+	for _, job := range status.Active {
+		verb := "Copying:   "
+		if job.TopUp {
+			verb = "Topping up:"
+		}
+		fmt.Printf("%s %s (%s of %s)\n", verb, job.Path, formatBytes(job.Done), formatBytes(job.Size))
 	}
 	for _, w := range status.Warnings {
 		fmt.Printf("Warning:    %s\n", w)
@@ -303,7 +313,11 @@ func replicateRunCmd() *cobra.Command {
 		Short: "Make the replicas that are wanted, here in the foreground, until none is",
 		Long: `Under 'sand serve' this happens on its own while the vault is open. This is
 the same worker in the foreground, for a machine that does not run the server:
-it keeps to --per-day, and Ctrl-C stops it between files.`,
+it keeps to --per-day, works on several files at once, and Ctrl-C stops it.
+
+A cloud that refuses a shard does not hold a replica up: it is kept on the
+clouds that took it, readable and a shard short, and the shard is put on by a
+later run once the cloud is taking writes again.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			v, err := openVault(cmd)
 			if err != nil {
@@ -315,7 +329,7 @@ it keeps to --per-day, and Ctrl-C stops it between files.`,
 			defer stop()
 
 			for {
-				step, err := v.ReplicateStep(ctx, time.Now())
+				step, err := v.ReplicateRun(ctx, vault.ReplicateRunOptions{OnStep: printReplicateStep})
 				if err != nil {
 					if ctx.Err() != nil {
 						fmt.Println("Stopped.")
@@ -323,27 +337,47 @@ it keeps to --per-day, and Ctrl-C stops it between files.`,
 					}
 					return err
 				}
-				switch {
-				case step.Idle:
+				if step.Idle {
 					fmt.Println("Every replicated file has a current replica.")
 					return nil
-				case step.Done:
-					fmt.Printf("Replicated %s (%s)\n", step.Path, formatBytes(step.Bytes))
-					if step.Warning != "" {
-						fmt.Fprintln(os.Stderr, "warning:", step.Warning)
-					}
-				case step.Warning != "":
-					fmt.Fprintln(os.Stderr, "warning:", step.Warning)
-				case step.Wait > 0:
-					fmt.Printf("Waiting %s for the daily budget…\n", step.Wait.Round(time.Second))
-					select {
-					case <-ctx.Done():
-						fmt.Println("Stopped.")
-						return nil
-					case <-time.After(step.Wait):
-					}
+				}
+
+				// Nothing more can be started for now. If all that is left
+				// is waiting on a cloud that will not take writes, there is
+				// nothing to sit here for.
+				status, err := v.ReplicationStatus(time.Now())
+				if err != nil {
+					return err
+				}
+				if status.Pending == 0 && status.Short > 0 && len(status.Resting) > 0 {
+					fmt.Printf("%d replica(s) are a shard short, waiting on a cloud that is not taking writes.\n", status.Short)
+					fmt.Println("They read as they are. Run this again once the cloud is back to put the shards on.")
+					return nil
+				}
+				wait := max(step.Wait, time.Second)
+				fmt.Printf("Waiting %s…\n", wait.Round(time.Second))
+				select {
+				case <-ctx.Done():
+					fmt.Println("Stopped.")
+					return nil
+				case <-time.After(wait):
 				}
 			}
 		},
+	}
+}
+
+// printReplicateStep says what became of one file of a run.
+func printReplicateStep(step vault.ReplicateStep) {
+	switch {
+	case step.Done && step.ToppedUp:
+		fmt.Printf("Topped up %s (%s)\n", step.Path, formatBytes(step.Bytes))
+	case step.Done && step.Short:
+		fmt.Printf("Replicated %s (%s), a shard short for now\n", step.Path, formatBytes(step.Bytes))
+	case step.Done:
+		fmt.Printf("Replicated %s (%s)\n", step.Path, formatBytes(step.Bytes))
+	}
+	if step.Warning != "" {
+		fmt.Fprintln(os.Stderr, "warning:", step.Warning)
 	}
 }

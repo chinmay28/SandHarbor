@@ -19,14 +19,17 @@ import (
 // replicationTick is how often the loop asks whether a replica is wanted.
 const replicationTick = 20 * time.Second
 
-// replicationStepTimeout bounds one file, as generously as a re-encryption's.
-const replicationStepTimeout = 12 * time.Hour
-
 // replicationMaxSleep caps how long the loop trusts a wait the meter gave it.
 const replicationMaxSleep = 5 * time.Minute
 
-// replicationLoop makes replicas one at a time, at the policy's pace, while
-// the vault is unlocked, and does nothing at all while it is locked.
+// replicationLoop makes replicas, several files abreast and at the policy's
+// pace, while the vault is unlocked, and does nothing at all while it is
+// locked.
+//
+// The tick is only how often it asks whether there is anything to do. Once
+// there is, a run goes on from one file to the next until nothing more can be
+// started (vault.ReplicateRun) — a folder of photographs is tens of
+// thousands of small files, and one a tick would be weeks of them.
 func (s *Server) replicationLoop() {
 	ticker := time.NewTicker(replicationTick)
 	defer ticker.Stop()
@@ -37,26 +40,17 @@ func (s *Server) replicationLoop() {
 		if err != nil || !v.RunsBackgroundWork() {
 			continue
 		}
-		now := time.Now()
-		if now.Before(notBefore) {
+		if time.Now().Before(notBefore) {
 			continue
 		}
 
-		step, err := s.replicateStep(v, now)
-		switch {
-		case errors.Is(err, vault.ErrLocked):
-			// Locked between the check and the step, which is ordinary.
-		case err != nil:
+		step, err := s.replicateRun(v)
+		if err != nil && !errors.Is(err, vault.ErrLocked) {
+			// Locked between the check and the run is ordinary.
 			log.Printf("replication: %v", err)
-		case step.Done:
-			log.Printf("replicated %s (%s)", step.Path, formatBytes(step.Bytes))
-			if step.Warning != "" {
-				log.Printf("replication: %s", step.Warning)
-			}
-		case step.Warning != "":
-			log.Printf("replication: %s", step.Warning)
 		}
 
+		now := time.Now()
 		switch {
 		case step.Idle:
 			notBefore = now.Add(time.Minute)
@@ -68,12 +62,11 @@ func (s *Server) replicationLoop() {
 	}
 }
 
-// replicateStep runs one step with the idle timer held off for as long as
-// the step takes, and no longer.
-func (s *Server) replicateStep(v *vault.Vault, now time.Time) (vault.ReplicateStep, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), replicationStepTimeout)
-	defer cancel()
-
+// replicateRun runs the worker until it has nothing it can start, with the
+// idle timer held off for as long as that takes, and no longer. It stops
+// taking up files the moment this machine is no longer the one that does the
+// vault's background work.
+func (s *Server) replicateRun(v *vault.Vault) (vault.ReplicateStep, error) {
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -89,7 +82,25 @@ func (s *Server) replicateStep(v *vault.Vault, now time.Time) (vault.ReplicateSt
 		}
 	}()
 
-	return v.ReplicateStep(ctx, now)
+	return v.ReplicateRun(context.Background(), vault.ReplicateRunOptions{
+		Continue: v.RunsBackgroundWork,
+		OnStep:   logReplicateStep,
+	})
+}
+
+// logReplicateStep writes one file's outcome to the server's log.
+func logReplicateStep(step vault.ReplicateStep) {
+	switch {
+	case step.Done && step.ToppedUp:
+		log.Printf("topped up the replica of %s (%s)", step.Path, formatBytes(step.Bytes))
+	case step.Done && step.Short:
+		log.Printf("replicated %s (%s), short of a shard for now", step.Path, formatBytes(step.Bytes))
+	case step.Done:
+		log.Printf("replicated %s (%s)", step.Path, formatBytes(step.Bytes))
+	}
+	if step.Warning != "" {
+		log.Printf("replication: %s", step.Warning)
+	}
 }
 
 // handleReplicationStatus says what the policy is and how far it has got.

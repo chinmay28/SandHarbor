@@ -1313,8 +1313,7 @@ func (v *Vault) ownedArchivesLocked() map[string]*ownedArchive {
 // again — and erase the shard that was sitting there all along.
 //
 // A replica being made right now is not in the index yet; it is in the
-// index, or erased, by the time replicateFile returns, and the worker holds
-// one slot. When a registry of archives in flight exists, the IDs it holds
+// index, or erased, by the time replicateFile returns. When a registry of archives in flight exists, the IDs it holds
 // at the Replicas role belong in this set too, so a scan that overlaps a
 // long copy does not offer to erase it.
 //

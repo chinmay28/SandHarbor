@@ -5,7 +5,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/chinmay28/SandHarbor/internal/vault"
 )
@@ -194,8 +193,8 @@ func TestFileHealthCarriesTheReplicaOverHTTP(t *testing.T) {
 		t.Fatalf("flagging /photos = %d %v", w.Code, status)
 	}
 	v, _ := c.server.Vault()
-	if step, err := c.server.replicateStep(v, time.Now()); err != nil || !step.Done {
-		t.Fatalf("step = %+v, %v; want the photo replicated", step, err)
+	if step, err := c.server.replicateRun(v); err != nil || !step.Idle {
+		t.Fatalf("run = %+v, %v; want the photo replicated and nothing left", step, err)
 	}
 
 	w, body = c.json(http.MethodGet, "/api/files/"+fileID+"/health", nil)

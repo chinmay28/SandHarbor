@@ -43,6 +43,11 @@ type ShardFailure struct {
 	Account   string `json:"account"`
 	Kind      string `json:"kind"`
 	Reason    string `json:"reason"`
+
+	// Skipped says nothing was sent: the account was being rested when the
+	// file went out (spread.resting), and Reason is why it was. There is
+	// nothing of this shard on the account to erase.
+	Skipped bool `json:"skipped,omitempty"`
 }
 
 func (f ShardFailure) String() string {
