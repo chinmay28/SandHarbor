@@ -411,8 +411,10 @@ func TestDetectReadsTheLimitsOfTheProcessesOwnCgroup(t *testing.T) {
 	if mem, source := DetectMemory(); mem != 8*gib || source != "its cgroup allows" {
 		t.Errorf("DetectMemory = %d, %q; want the unit's 8 GiB", mem, source)
 	}
-	if cpus, source := DetectCPUs(); cpus != 4 || source != "its cgroup allows" {
-		t.Errorf("DetectCPUs = %d, %q; want the unit's 4", cpus, source)
+	// The quota itself, not DetectCPUs: that one only reports a quota smaller
+	// than the machine running the test.
+	if cpus, ok := cgroupCPUQuota(); cpus != 4 || !ok {
+		t.Errorf("cgroupCPUQuota = %d, %v; want the unit's 4", cpus, ok)
 	}
 
 	// A tighter limit on the slice binds the unit inside it.
@@ -421,8 +423,8 @@ func TestDetectReadsTheLimitsOfTheProcessesOwnCgroup(t *testing.T) {
 	if mem, _ := DetectMemory(); mem != 2*gib {
 		t.Errorf("DetectMemory = %d; want the slice's 2 GiB, the lower of the two", mem)
 	}
-	if cpus, _ := DetectCPUs(); cpus != 1 {
-		t.Errorf("DetectCPUs = %d; want the slice's 1, the lower of the two", cpus)
+	if cpus, ok := cgroupCPUQuota(); cpus != 1 || !ok {
+		t.Errorf("cgroupCPUQuota = %d, %v; want the slice's 1, the lower of the two", cpus, ok)
 	}
 }
 
