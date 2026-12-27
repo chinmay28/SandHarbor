@@ -101,10 +101,10 @@ func serveCmd() *cobra.Command {
 		"write the vault file as each upload, new folder and rename lands, rather than a few seconds behind them; "+
 			"slower on a large vault, and nothing stored is unrecorded if the machine loses power")
 	// Off by default, as WebDAV is: a second way into the vault, behind the
-	// same password. 2283 is the port Immich's own server uses, and so the
-	// one its apps and its documentation assume.
+	// same password. The port the installer and the guide use is 8124, the
+	// one after --port's; Immich's apps are told the address either way.
 	cmd.Flags().IntVar(&immichPort, "immich-port", 0,
-		"also answer Immich's API on this port, so the Immich apps can use the vault as their server (Immich's own is 2283); 0 turns it off")
+		"also answer Immich's API on this port, so the Immich apps can use the vault as their server (8124 sits next to --port's 8123); 0 turns it off")
 	cmd.Flags().StringVar(&immichWeb, "immich-web", os.Getenv("SAND_IMMICH_WEB"),
 		"folder holding Immich's web client as built, served on --immich-port beside the API (default from SAND_IMMICH_WEB)")
 	cmd.Flags().BoolVar(&immichBackfill, "immich-backfill", false,

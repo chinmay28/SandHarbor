@@ -66,7 +66,7 @@ That builds from source. On a 64-bit Raspberry Pi (linux/arm64), add
 Then create the vault right away (`sudo -u sand …`; see the guide).
 
 To use **Immich's phone app** as a front end to the vault's pictures, turn
-Immich's API on as well — it answers on port 2283, and the app signs in with
+Immich's API on as well — it answers on port 8124, and the app signs in with
 the vault password:
 
 ```bash

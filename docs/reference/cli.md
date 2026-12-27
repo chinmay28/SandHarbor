@@ -1326,7 +1326,7 @@ Stops following the upstream. The bundle stays and is still cloneable.
 ```
 sand serve [--port 8123] [--bind 0.0.0.0] [--idle-timeout 30m] [--profile auto|pi5|workstation|custom]
            [--webdav] [--webdav-path /dav] [--webdav-sub-path /sub]
-           [--immich-port 2283] [--immich-web DIR] [--immich-backfill]
+           [--immich-port 8124] [--immich-web DIR] [--immich-backfill]
            [--tv-discovery-port 8124] [--checksums-every 2m] [--index-on-every-file]
 ```
 

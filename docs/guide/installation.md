@@ -72,7 +72,7 @@ The common ones:
 | `HOST` | `0.0.0.0` | Bind address |
 | `PORT` | `8123` | Port |
 | `SAND_WEBDAV` | `0` | `1` also serves the vault as a WebDAV share at `/dav/`, and each sub vault at `/sub/<name>/` ([Streaming](streaming.md)) |
-| `SAND_IMMICH` | `0` | `1` also answers Immich's API on port 2283, for Immich's phone app and web page ([Immich](immich.md#with-the-installer)) |
+| `SAND_IMMICH` | `0` | `1` also answers Immich's API on port 8124, for Immich's phone app and web page ([Immich](immich.md#with-the-installer)) |
 | `SAND_IDLE_TIMEOUT` | `30m` | How long the vault stays unlocked with nobody using it |
 | `SAND_INSTALL` | `source` | `release` downloads a prebuilt binary instead of building |
 | `SAND_REF` | `main` | Branch, tag or commit to build (source mode) |
