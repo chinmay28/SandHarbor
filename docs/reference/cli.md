@@ -1326,6 +1326,7 @@ Stops following the upstream. The bundle stays and is still cloneable.
 ```
 sand serve [--port 8123] [--bind 0.0.0.0] [--idle-timeout 30m] [--profile auto|pi5|workstation|custom]
            [--webdav] [--webdav-path /dav] [--webdav-sub-path /sub]
+           [--immich-port 8125] [--immich-web DIR] [--immich-backfill]
            [--tv-discovery-port 8124] [--checksums-every 2m] [--index-on-every-file]
 ```
 
@@ -1344,6 +1345,9 @@ sync.
 | `--webdav` | off | Also serve the vault as a WebDAV share |
 | `--webdav-path` | `/dav` | URL path of the vault's share |
 | `--webdav-sub-path` | `/sub` | URL path under which each sub vault has its own share, `<path>/<name>/`, behind its own password |
+| `--immich-port` | `0` (off) | Also answer Immich's API on this port, signed in to with the vault password. See [Immich on the vault](../guide/immich.md) |
+| `--immich-web` | `$SAND_IMMICH_WEB` | Folder holding Immich's web client as built, served on `--immich-port` |
+| `--immich-backfill` | off | With `--immich-port`: learn, in the background, the SHA-1 of every picture that lacks one, by reading it from the vault once |
 | `--tv-discovery-port` | `8124` | UDP port SAND TV broadcasts to when looking for the server; `0` turns discovery off. Never served on a loopback bind |
 | `--checksums-every` | `2m` | How often `/checksums.gz` is brought up to date when the index has changed; `0` writes it only when asked |
 | `--index-on-every-file` | off | Write the vault file as each upload, new folder and rename lands, instead of a few seconds behind them. Slower on a large vault (the whole index is written each time); nothing stored is left unrecorded if the machine loses power. See [the index is written behind](../design/data-pipeline.md#the-index-is-written-behind) |

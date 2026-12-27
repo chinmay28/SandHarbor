@@ -65,6 +65,22 @@ That builds from source. On a 64-bit Raspberry Pi (linux/arm64), add
 `SAND_INSTALL=release` after `sudo` to install the prebuilt binary instead.
 Then create the vault right away (`sudo -u sand …`; see the guide).
 
+To use **Immich's phone app** as a front end to the vault's pictures, turn
+Immich's API on as well — it answers on port 8125, and the app signs in with
+the vault password:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/chinmay28/SandHarbor/main/scripts/quickstart.sh \
+  | sudo SAND_IMMICH=1 SAND_IDLE_TIMEOUT=720h bash
+```
+
+`SAND_IDLE_TIMEOUT` keeps the vault unlocked for that long with nobody using
+it, because the app is signed out when the vault locks; leave it off to keep
+the usual 30 minutes. `SAND_IMMICH_WEB=build` adds Immich's web page, and
+`SAND_IMMICH_BACKFILL=1` spares a phone that SAND Gallery already backed up
+from sending its pictures again. See [Immich](docs/guide/immich.md). Settings
+are remembered, so later upgrades are the bare command above.
+
 > The service listens on every interface by default. Put TLS in front of it,
 > or set `HOST=127.0.0.1`. See [Installation](docs/guide/installation.md) and
 > [Security](docs/security.md).
@@ -123,6 +139,7 @@ internal/
   davfs/           WebDAV view of an unlocked vault
   tvaccess/ tvdiscover/   SAND TV pairing codes and LAN discovery
   gallery/         SAND Gallery: timeline, albums and upload paths, with no I/O
+  immich/          Immich's API over a small Library interface, for Immich's own clients
   hostenv/         DNS and time zone for a host without them (the Android app)
   snapshot/ checksums/ filecheck/ movie/ thumb/ git/ sftp/ assistant/ tuning/ version/
 web/               React web UI (built into internal/server/dist)

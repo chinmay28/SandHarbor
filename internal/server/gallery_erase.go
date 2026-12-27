@@ -97,24 +97,33 @@ func (s *Server) handleGalleryDelete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The previews are found now, while the request is here to say which
-	// gallery it is for — off the index alone. Where the gallery lives is
-	// all that is wanted of its Library, and reading the Library itself is a
-	// fetch from the accounts whenever it is not in memory: seconds, on a
-	// slow one, between a tap on Delete and anything to show for it. A
-	// gallery that cannot be found costs the previews their sweep, not the
-	// pictures their delete.
-	scope := requestScope(r)
-	if library, home, err := findLibrary(v, scope); err == nil && library != nil {
-		if pairs := previewsOf(v, scope, home, plan.ids); len(pairs) > 0 {
-			plan.after = func() {
-				// On a context of its own: a run that was stopped still owes
-				// the pictures it did erase their previews.
-				ctx, cancel := context.WithTimeout(context.Background(), previewSweepTimeout)
-				defer cancel()
-				sweepPreviews(ctx, v, pairs)
-			}
-		}
-	}
+	// gallery it is for. A gallery that cannot be found costs the previews
+	// their sweep, not the pictures their delete.
+	sweepPreviewsAfter(v, requestScope(r), plan)
 
 	s.startDetachedErase(w, v, eraseLabel(v, targets), plan)
+}
+
+// sweepPreviewsAfter has a delete take the gallery's previews of its
+// pictures with it, whichever page asked for the delete. It works off the
+// index alone. Where the gallery lives is all that is wanted of its Library,
+// and reading the Library itself is a fetch from the accounts whenever it is
+// not in memory: seconds, on a slow one, between a tap on Delete and anything
+// to show for it.
+func sweepPreviewsAfter(v *vault.Vault, scope vault.Scope, plan *erasePlan) {
+	library, home, err := findLibrary(v, scope)
+	if err != nil || library == nil {
+		return
+	}
+	pairs := previewsOf(v, scope, home, plan.ids)
+	if len(pairs) == 0 {
+		return
+	}
+	plan.after = func() {
+		// On a context of its own: a run that was stopped still owes the
+		// pictures it did erase their previews.
+		ctx, cancel := context.WithTimeout(context.Background(), previewSweepTimeout)
+		defer cancel()
+		sweepPreviews(ctx, v, pairs)
+	}
 }

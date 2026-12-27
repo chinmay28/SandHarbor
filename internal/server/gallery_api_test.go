@@ -450,7 +450,7 @@ func TestGallerySaysWhichFilesABackupNeedNotSend(t *testing.T) {
 	w, body := ask(
 		file("PXL_1.jpg", size, taken),                    // held
 		file("PXL_1.jpg", size+1, taken),                  // same name, another file
-		file("PXL_1.jpg", size, taken.AddDate(0, 0, -30)), // would be filed in another month
+		file("PXL_1.jpg", size, taken.AddDate(0, 0, -30)), // held, though under another month: see below
 		file("PXL_2.jpg", size, taken),                    // never sent
 		map[string]any{"name": "PXL_1.jpg", "size": size}, // no date: cannot be placed
 	)
@@ -458,7 +458,12 @@ func TestGallerySaysWhichFilesABackupNeedNotSend(t *testing.T) {
 		t.Fatalf("check: %d %s", w.Code, w.Body.String())
 	}
 	got := fmt.Sprint(body["held"])
-	if got != "[true false false false false]" {
+	// The third is the same name and the very same size as a picture on the
+	// timeline, dated a month away. It is that picture: another app — an
+	// Immich one — files by the date a picture was taken and cuts months in
+	// the server's zone, and a backup that went by the folder alone would
+	// send everything such an app had stored a second time.
+	if got != "[true false true false false]" {
 		t.Errorf("held = %s", got)
 	}
 	// In UTC the picture was taken on the 19th; at +02:00 it is the 20th,

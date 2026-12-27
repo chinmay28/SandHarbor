@@ -209,3 +209,46 @@ func TestFromSourceRefusesWhatItCannotDraw(t *testing.T) {
 		t.Error("a 20000x20000 picture was decoded")
 	}
 }
+
+// Draw is the same drawing at another size, and SourceSize is the size of
+// the picture as it is seen: both turn a picture the way its EXIF says.
+func TestDrawAndSourceSizeFollowTheTurn(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 800, 400))
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, src, nil); err != nil {
+		t.Fatal(err)
+	}
+	flat := buf.Bytes()
+	turned := withOrientation(t, flat, 6, binary.LittleEndian)
+
+	if w, h, ok := SourceSize(flat, "image/jpeg", "a.jpg"); !ok || w != 800 || h != 400 {
+		t.Errorf("SourceSize = %d×%d, %v", w, h, ok)
+	}
+	if w, h, ok := SourceSize(turned, "image/jpeg", "a.jpg"); !ok || w != 400 || h != 800 {
+		t.Errorf("SourceSize of a picture on its side = %d×%d, %v", w, h, ok)
+	}
+	for name, data := range map[string][]byte{"cut short": flat[:20], "not a picture": []byte("words")} {
+		if w, h, ok := SourceSize(data, "image/jpeg", "a.jpg"); ok {
+			t.Errorf("SourceSize of a file that is %s = %d×%d", name, w, h)
+		}
+	}
+	if _, _, ok := SourceSize(flat, "video/mp4", "a.mp4"); ok {
+		t.Error("SourceSize read a size from a video")
+	}
+
+	out, err := Draw(context.Background(), turned, "image/jpeg", "a.jpg", 200)
+	if err != nil {
+		t.Fatalf("Draw: %v", err)
+	}
+	if b := decodeJPEG(t, out).Bounds(); b.Dx() != 100 || b.Dy() != 200 {
+		t.Errorf("drawn at 200 it is %d×%d, want 100×200", b.Dx(), b.Dy())
+	}
+	// A picture smaller than the size asked for is not blown up.
+	out, err = Draw(context.Background(), flat, "image/jpeg", "a.jpg", 4000)
+	if err != nil {
+		t.Fatalf("Draw: %v", err)
+	}
+	if b := decodeJPEG(t, out).Bounds(); b.Dx() != 800 || b.Dy() != 400 {
+		t.Errorf("drawn at 4000 it is %d×%d, want 800×400", b.Dx(), b.Dy())
+	}
+}

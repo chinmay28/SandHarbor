@@ -249,6 +249,7 @@ func (s *Server) handlePieceUploadFinish(w http.ResponseWriter, r *http.Request)
 		answer(0)
 		return
 	}
+	s.noteMediaUpload(plan.scope, entry, up.File)
 	result.OK, result.File = true, entry
 	answer(1)
 }

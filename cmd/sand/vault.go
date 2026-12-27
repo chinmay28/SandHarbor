@@ -28,6 +28,9 @@ func serveCmd() *cobra.Command {
 		tvDiscovery     int
 		phone           bool
 		indexEveryFile  bool
+		immichPort      int
+		immichWeb       string
+		immichBackfill  bool
 	)
 
 	cmd := &cobra.Command{
@@ -46,6 +49,9 @@ func serveCmd() *cobra.Command {
 				ChecksumsEvery:  checksumsEvery,
 				TVDiscoveryPort: tvDiscovery,
 				Phone:           phone,
+				ImmichPort:      immichPort,
+				ImmichWeb:       immichWeb,
+				ImmichBackfill:  immichBackfill,
 
 				IndexOnEveryFile: indexEveryFile,
 			}
@@ -94,6 +100,15 @@ func serveCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&indexEveryFile, "index-on-every-file", false,
 		"write the vault file as each upload, new folder and rename lands, rather than a few seconds behind them; "+
 			"slower on a large vault, and nothing stored is unrecorded if the machine loses power")
+	// Off by default, as WebDAV is: a second way into the vault, behind the
+	// same password. The port the installer and the guide use is 8125, after
+	// --port's 8123 and SAND TV's 8124; Immich's apps are told the address either way.
+	cmd.Flags().IntVar(&immichPort, "immich-port", 0,
+		"also answer Immich's API on this port, so the Immich apps can use the vault as their server (8125 follows --port's 8123 and SAND TV's 8124); 0 turns it off")
+	cmd.Flags().StringVar(&immichWeb, "immich-web", os.Getenv("SAND_IMMICH_WEB"),
+		"folder holding Immich's web client as built, served on --immich-port beside the API (default from SAND_IMMICH_WEB)")
+	cmd.Flags().BoolVar(&immichBackfill, "immich-backfill", false,
+		"with --immich-port: read every picture whose SHA-1 is not known yet, in the background, so an Immich app does not send pictures another app already stored")
 	cmd.Flags().IntVar(&tvDiscovery, "tv-discovery-port", tvdiscover.DefaultPort,
 		"UDP port the SAND TV app broadcasts to when looking for this server; 0 turns discovery off")
 	cmd.Flags().StringVar(&profile, "profile", os.Getenv("SAND_PROFILE"),

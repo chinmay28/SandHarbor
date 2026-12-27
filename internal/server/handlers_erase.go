@@ -418,16 +418,26 @@ func eraseAnswer(status string, report *eraseReport) map[string]any {
 }
 
 // startDetachedErase answers 202 and lets the delete run with no request
-// behind it. The context is derived from Background rather than from r — that
-// is the whole difference, and what makes closing the page harmless.
+// behind it.
 func (s *Server) startDetachedErase(w http.ResponseWriter, v *vault.Vault, label string, plan *erasePlan) {
+	run, err := s.launchErase(v, label, plan)
+	if err != nil {
+		writeError(w, http.StatusConflict, err.Error(), "DELETE_BUSY")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"run": s.erasures.forRun(run)})
+}
+
+// launchErase starts a delete with no request behind it and answers with the
+// run's ID. The context is derived from Background rather than from a request
+// — that is the whole difference, and what makes closing the page harmless.
+func (s *Server) launchErase(v *vault.Vault, label string, plan *erasePlan) (string, error) {
 	plan.label = label
 	ctx, cancel := context.WithTimeout(context.Background(), eraseRunTimeout)
 	ticket, err := s.erasures.start(label, true, cancel)
 	if err != nil {
 		cancel()
-		writeError(w, http.StatusConflict, err.Error(), "DELETE_BUSY")
-		return
+		return "", err
 	}
 	// The denominator is known before the run has a turn, so a waiting run
 	// can already say what it is waiting to do.
@@ -451,8 +461,7 @@ func (s *Server) startDetachedErase(w http.ResponseWriter, v *vault.Vault, label
 		}
 		ticket.finish(report, err, cancelled)
 	}()
-
-	writeJSON(w, http.StatusAccepted, map[string]any{"run": s.erasures.forRun(ticket.id)})
+	return ticket.id, nil
 }
 
 // handleEraseRuns answers with every delete waiting or running right now, and

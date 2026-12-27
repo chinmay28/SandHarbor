@@ -20,6 +20,7 @@ same origin.
 | Bearer tickets | a token in the path | `/stream/{token}/{name}`, `/zip/{token}/{name}` |
 | OAuth callback | the flow's 256-bit `state` | `GET /api/providers/oauth/callback` |
 | TV | a device token obtained by pairing | `/api/tv/*`, and the TV screen at `/tv/` (see [sand-tv.md](sand-tv.md)) |
+| Immich | the vault password at Immich's login, then the vault session as Immich's access token | everything on `--immich-port` (see [immich.md](immich.md)) |
 | WebDAV | the vault (or sub vault) password over HTTP Basic | `/dav/`, `/sub/<name>/` when `--webdav` is on |
 
 Every state-changing request passes `withSameOriginGuard`: a non-GET with an

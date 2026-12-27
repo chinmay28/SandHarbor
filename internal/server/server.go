@@ -90,6 +90,28 @@ type Server struct {
 	// shadow the other.
 	WebDAVSubPrefix string
 
+	// ImmichPort serves the vault to Immich's own apps, as an Immich server
+	// would, on a second listener at this port. Zero, the default, serves
+	// nothing: like WebDAV it is a second way in, opened by the vault's
+	// password. See immich.go.
+	ImmichPort int
+
+	// ImmichWeb is a folder holding Immich's web client as built, served at
+	// the root of the Immich listener. Empty serves the API alone.
+	ImmichWeb string
+
+	// ImmichBackfill has the server read, in the background, every picture
+	// whose SHA-1 it does not know yet, so that an Immich app need not send
+	// pictures another app already stored in order to find that out. It
+	// costs a download of each such picture from the accounts, once.
+	ImmichBackfill bool
+
+	// immichServed is set once Immich's API is being answered, which is when
+	// SHA-1s are worth writing down; immichSums is where they are kept.
+	immichServed      atomic.Bool
+	immichSums        sumBook
+	immichBackfilling atomic.Bool
+
 	// MovieBaseURL and MovieImageBaseURL point the film lookup somewhere other
 	// than the real database. Empty — which is everything but a test — means
 	// the addresses in internal/movie, and a test that left them empty would be
@@ -1278,8 +1300,25 @@ func (s *Server) Start() error {
 		Handler:           handler,
 		ReadHeaderTimeout: 20 * time.Second,
 	}
-	served := make(chan error, 1)
+	served := make(chan error, 2)
 	go func() { served <- server.ListenAndServe() }()
+
+	// The same vault as Immich's apps expect to find one, if asked for. A
+	// listener of its own because both want /api and the root.
+	var immichServer *http.Server
+	if s.ImmichPort > 0 {
+		immichHandler, err := s.ImmichHandler()
+		if err != nil {
+			return err
+		}
+		immichAddr := net.JoinHostPort(s.Bind, fmt.Sprint(s.ImmichPort))
+		immichServer = &http.Server{Addr: immichAddr, Handler: immichHandler, ReadHeaderTimeout: 20 * time.Second}
+		go func() { served <- immichServer.ListenAndServe() }()
+		log.Printf("Immich API at http://%s — sign in from the Immich app with any email address and the vault password", immichAddr)
+		if s.ImmichWeb == "" {
+			log.Print("Immich's web page is not being served: give --immich-web a copy of it to serve it too")
+		}
+	}
 
 	// An orderly stop — Ctrl-C, or the service manager's SIGTERM on a restart
 	// or an update — finishes what the vault owes the accounts before the
@@ -1302,6 +1341,9 @@ func (s *Server) Start() error {
 	closing, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = server.Shutdown(closing)
+	if immichServer != nil {
+		_ = immichServer.Shutdown(closing)
+	}
 	if err := v.SettleIndex(); err != nil {
 		log.Printf("%v", err)
 	}
