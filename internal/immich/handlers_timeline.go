@@ -206,27 +206,8 @@ func (a *api) handleUpload(w http.ResponseWriter, r *http.Request) {
 	if asset, err := a.Library.Asset(r.Context(), id); err == nil {
 		a.socket.emit(a.Sessions, "on_upload_success", assetOf(asset))
 	}
+	a.changed()
 	writeJSON(w, http.StatusCreated, map[string]string{"id": id, "status": "created"})
-}
-
-// handleUploadCheck is asked, before a browser uploads, which files the
-// server already holds, by their SHA-1. A vault's checksums are SHA-256, so
-// the question cannot be answered from the index; every file is accepted,
-// and Store is what turns away one that is already there.
-func (a *api) handleUploadCheck(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Assets []struct {
-			ID string `json:"id"`
-		} `json:"assets"`
-	}
-	if !readJSON(w, r, &req) {
-		return
-	}
-	results := make([]map[string]string, len(req.Assets))
-	for i, asset := range req.Assets {
-		results[i] = map[string]string{"id": asset.ID, "action": "accept"}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 
 // handleAssetsDelete erases assets. There is no bin: "force" or not, a
@@ -247,6 +228,7 @@ func (a *api) handleAssetsDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.socket.emit(a.Sessions, "on_asset_delete_many", req.IDs)
+	a.changed()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -293,10 +275,6 @@ func (a *api) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"assets": map[string]any{
-			"count": len(items), "total": len(items), "items": items,
-			"nextPage": nil, "nextCursor": nil, "facets": []any{},
-		},
-		"albums": map[string]any{"count": 0, "total": 0, "items": []any{}, "facets": []any{}},
+		"assets": map[string]any{"count": len(items), "items": items, "nextPage": nil, "nextCursor": nil},
 	})
 }

@@ -28,6 +28,7 @@ Every `sand` command takes these.
 | `--webdav-sub-path` | `/sub` | Where sub vault shares sit, one per sub vault at `<path>/<name>/`, each behind its own password |
 | `--immich-port` | `0` (off) | Also answer [Immich's API](../guide/immich.md) on this port, so Immich's web page can browse the vault's pictures. Immich's own port is `2283` |
 | `--immich-web` | `$SAND_IMMICH_WEB` | Folder holding Immich's web client as built, served on `--immich-port` beside the API |
+| `--immich-backfill` | off | With `--immich-port`: read every picture whose SHA-1 is not known yet, once, in the background, so an Immich app does not send pictures another app already stored |
 | `--checksums-every` | `2m` | How often `checksums.gz` is brought up to date after the index changes. `0` writes it only on request |
 | `--tv-discovery-port` | `8124` | UDP port SAND TV broadcasts to when looking for the server. `0` turns discovery off |
 | `--profile` | `$SAND_PROFILE`, else `machine.json` | Pin the [sizing profile](#sizing-to-the-machine): `auto`, `pi5`, `workstation` or `custom` |

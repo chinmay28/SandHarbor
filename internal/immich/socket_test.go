@@ -99,6 +99,11 @@ func TestThePageIsToldTheVersionAndOfAnUpload(t *testing.T) {
 		t.Errorf("the event carried %s", event[1])
 	}
 
+	// And the apps that keep their own copy are told to come and ask.
+	if packet := receive(t, ws); !strings.Contains(packet, `"on_album_update"`) {
+		t.Errorf("after an upload: %s", packet)
+	}
+
 	// A heartbeat from the page is answered.
 	websocket.Message.Send(ws, enginePing)
 	if got := receive(t, ws); got != enginePong {

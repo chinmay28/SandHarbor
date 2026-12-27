@@ -118,10 +118,17 @@ func (a *api) handleMe(w http.ResponseWriter, r *http.Request) {
 // nothing behind: memories, people, tags, ratings and sharing are off, so
 // the page does not offer them.
 func (a *api) handlePreferences(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, preferences())
+}
+
+// preferences is what handlePreferences answers, and what a phone is sent as
+// the owner's preferences when it syncs. Folders are on: a vault is folders,
+// and Immich's folder view is a way to see them.
+func preferences() map[string]any {
 	off := map[string]any{"enabled": false, "sidebarWeb": false}
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"albums":             map[string]any{"defaultAssetOrder": "desc"},
-		"folders":            off,
+		"folders":            map[string]any{"enabled": true, "sidebarWeb": true},
 		"memories":           map[string]any{"enabled": false, "duration": 5, "sidebarWeb": false},
 		"people":             map[string]any{"enabled": false, "sidebarWeb": false, "minimumFaces": 3, "updateStrategy": "everyone"},
 		"sharedLinks":        off,
@@ -138,7 +145,7 @@ func (a *api) handlePreferences(w http.ResponseWriter, r *http.Request) {
 		// Immich asks its users to buy a licence for Immich. This is not the
 		// place to be asked.
 		"purchase": map[string]any{"showSupportBadge": false, "hideBuyButtonUntil": "2100-01-01T00:00:00.000Z"},
-	})
+	}
 }
 
 // handleLogin opens the library with its password. The email is not looked

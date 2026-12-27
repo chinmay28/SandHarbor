@@ -100,6 +100,18 @@ type Server struct {
 	// the root of the Immich listener. Empty serves the API alone.
 	ImmichWeb string
 
+	// ImmichBackfill has the server read, in the background, every picture
+	// whose SHA-1 it does not know yet, so that an Immich app need not send
+	// pictures another app already stored in order to find that out. It
+	// costs a download of each such picture from the accounts, once.
+	ImmichBackfill bool
+
+	// immichServed is set once Immich's API is being answered, which is when
+	// SHA-1s are worth writing down; immichSums is where they are kept.
+	immichServed      atomic.Bool
+	immichSums        sumBook
+	immichBackfilling atomic.Bool
+
 	// MovieBaseURL and MovieImageBaseURL point the film lookup somewhere other
 	// than the real database. Empty — which is everything but a test — means
 	// the addresses in internal/movie, and a test that left them empty would be

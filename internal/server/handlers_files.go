@@ -385,6 +385,9 @@ func (s *Server) handleFilesUpload(w http.ResponseWriter, r *http.Request) {
 			// afternoon it was uploaded.
 			ModifiedAt: formModTime(r, i),
 		})
+		if err == nil {
+			s.noteMediaUpload(scope, entry, f)
+		}
 		f.Close()
 		result.Warnings = warnings
 		if err != nil {

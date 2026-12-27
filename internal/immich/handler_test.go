@@ -386,14 +386,34 @@ func TestAnUploadOverTheCeilingIsRefused(t *testing.T) {
 	}
 }
 
-func TestTheUploadCheckAcceptsEverything(t *testing.T) {
+func TestTheUploadCheckRejectsWhatIsHeld(t *testing.T) {
 	r := newRig(t)
-	got := decode[struct {
-		Results []map[string]string `json:"results"`
-	}](t, r.json(http.MethodPost, "/api/assets/bulk-upload-check",
-		`{"assets":[{"id":"one","checksum":"abc"},{"id":"two","checksum":"def"}]}`), http.StatusOK)
-	if len(got.Results) != 2 || got.Results[0]["id"] != "one" || got.Results[1]["action"] != "accept" {
-		t.Errorf("upload check: %+v", got.Results)
+	id := r.lib.add("lake.jpg", dec19, "lake")
+	a := r.lib.assets[id]
+	a.SHA1 = "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+	r.lib.assets[id] = a
+
+	type result struct {
+		ID, Action, Reason, AssetID string
+	}
+	// A client sends the SHA-1 in hex or in base64; one that is not a SHA-1
+	// at all is simply not known.
+	got := decode[struct{ Results []result }](t, r.json(http.MethodPost, "/api/assets/bulk-upload-check",
+		`{"assets":[{"id":"hex","checksum":"DA39A3EE5E6B4B0D3255BFEF95601890AFD80709"},
+		            {"id":"b64","checksum":"2jmj7l5rSw0yVb/vlWAYkK/YBwk="},
+		            {"id":"new","checksum":"0000000000000000000000000000000000000000"},
+		            {"id":"odd","checksum":"abc"}]}`), http.StatusOK)
+	want := []result{
+		{"hex", "reject", "duplicate", id}, {"b64", "reject", "duplicate", id},
+		{"new", "accept", "", ""}, {"odd", "accept", "", ""},
+	}
+	if len(got.Results) != len(want) {
+		t.Fatalf("upload check: %+v", got.Results)
+	}
+	for i := range want {
+		if got.Results[i] != want[i] {
+			t.Errorf("result %d = %+v, want %+v", i, got.Results[i], want[i])
+		}
 	}
 }
 
@@ -675,10 +695,14 @@ func TestWireHelpers(t *testing.T) {
 			t.Errorf("humanBytes(%d) = %q, want %q", n, got, want)
 		}
 	}
-	if got := wireChecksum("0a0b"); got != "Cgs=" {
+	// The SHA-1 where it is known, and the library's own digest otherwise.
+	if got := wireChecksum(Asset{Checksum: "0a0b"}); got != "Cgs=" {
 		t.Errorf("wireChecksum = %q", got)
 	}
-	if got := wireChecksum("not hex"); got != "" {
+	if got := wireChecksum(Asset{Checksum: "0a0b", SHA1: "da39a3ee5e6b4b0d3255bfef95601890afd80709"}); got != "2jmj7l5rSw0yVb/vlWAYkK/YBwk=" {
+		t.Errorf("wireChecksum with a SHA-1 = %q", got)
+	}
+	if got := wireChecksum(Asset{Checksum: "not hex"}); got != "" {
 		t.Errorf("wireChecksum of nonsense = %q", got)
 	}
 }

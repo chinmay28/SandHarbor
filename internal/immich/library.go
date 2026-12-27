@@ -43,12 +43,19 @@ type Asset struct {
 	// Checksum identifies the bytes. It is the library's own — SAND Vault's
 	// is a SHA-256 — and may be empty.
 	Checksum string
+	// SHA1 is the SHA-1 of the bytes, in hex, if the library knows it.
+	// Immich's apps tell whether a picture on the phone is already stored by
+	// comparing this, so an asset without one looks to a phone like a
+	// picture it has not backed up.
+	SHA1 string
 	// Width and Height are the picture's size in pixels, as it is seen. Both
 	// are zero when the library has not measured it.
 	Width, Height int
 	// Ratio is width over height, which a library may know — from a
 	// thumbnail — without knowing the size. Zero is "not known".
 	Ratio float64
+	// Duration is how long a video runs, if the library has measured it.
+	Duration time.Duration
 }
 
 // Month is one month of a timeline and how many assets it holds.
@@ -125,6 +132,9 @@ type Media interface {
 	Store(ctx context.Context, up Upload) (id string, duplicate bool, err error)
 	// Delete erases assets for good. An ID that names nothing is skipped.
 	Delete(ctx context.Context, ids []string) error
+	// Known answers, for each SHA-1 (hex) that some asset has, that asset's
+	// ID. It is how a client asks "do you have this?" before it sends a file.
+	Known(ctx context.Context, sha1s []string) (map[string]string, error)
 }
 
 // Album is a named list of assets.
@@ -165,10 +175,32 @@ type Albums interface {
 	RemoveFromAlbum(ctx context.Context, id string, assets []string) (removed []string, err error)
 }
 
+// AlbumItems is an album and the assets in it.
+type AlbumItems struct {
+	Album
+	// Items are the IDs of its assets.
+	Items []string
+}
+
+// Snapshot is the whole library at one moment.
+type Snapshot struct {
+	// Assets are the timeline's, newest first, with what is already known of
+	// their shapes: a snapshot measures nothing.
+	Assets []Asset
+	Albums []AlbumItems
+}
+
+// Feed is the library read whole, for a client that keeps its own copy and
+// for views that cut across months.
+type Feed interface {
+	Snapshot(ctx context.Context) (Snapshot, error)
+}
+
 // Library is everything a client is shown: the contract SAND Vault meets for
 // this package to speak for it.
 type Library interface {
 	Timeline
 	Media
 	Albums
+	Feed
 }

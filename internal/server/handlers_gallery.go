@@ -708,6 +708,11 @@ func previewEntry(v *vault.Vault, scope vault.Scope, home, id string) *vault.Ent
 	return e
 }
 
+// heldKey is a file's name and size as one key.
+func heldKey(name string, size int64) string {
+	return strconv.FormatInt(size, 10) + "/" + name
+}
+
 // handleGalleryPreview serves the larger preview of a picture. It is a
 // picture of the file's contents, so it is given only where the file itself
 // would be: a restricted file's preview is as shut as the file.
@@ -886,7 +891,7 @@ func (s *Server) handleGalleryUploadCheck(w http.ResponseWriter, r *http.Request
 	v, _ := s.Vault()
 	scope := requestScope(r)
 	s.gallery.mu.Lock()
-	lib, _, err := s.loadLibrary(ctx, v, scope)
+	lib, home, err := s.loadLibrary(ctx, v, scope)
 	s.gallery.mu.Unlock()
 	if err != nil {
 		vaultErrorResponse(w, err)
@@ -899,13 +904,30 @@ func (s *Server) handleGalleryUploadCheck(w http.ResponseWriter, r *http.Request
 
 	zone := galleryZone(strconv.Itoa(req.TZ))
 	held := make([]bool, len(req.Files))
+	// elsewhere is every picture on the timeline by name and size, made only
+	// if some file is not where an upload would put it.
+	var elsewhere map[string]bool
 	for i, f := range req.Files {
 		if f.Name == "" || f.Mod <= 0 {
 			continue
 		}
 		dir := gallery.UploadDir(lib.Settings.UploadRoot, time.UnixMilli(f.Mod), zone)
-		e, err := v.EntryByPath(scope, vault.JoinPath(dir, f.Name))
-		held[i] = err == nil && e != nil && e.Size == f.Size
+		if e, err := v.EntryByPath(scope, vault.JoinPath(dir, f.Name)); err == nil && e != nil && e.Size == f.Size {
+			held[i] = true
+			continue
+		}
+		// Not there — but another app may have filed the same picture under
+		// another month: an Immich app sends the date the picture was
+		// taken, not the file's, and its months are cut in the server's
+		// time zone, not the phone's. A file of this name and this exact
+		// size anywhere on the timeline is that picture.
+		if elsewhere == nil {
+			elsewhere = map[string]bool{}
+			for _, it := range galleryItems(v, scope, home, lib.Settings.Folders) {
+				elsewhere[heldKey(it.Name, it.Size)] = true
+			}
+		}
+		held[i] = elsewhere[heldKey(f.Name, f.Size)]
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"held": held})
 }

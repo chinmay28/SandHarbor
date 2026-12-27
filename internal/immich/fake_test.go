@@ -206,6 +206,33 @@ func (f *fakeLibrary) Store(ctx context.Context, up Upload) (string, bool, error
 	return f.add(up.Name, up.Taken, string(body)), false, nil
 }
 
+func (f *fakeLibrary) Known(ctx context.Context, sha1s []string) (map[string]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]string{}
+	for _, sum := range sha1s {
+		for id, a := range f.assets {
+			if a.SHA1 == sum {
+				out[sum] = id
+			}
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeLibrary) Snapshot(ctx context.Context) (Snapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.called("Snapshot")
+	assets, _ := f.list(Query{})
+	snap := Snapshot{Assets: assets, Albums: []AlbumItems{}}
+	for _, a := range f.albums {
+		snap.Albums = append(snap.Albums, AlbumItems{Album: f.view(a), Items: append([]string{}, a.items...)})
+	}
+	sort.Slice(snap.Albums, func(i, j int) bool { return snap.Albums[i].ID < snap.Albums[j].ID })
+	return snap, nil
+}
+
 func (f *fakeLibrary) Delete(ctx context.Context, ids []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -404,6 +431,7 @@ func (s *fakeSessions) Logout(token string) {
 // rig is a Handler over fakes, and a signed-in client of it.
 type rig struct {
 	t        *testing.T
+	api      *api
 	lib      *fakeLibrary
 	sessions *fakeSessions
 	handler  http.Handler
@@ -424,7 +452,8 @@ func newRig(t *testing.T, edit ...func(*Options)) *rig {
 	for _, e := range edit {
 		e(&opts)
 	}
-	r.handler = NewHandler(opts)
+	r.api = newAPI(opts)
+	r.handler = r.api.handler()
 	token, err := r.sessions.Login(rigPassword)
 	if err != nil {
 		t.Fatal(err)

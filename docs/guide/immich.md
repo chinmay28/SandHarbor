@@ -10,11 +10,12 @@ Nothing is copied and nothing is kept twice. The pictures are the files in the
 vault, the albums are SAND Gallery's albums, and an upload is filed where SAND
 Gallery would file it. Either page shows what the other did.
 
-> **Stage one: the web page.** This release answers the part of Immich's API
-> that Immich's **web client** uses. The Immich phone app is not supported
-> yet: it reads the library through a sync feed that is the next stage.
-> Tested against Immich's web client at version `4.0.0-rc.0` (commit
-> `9fb8ce7` of its `main` branch).
+> **What has been tried, and how.** Immich's **web client** has been driven
+> against this in a real browser (version `4.0.0-rc.0`, commit `9fb8ce7` of
+> its `main` branch). The **phone app**'s side — its sync feed, uploads and
+> checksums — is built to Immich's published API and checked against that
+> API's schema, response by response, but has **not yet been run against the
+> app on a phone**. Treat the phone app as untried until you have tried it.
 
 ## Turning it on
 
@@ -26,6 +27,7 @@ sand serve --immich-port 2283 --immich-web /srv/immich-web
 |---|---|
 | `--immich-port` | Port to answer Immich's API on. `2283` is the port Immich's own server uses. `0`, the default, turns it off |
 | `--immich-web` | A folder holding Immich's web client as built. Without it the port answers the API alone. Defaults to `$SAND_IMMICH_WEB` |
+| `--immich-backfill` | Read, in the background, every picture whose SHA-1 the server has not learned yet. See [One picture, stored once](#one-picture-stored-once) |
 
 It is a second port, on the same address as `--bind`, because Immich's page and
 SAND Vault's page each expect to own `/` and `/api` of the address they are
@@ -71,14 +73,54 @@ own: it ends when the vault locks, from either page or by `--idle-timeout`.
 | Timeline, scrubber by year and month | Every picture and video under the gallery's folders (`/Photos` until set otherwise), by the file's date |
 | Opening a picture, next and previous | A 1600-pixel preview, drawn by the server and kept only if SAND Gallery's *larger thumbnails* is on |
 | Playing a video | The file itself, streamed in ranges. Whether it plays is up to the browser — nothing is transcoded |
-| Download | The original file |
-| Upload | Filed at `<upload folder>/YYYY/MM/`, with a thumbnail drawn on arrival. The same file again — by name and size, or by content — is reported as a duplicate and not stored twice |
+| Download | The original file; several at once as a zip, written as it is read |
+| Folders | The vault's folders that hold pictures, as Immich's folder view |
+| Upload | Filed at `<upload folder>/YYYY/MM/`, with a thumbnail drawn on arrival. A file whose bytes the timeline already holds — under any name, in any folder — is reported as a duplicate and not stored twice |
 | Albums: create, rename, cover, add, remove, delete | SAND Gallery's albums. Deleting an album deletes no picture |
 | Search | By file name and by folder path |
 | Delete | **Erases the file from the vault**, as one of the vault's background delete runs: the request returns once the run has started, and SAND Vault's page shows it |
 
 The first upload or album from Immich sets SAND Gallery up at `/Photos` if it
 was not set up already. Looking never writes anything.
+
+## The phone app
+
+Point the Immich app at `http://<server>:2283` and sign in the same way. It
+keeps its own copy of the library and asks the server for what has changed
+each time it wakes; the server remembers, for each signed-in app, what that
+app has confirmed receiving, and sends the difference.
+
+Three things to know:
+
+- **The app is signed out when the vault locks.** A locked vault has no key
+  in memory, so nothing can be served, and Immich's app treats that as an
+  expired sign-in. Sign in again with the vault password. If the app is to
+  back up in the background, give the server a long `--idle-timeout`
+  (`--idle-timeout 720h`), which is a decision about how long the vault
+  stays open, not about Immich.
+- **A restart of the server signs every app out**, for the same reason.
+- **Signing in again starts the app's copy afresh.** It is sent the whole
+  library once more — descriptions, not pictures.
+
+## One picture, stored once
+
+SAND Gallery's phone app and Immich's can both back up the same camera roll.
+Whichever reaches a picture first, the other does not store it again:
+
+| First | Then | What happens |
+|---|---|---|
+| Immich | SAND Gallery | SAND Gallery asks the server before sending, by name and size. The server answers "held" for a file of that name and exact size anywhere on the timeline — not only in the month SAND Gallery would file it under, since the two apps do not always agree on a picture's date. **Nothing is sent.** |
+| SAND Gallery | Immich | Immich's app compares SHA-1 checksums, so the server takes the SHA-1 of every picture as it arrives — through SAND Gallery, SAND Vault or Immich — and gives it to the app. **Nothing is sent.** |
+| SAND Gallery, *before `--immich-port` was ever on* | Immich | The server has no SHA-1 for those pictures, so the app sends each **once**. The server sees the bytes are already stored, keeps nothing, and learns the SHA-1. After that the app knows. |
+
+That last row is a one-time cost in the phone's upload, and nothing is ever
+stored twice. To avoid it, start the server with `--immich-backfill`: it reads
+each such picture out of the vault once, in the background, to learn its
+SHA-1 — a download from your cloud accounts in place of an upload from the
+phone. Use whichever is cheaper for you.
+
+The checksums are kept in the vault, in `<photos folder>/.sand-gallery/immich/`,
+encrypted like everything else.
 
 ## What does not, and why
 
@@ -93,11 +135,11 @@ the answer is honest rather than pretend:
 - **People, places, the map, smart search, memories, duplicates detection** —
   need machine learning or EXIF indexing the server does not do. Switched off.
 - **Sharing: partners, shared links, shared albums** — there is one user.
-- **Downloading several pictures as one zip** — not yet; download them singly,
-  or use SAND Vault's own page.
-- **Video thumbnails** — the server cannot draw one, so a video that was
-  stored without a thumbnail (every upload through Immich) has no tile
-  picture. It still plays.
+- **Video thumbnails need `ffmpeg`** on the server (`sudo apt install ffmpeg`).
+  With it, a video's picture is a frame from its first second, and its length
+  is shown; without it a video has no tile picture, and still plays. A
+  video's size and length are measured when its picture is drawn and are
+  forgotten when the server restarts.
 - **Camera details** in the info panel — only the file's name, size, date and,
   once the server has had the whole file, its pixel size.
 - **Sub vaults** — the Immich port shows the main vault only.

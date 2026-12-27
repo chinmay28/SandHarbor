@@ -87,7 +87,9 @@ The vault never refuses a name that is taken; it stores `name (2).jpg`. That is
 right for a person dragging files in and wrong for a backup, so
 `POST /api/gallery/uploads/check` answers, for a list of `{name, size, mod}`,
 whether a file of that name and size is already at the place an upload would
-put it. It reads the index only.
+put it — or, failing that, anywhere on the timeline, which is where another
+app ([Immich's](immich.md#checksums)) may have filed the same picture under
+another month. It reads the index only.
 
 ## Thumbnails and previews
 

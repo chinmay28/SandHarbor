@@ -58,14 +58,42 @@ func monthOf(bucket string) (string, bool) {
 	return bucket[:7], true
 }
 
-// wireChecksum is a checksum as Immich carries one, in base64. The bytes are
-// the library's own digest, not the SHA-1 Immich would have taken.
-func wireChecksum(sum string) string {
+// wireChecksum is an asset's checksum as Immich carries one, in base64: the
+// SHA-1 Immich's own server would have taken, where the library knows it, and
+// otherwise the library's own digest — which identifies the bytes as well,
+// and which no SHA-1 a client computes will ever equal.
+func wireChecksum(a Asset) string {
+	sum := a.SHA1
+	if sum == "" {
+		sum = a.Checksum
+	}
 	raw, err := hex.DecodeString(sum)
 	if err != nil {
 		return ""
 	}
 	return base64.StdEncoding.EncodeToString(raw)
+}
+
+// sha1Of reads a SHA-1 as a client sends one — in hex, or in base64 — and
+// answers with it in hex, or "" for anything else.
+func sha1Of(sent string) string {
+	if raw, err := hex.DecodeString(sent); err == nil && len(raw) == 20 {
+		return hex.EncodeToString(raw)
+	}
+	if raw, err := base64.StdEncoding.DecodeString(sent); err == nil && len(raw) == 20 {
+		return hex.EncodeToString(raw)
+	}
+	return ""
+}
+
+// millis is a video's length as the wire wants it, or nil for one that has
+// not been measured.
+func millis(a Asset) *int {
+	if a.Duration <= 0 {
+		return nil
+	}
+	ms := int(a.Duration / time.Millisecond)
+	return &ms
 }
 
 type userDTO struct {
@@ -194,10 +222,10 @@ func assetOf(a Asset) assetDTO {
 	return assetDTO{
 		ID: a.ID, Type: kindOf(a), OwnerID: OwnerID, Owner: owner(),
 		OriginalFileName: a.Name, OriginalMimeType: a.MIME, OriginalPath: a.Path,
-		Checksum:  wireChecksum(a.Checksum),
+		Checksum:  wireChecksum(a),
 		CreatedAt: stamp(a.Added), UpdatedAt: stamp(a.Added),
 		FileCreatedAt: taken, FileModifiedAt: taken, LocalDateTime: localStamp(a.Taken),
-		Width: w, Height: h,
+		Width: w, Height: h, Duration: millis(a),
 		Visibility: "timeline", HasMetadata: true,
 		People: []string{}, Tags: []string{},
 		ExifInfo: exifDTO{
@@ -262,6 +290,7 @@ func bucketOf(assets []Asset) bucketDTO {
 		b.LocalOffsetHours[i] = offsetHours(a.Taken)
 		b.IsImage[i] = !a.Video
 		b.Visibility[i] = "timeline"
+		b.Duration[i] = millis(a)
 	}
 	return b
 }

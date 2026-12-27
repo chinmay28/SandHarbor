@@ -52,6 +52,16 @@ type api struct {
 	Options
 	mux    *http.ServeMux
 	socket *socketHub
+	sync   syncBook
+}
+
+// changed tells the apps that keep their own copy of the library that it has
+// changed, which is their cue to ask what did. Immich's server sends this
+// event for a change to an album; its phone app takes it, as it takes
+// several others, to mean "sync now", and its web page does not listen for
+// it at all.
+func (a *api) changed() {
+	a.socket.emit(a.Sessions, "on_album_update", OwnerID)
 }
 
 // NewHandler serves Immich's API under /api, and its web client at the root

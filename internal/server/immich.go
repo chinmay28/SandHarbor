@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -141,6 +142,8 @@ type shape struct {
 	// ratio is width over height; w and h are the size in pixels, or zero.
 	ratio float64
 	w, h  int
+	// length is how long a video runs, or zero.
+	length time.Duration
 }
 
 func (c *shapeCache) get(id, hash string) (shape, bool) {
@@ -157,8 +160,13 @@ func (c *shapeCache) put(id string, s shape) {
 	if c.known == nil {
 		c.known = map[string]shape{}
 	}
-	if old, ok := c.known[id]; ok && old.hash == s.hash && old.w > 0 && s.w == 0 {
-		return
+	if old, ok := c.known[id]; ok && old.hash == s.hash {
+		if old.w > 0 && s.w == 0 {
+			return
+		}
+		if s.length == 0 {
+			s.length = old.length
+		}
 	}
 	c.known[id] = s
 }
@@ -207,6 +215,7 @@ func (l *immichLibrary) load(ctx context.Context) (v *vault.Vault, lib *gallery.
 	if lib == nil {
 		return v, gallery.NewLibrary(immichDefaultHome), immichDefaultHome, false, nil
 	}
+	l.s.immichSums.load(ctx, v, home)
 	return v, lib, home, true, nil
 }
 
@@ -237,8 +246,9 @@ func (l *immichLibrary) asset(e *vault.Entry) (immich.Asset, bool) {
 		ID: e.ID, Name: e.Name, Path: vault.JoinPath(e.Dir, e.Name), Size: e.Size, MIME: e.MIME,
 		Video: kind == gallery.Video, Taken: e.ModifiedAt.In(l.zone), Added: e.CreatedAt, Checksum: e.Hash,
 	}
+	a.SHA1 = l.s.immichSums.get(e.Hash)
 	if s, ok := l.shapes.get(e.ID, e.Hash); ok {
-		a.Width, a.Height, a.Ratio = s.w, s.h, s.ratio
+		a.Width, a.Height, a.Ratio, a.Duration = s.w, s.h, s.ratio, s.length
 	}
 	return a, true
 }
@@ -443,7 +453,65 @@ func (l *immichLibrary) original(ctx context.Context, v *vault.Vault, e *vault.E
 		return nil, err
 	}
 	l.noteSize(e, whole)
+	if l.s.immichSums.lacking(e.Hash) {
+		// The whole file is in hand, which is the one time its SHA-1 costs
+		// nothing to learn.
+		sum := sha1.Sum(whole)
+		l.noteSum(e.Hash, hex.EncodeToString(sum[:]))
+	}
 	return whole, nil
+}
+
+// noteSum writes down a file's SHA-1, to be kept in the vault shortly.
+func (l *immichLibrary) noteSum(sha256, sum string) {
+	l.s.noteImmichSum(sha256, sum)
+}
+
+// frame takes a frame of a video, for drawing its pictures from, and
+// remembers the video's size and length. body is the video if it is already
+// in hand, and nil to read it from the vault — a few ranges of it, not the
+// film.
+func (l *immichLibrary) frame(ctx context.Context, v *vault.Vault, e *vault.Entry, body io.ReadSeeker) ([]byte, error) {
+	if !thumb.HasVideoTool() {
+		return nil, immich.ErrNoPicture
+	}
+	select {
+	case l.drawing <- struct{}{}:
+		defer func() { <-l.drawing }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if body == nil {
+		src, _, err := v.OpenReadSeeker(ctx, e.ID)
+		if err != nil {
+			return nil, immichError(err)
+		}
+		body = src
+	}
+	frame, length, err := thumb.VideoFrame(ctx, body)
+	if err != nil {
+		log.Printf("immich: a picture of %s: %v", e.Path(), err)
+		return nil, immich.ErrNoPicture
+	}
+	if w, h, ok := thumb.SourceSize(frame, frameMIME, frameName); ok {
+		l.shapes.put(e.ID, shape{hash: e.Hash, ratio: float64(w) / float64(h), w: w, h: h, length: length})
+	}
+	return frame, nil
+}
+
+// A video's frame is a JPEG, and is drawn from as one.
+const frameMIME, frameName = "image/jpeg", "frame.jpg"
+
+// drawable is the whole of what a file's pictures are drawn from, and the
+// kind and name to draw it as: the file itself for a picture, a frame for a
+// video.
+func (l *immichLibrary) drawable(ctx context.Context, v *vault.Vault, e *vault.Entry) (whole []byte, mime, name string, err error) {
+	if gallery.KindOf(e.Name, e.MIME) == gallery.Video {
+		whole, err = l.frame(ctx, v, e, nil)
+		return whole, frameMIME, frameName, err
+	}
+	whole, err = l.original(ctx, v, e)
+	return whole, e.MIME, e.Name, err
 }
 
 // Picture is the vault's own thumbnail of a file, or the gallery's larger
@@ -475,16 +543,16 @@ func (l *immichLibrary) Picture(ctx context.Context, id string, size immich.Size
 	if !errors.Is(err, vault.ErrNoThumb) {
 		return nil, immichError(err)
 	}
-	whole, err := l.original(ctx, v, e)
+	whole, mime, name, err := l.drawable(ctx, v, e)
 	if err != nil {
 		return nil, err
 	}
-	return l.drawThumb(ctx, v, e, a, whole)
+	return l.drawThumb(ctx, v, e, a, whole, mime, name)
 }
 
 // drawThumb makes and stores a file's thumbnail from the file.
-func (l *immichLibrary) drawThumb(ctx context.Context, v *vault.Vault, e *vault.Entry, a immich.Asset, whole []byte) ([]byte, error) {
-	data, err := thumb.FromSource(ctx, whole, e.MIME, e.Name)
+func (l *immichLibrary) drawThumb(ctx context.Context, v *vault.Vault, e *vault.Entry, a immich.Asset, whole []byte, mime, name string) ([]byte, error) {
+	data, err := thumb.FromSource(ctx, whole, mime, name)
 	if err != nil {
 		return nil, immich.ErrNoPicture
 	}
@@ -509,17 +577,17 @@ func (l *immichLibrary) preview(ctx context.Context, v *vault.Vault, e *vault.En
 		}
 		return io.ReadAll(io.LimitReader(src, thumb.MaxInputBytes))
 	}
-	whole, err := l.original(ctx, v, e)
+	whole, mime, name, err := l.drawable(ctx, v, e)
 	if err != nil {
 		return nil, err
 	}
-	return l.drawPreview(ctx, v, e, home, whole, lib.Settings.LargeThumbs)
+	return l.drawPreview(ctx, v, e, home, whole, mime, name, lib.Settings.LargeThumbs)
 }
 
 // drawPreview makes a file's larger picture, and stores it if keep says to.
 // A restricted file's is never kept, as the gallery never keeps one.
-func (l *immichLibrary) drawPreview(ctx context.Context, v *vault.Vault, e *vault.Entry, home string, whole []byte, keep bool) ([]byte, error) {
-	data, err := thumb.Draw(ctx, whole, e.MIME, e.Name, gallery.PreviewEdge)
+func (l *immichLibrary) drawPreview(ctx context.Context, v *vault.Vault, e *vault.Entry, home string, whole []byte, mime, name string, keep bool) ([]byte, error) {
+	data, err := thumb.Draw(ctx, whole, mime, name, gallery.PreviewEdge)
 	if err != nil {
 		return nil, immich.ErrNoPicture
 	}
@@ -548,10 +616,15 @@ func (l *immichLibrary) Open(ctx context.Context, id string) (io.ReadSeeker, imm
 }
 
 // Store files an upload where SAND Gallery would: under the upload root, in
-// the folder of the year and month it was taken. A file of that name and
-// size already there is the same picture sent again — which is the gallery's
-// rule for a phone's backup, and what stops a second device, or the Immich
-// app after SAND Gallery, storing everything twice.
+// the folder of the year and month it was taken — unless the timeline
+// already holds a file with these very bytes, wherever it is filed and
+// whatever it is called there. That is what stops a second device, or the
+// Immich app after SAND Gallery's, storing everything twice: the two apps
+// do not agree on a picture's date or on the time zone its month is cut in,
+// but they send the same bytes.
+//
+// Either way the upload's SHA-1 is written down, which is what tells an
+// Immich app the picture is stored and need not be sent again.
 func (l *immichLibrary) Store(ctx context.Context, up immich.Upload) (string, bool, error) {
 	name, err := vault.SanitizeName(up.Name)
 	if err != nil {
@@ -569,22 +642,21 @@ func (l *immichLibrary) Store(ctx context.Context, up immich.Upload) (string, bo
 		if v, lib, home, err = l.edit(ctx, func(*vault.Vault, *gallery.Library) error { return nil }); err != nil {
 			return "", false, err
 		}
+		l.s.immichSums.load(ctx, v, home)
+	}
+	sum256, sum1, err := digests(up.Body)
+	if err != nil {
+		return "", false, fmt.Errorf("reading the upload: %w", err)
+	}
+	l.noteSum(sum256, sum1)
+	if held := sameBytes(v, home, lib.Settings.Folders, up.Size, sum256); held != "" {
+		return held, true, nil
 	}
 	taken := up.Taken
 	if taken.IsZero() {
 		taken = time.Now()
 	}
 	dir := gallery.UploadDir(lib.Settings.UploadRoot, taken, l.zone)
-	if held, err := v.EntryByPath(immichScope, vault.JoinPath(dir, name)); err == nil && held != nil && held.Size == up.Size {
-		return held.ID, true, nil
-	}
-	held, err := l.sameBytes(v, home, lib.Settings.Folders, up)
-	if err != nil {
-		return "", false, err
-	}
-	if held != "" {
-		return held, true, nil
-	}
 	if err := v.Mkdirs(immichScope, []string{dir}); err != nil {
 		return "", false, immichError(err)
 	}
@@ -596,39 +668,96 @@ func (l *immichLibrary) Store(ctx context.Context, up immich.Upload) (string, bo
 	return entry.ID, false, nil
 }
 
+// digests reads an upload through once and answers with its SHA-256 and its
+// SHA-1, in hex, leaving it at its start to be read again and stored.
+func digests(body io.ReadSeeker) (sum256, sum1 string, err error) {
+	if _, err := body.Seek(0, io.SeekStart); err != nil {
+		return "", "", err
+	}
+	h256, h1 := sha256.New(), sha1.New()
+	if _, err := io.Copy(io.MultiWriter(h256, h1), body); err != nil {
+		return "", "", err
+	}
+	if _, err := body.Seek(0, io.SeekStart); err != nil {
+		return "", "", err
+	}
+	return hex.EncodeToString(h256.Sum(nil)), hex.EncodeToString(h1.Sum(nil)), nil
+}
+
 // sameBytes finds a picture already on the timeline that is, byte for byte,
-// the upload — the same picture filed somewhere else, by another name or
-// under another date — and answers with its ID, or "". The vault keeps a
-// SHA-256 of every file, so the upload is hashed only if some picture is
-// exactly its size, and no stored file is read at all.
-func (l *immichLibrary) sameBytes(v *vault.Vault, home string, folders []string, up immich.Upload) (string, error) {
-	var candidates []*vault.Entry
+// a file of this size and SHA-256, and answers with its ID, or "". The vault
+// keeps a SHA-256 of every file, so no stored file is read.
+func sameBytes(v *vault.Vault, home string, folders []string, size int64, sum256 string) string {
 	for _, it := range galleryItems(v, immichScope, home, folders) {
-		if it.Size != up.Size {
+		if it.Size != size {
 			continue
 		}
-		if e, err := v.Entry(it.ID); err == nil && e.Hash != "" {
-			candidates = append(candidates, e)
+		if e, err := v.Entry(it.ID); err == nil && strings.EqualFold(e.Hash, sum256) {
+			return e.ID
 		}
 	}
-	if len(candidates) == 0 {
-		return "", nil
+	return ""
+}
+
+// Known finds the assets that have the SHA-1s asked about.
+func (l *immichLibrary) Known(ctx context.Context, sha1s []string) (map[string]string, error) {
+	v, lib, home, err := l.library(ctx)
+	if err != nil {
+		return nil, err
 	}
-	sum := sha256.New()
-	if _, err := io.Copy(sum, up.Body); err != nil {
-		return "", fmt.Errorf("reading the upload: %w", err)
+	out := map[string]string{}
+	wanted := l.s.immichSums.reverse(sha1s)
+	if len(wanted) == 0 {
+		return out, nil
 	}
-	// Back to the start: the upload is read again to be stored.
-	if _, err := up.Body.Seek(0, io.SeekStart); err != nil {
-		return "", fmt.Errorf("reading the upload: %w", err)
-	}
-	digest := hex.EncodeToString(sum.Sum(nil))
-	for _, e := range candidates {
-		if strings.EqualFold(e.Hash, digest) {
-			return e.ID, nil
+	for _, it := range galleryItems(v, immichScope, home, lib.Settings.Folders) {
+		e, err := v.Entry(it.ID)
+		if err != nil {
+			continue
+		}
+		if sum, ok := wanted[strings.ToLower(e.Hash)]; ok {
+			out[sum] = e.ID
 		}
 	}
-	return "", nil
+	return out, nil
+}
+
+// Snapshot is the timeline and the albums as they stand. It reads the index
+// alone: shapes are what has already been learned, and nothing is measured.
+func (l *immichLibrary) Snapshot(ctx context.Context) (immich.Snapshot, error) {
+	v, lib, home, err := l.library(ctx)
+	if err != nil {
+		return immich.Snapshot{}, err
+	}
+	items := galleryItems(v, immichScope, home, lib.Settings.Folders)
+	snap := immich.Snapshot{Assets: make([]immich.Asset, 0, len(items)), Albums: []immich.AlbumItems{}}
+	for _, it := range items {
+		e, err := v.Entry(it.ID)
+		if err != nil {
+			continue
+		}
+		if a, ok := l.asset(e); ok {
+			snap.Assets = append(snap.Assets, a)
+		}
+	}
+	sort.SliceStable(snap.Assets, func(i, j int) bool {
+		a, b := snap.Assets[i], snap.Assets[j]
+		if !a.Taken.Equal(b.Taken) {
+			return a.Taken.After(b.Taken)
+		}
+		return a.ID < b.ID
+	})
+	find := resolver(v, immichScope, home)
+	for _, a := range lib.Albums {
+		resolved := a.Resolve(find)
+		held := immich.AlbumItems{Album: albumOf(a, resolved), Items: make([]string, 0, len(resolved))}
+		for _, it := range resolved {
+			held.Items = append(held.Items, it.ID)
+		}
+		snap.Albums = append(snap.Albums, held)
+	}
+	l.s.backfillImmichSums(l, v, items)
+	return snap, nil
 }
 
 // drawUpload makes the pictures of a file that has just arrived, from the
@@ -636,26 +765,37 @@ func (l *immichLibrary) sameBytes(v *vault.Vault, home string, folders []string,
 // as SAND's do, so this is where one comes from. A picture that will not
 // draw is not an upload that failed: the file is stored.
 func (l *immichLibrary) drawUpload(ctx context.Context, v *vault.Vault, e *vault.Entry, home string, body io.ReadSeeker, preview bool) {
-	if kind := thumb.SourceKind(e.MIME, e.Name); kind != thumb.KindImage && kind != thumb.KindHEIC {
+	var whole []byte
+	mime, name := e.MIME, e.Name
+	switch {
+	case gallery.KindOf(e.Name, e.MIME) == gallery.Video:
+		frame, err := l.frame(ctx, v, e, body)
+		if err != nil {
+			return
+		}
+		whole, mime, name = frame, frameMIME, frameName
+	case e.Size > thumb.MaxSourceBytes:
 		return
+	default:
+		if kind := thumb.SourceKind(e.MIME, e.Name); kind != thumb.KindImage && kind != thumb.KindHEIC {
+			return
+		}
+		if _, err := body.Seek(0, io.SeekStart); err != nil {
+			return
+		}
+		read, err := io.ReadAll(io.LimitReader(body, thumb.MaxSourceBytes+1))
+		if err != nil {
+			return
+		}
+		whole = read
+		l.noteSize(e, whole)
 	}
-	if e.Size > thumb.MaxSourceBytes {
-		return
-	}
-	if _, err := body.Seek(0, io.SeekStart); err != nil {
-		return
-	}
-	whole, err := io.ReadAll(io.LimitReader(body, thumb.MaxSourceBytes+1))
-	if err != nil {
-		return
-	}
-	l.noteSize(e, whole)
 	a, _ := l.asset(e)
-	if _, err := l.drawThumb(ctx, v, e, a, whole); err != nil {
+	if _, err := l.drawThumb(ctx, v, e, a, whole, mime, name); err != nil {
 		return
 	}
 	if preview {
-		_, _ = l.drawPreview(ctx, v, e, home, whole, true)
+		_, _ = l.drawPreview(ctx, v, e, home, whole, mime, name, true)
 	}
 }
 
@@ -934,6 +1074,7 @@ func (s *Server) ImmichHandler() (http.Handler, error) {
 			return nil, err
 		}
 	}
+	s.immichServed.Store(true)
 	opts := immich.Options{
 		Library:   newImmichLibrary(s),
 		Sessions:  immichSessions{s},
