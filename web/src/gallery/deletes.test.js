@@ -58,3 +58,10 @@ test('following stops when told to, and gives up on a vault that never answers',
   assert.equal(await followRun('r1', { list, wait: noWait }), undefined)
   assert.equal(calls, 8)
 })
+
+test('a delete asked for and not yet answered says it is starting', async () => {
+  const { startingRun } = await import('./deletes.js')
+  assert.equal(progressText(startingRun(46)), 'Starting to delete 46 pictures…')
+  assert.equal(progressText(startingRun(1)), 'Starting to delete 1 picture…')
+  assert.equal(fraction(startingRun(46)), 0)
+})
