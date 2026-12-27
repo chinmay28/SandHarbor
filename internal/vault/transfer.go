@@ -1197,26 +1197,40 @@ func (v *Vault) deleteStoredShardsReport(ctx context.Context, role provider.Role
 // that may never have been written, and erasing twice must be safe.
 func deleteShardObjects(ctx context.Context, p provider.Provider, archiveID string, chunkCount int, shard Shard, window int) error {
 	if chunkCount <= 0 {
-		return p.Delete(ctx, shard.Key)
+		return eraseObject(ctx, p, shard.Key)
 	}
 
 	var mu sync.Mutex
 	var firstErr error
+	silent := false
 	var wg sync.WaitGroup
 	gate := make(chan struct{}, max(window, 1)*archive.PartCount)
 
 	for index := 0; index < chunkCount; index++ {
+		// An account that has stopped answering is not asked for the rest of
+		// a thousand chunks, a deadline apiece: the shard is already one
+		// that was left behind.
+		mu.Lock()
+		stop := silent
+		mu.Unlock()
+		if stop {
+			break
+		}
+
 		wg.Add(1)
 		gate <- struct{}{}
 		go func(index int) {
 			defer wg.Done()
 			defer func() { <-gate }()
 
-			err := p.Delete(ctx, ChunkShardKey(archiveID, index, shard.Part))
+			err := eraseObject(ctx, p, ChunkShardKey(archiveID, index, shard.Part))
 			if err == nil || errors.Is(err, provider.ErrNotFound) {
 				return
 			}
 			mu.Lock()
+			if errors.Is(err, errEraseUnanswered) {
+				silent = true
+			}
 			if firstErr == nil {
 				firstErr = fmt.Errorf("chunk %d: %w", index, err)
 			}
@@ -1225,6 +1239,44 @@ func deleteShardObjects(ctx context.Context, p provider.Provider, archiveID stri
 	}
 	wg.Wait()
 	return firstErr
+}
+
+// objectEraseTimeout is how long an account is given to erase one object.
+//
+// Erasing is the one thing here that is deliberately not stopped when its
+// caller is: a file whose round has begun finishes it (see eraseEntries). So
+// without a deadline of its own, an account that accepts the request and
+// never answers held the whole delete — at nothing done, and through Cancel —
+// for as long as it cared to. A minute or two is far past any erase that is
+// going to succeed, with room for a rate limiter to say when to come back. A
+// variable so tests need not wait through it.
+var objectEraseTimeout = 2 * time.Minute
+
+// errEraseUnanswered is an account that did not answer an erase in time. The
+// object may or may not have gone; the orphan sweep is what finds out.
+var errEraseUnanswered = errors.New("the account did not answer in time")
+
+// eraseObject erases one object, giving the account objectEraseTimeout to do
+// it. It returns at the deadline whether or not the account's own call has:
+// a write to a dead mount does not hear a context.
+func eraseObject(ctx context.Context, p provider.Provider, key string) error {
+	ctx, cancel := context.WithTimeout(ctx, objectEraseTimeout)
+	defer cancel()
+
+	answer := make(chan error, 1)
+	go func() { answer <- p.Delete(ctx, key) }()
+	select {
+	case err := <-answer:
+		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return errEraseUnanswered
+		}
+		return err
+	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return errEraseUnanswered
+		}
+		return ctx.Err()
+	}
 }
 
 // ShardHealth is the observed state of one stored part.
