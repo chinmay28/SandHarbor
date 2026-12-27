@@ -123,6 +123,7 @@ internal/
   davfs/           WebDAV view of an unlocked vault
   tvaccess/ tvdiscover/   SAND TV pairing codes and LAN discovery
   gallery/         SAND Gallery: timeline, albums and upload paths, with no I/O
+  immich/          Immich's API over a small Library interface, for Immich's own clients
   hostenv/         DNS and time zone for a host without them (the Android app)
   snapshot/ checksums/ filecheck/ movie/ thumb/ git/ sftp/ assistant/ tuning/ version/
 web/               React web UI (built into internal/server/dist)

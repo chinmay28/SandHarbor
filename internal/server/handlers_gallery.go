@@ -290,9 +290,59 @@ func (s *Server) handleGallery(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.viewOfLibrary(v, scope, lib, home))
 }
 
-// changeLibrary is every write to the Library: read it, change it, store it,
-// answer with what it now holds. A gallery that has not been set up is
-// refused unless setup makes one.
+// errNotSetUp is a change asked of a gallery that has not been set up in
+// this vault.
+var errNotSetUp = errors.New("the gallery has not been set up in this vault")
+
+// editLibrary is every write to the Library: read it, change it, store it,
+// and answer with what it now holds and where it is kept. A gallery that has
+// not been set up is errNotSetUp unless setup makes one. The errors a change
+// returns come back as they are.
+func (s *Server) editLibrary(ctx context.Context, v *vault.Vault, scope vault.Scope,
+	setup func() (*gallery.Library, string, error), change func(*gallery.Library) error) (*gallery.Library, string, error) {
+	s.gallery.mu.Lock()
+	defer s.gallery.mu.Unlock()
+	lib, home, err := s.loadLibrary(ctx, v, scope)
+	if err != nil {
+		return nil, "", err
+	}
+	if lib == nil {
+		if setup == nil {
+			return nil, "", errNotSetUp
+		}
+		if lib, home, err = setup(); err != nil {
+			return nil, "", &librarySetupError{err}
+		}
+	}
+	// Changed on a copy: a change that is refused, or will not store, leaves
+	// the remembered document as it was.
+	data, err := lib.Encode()
+	if err != nil {
+		return nil, "", err
+	}
+	next, err := gallery.ParseLibrary(data)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := change(next); err != nil {
+		return nil, "", &libraryChangeError{err}
+	}
+	if err := s.saveLibrary(ctx, v, scope, home, next); err != nil {
+		return nil, "", err
+	}
+	return next, home, nil
+}
+
+// librarySetupError and libraryChangeError mark an error as the request's
+// own doing — a setup or a change that was refused — rather than the
+// vault's.
+type librarySetupError struct{ error }
+type libraryChangeError struct{ error }
+
+func (e *librarySetupError) Unwrap() error  { return e.error }
+func (e *libraryChangeError) Unwrap() error { return e.error }
+
+// changeLibrary is editLibrary for a request: the same write, answered.
 func (s *Server) changeLibrary(w http.ResponseWriter, r *http.Request, status int,
 	setup func() (*gallery.Library, string, error), change func(*gallery.Library) error) {
 	ctx, cancel := contextWithTimeout(r, 5*time.Minute)
@@ -300,51 +350,25 @@ func (s *Server) changeLibrary(w http.ResponseWriter, r *http.Request, status in
 	v, _ := s.Vault()
 	scope := requestScope(r)
 
-	s.gallery.mu.Lock()
-	defer s.gallery.mu.Unlock()
-	lib, home, err := s.loadLibrary(ctx, v, scope)
-	if err != nil {
+	next, home, err := s.editLibrary(ctx, v, scope, setup, change)
+	var refused *libraryChangeError
+	var unset *librarySetupError
+	switch {
+	case err == nil:
+		writeJSON(w, status, s.viewOfLibrary(v, scope, next, home))
+	case errors.Is(err, errNotSetUp):
+		writeError(w, http.StatusConflict, err.Error(), "NOT_SET_UP")
+	case errors.As(err, &unset):
+		writeError(w, http.StatusBadRequest, err.Error(), "BAD_REQUEST")
+	case errors.As(err, &refused) && errors.Is(err, gallery.ErrNoAlbum):
+		writeError(w, http.StatusNotFound, err.Error(), "NO_ALBUM")
+	case errors.As(err, &refused) && errors.Is(err, gallery.ErrAlbumExists):
+		writeError(w, http.StatusConflict, err.Error(), "ALBUM_EXISTS")
+	case errors.As(err, &refused):
+		writeError(w, http.StatusBadRequest, err.Error(), "BAD_REQUEST")
+	default:
 		vaultErrorResponse(w, err)
-		return
 	}
-	if lib == nil {
-		if setup == nil {
-			writeError(w, http.StatusConflict, "the gallery has not been set up in this vault", "NOT_SET_UP")
-			return
-		}
-		if lib, home, err = setup(); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error(), "BAD_REQUEST")
-			return
-		}
-	}
-	// Changed on a copy: a change that is refused, or will not store, leaves
-	// the remembered document as it was.
-	data, err := lib.Encode()
-	if err != nil {
-		vaultErrorResponse(w, err)
-		return
-	}
-	next, err := gallery.ParseLibrary(data)
-	if err != nil {
-		vaultErrorResponse(w, err)
-		return
-	}
-	if err := change(next); err != nil {
-		switch {
-		case errors.Is(err, gallery.ErrNoAlbum):
-			writeError(w, http.StatusNotFound, err.Error(), "NO_ALBUM")
-		case errors.Is(err, gallery.ErrAlbumExists):
-			writeError(w, http.StatusConflict, err.Error(), "ALBUM_EXISTS")
-		default:
-			writeError(w, http.StatusBadRequest, err.Error(), "BAD_REQUEST")
-		}
-		return
-	}
-	if err := s.saveLibrary(ctx, v, scope, home, next); err != nil {
-		vaultErrorResponse(w, err)
-		return
-	}
-	writeJSON(w, status, s.viewOfLibrary(v, scope, next, home))
 }
 
 // handleGallerySettings sets the gallery up, or changes its settings. The

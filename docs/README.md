@@ -22,6 +22,7 @@ Task-oriented: how to do something, and what to expect.
 | [Streaming](guide/streaming.md) | VLC, TVs, and mounting the vault as a drive over WebDAV |
 | [SAND TV](guide/sand-tv.md) | Installing, pairing and using the Fire TV app |
 | [SAND Gallery](guide/gallery.md) | The vault's pictures as a timeline with albums; backing up a phone |
+| [Immich](guide/immich.md) | Using Immich's web page as a front end to the vault's pictures |
 | [Android app](guide/android.md) | The phone app: a client for a server elsewhere, or the whole vault on the phone |
 | [Maintenance](guide/maintenance.md) | Self-maintaining folders, stray and lost parts, old versions, leftovers |
 | [Vault management](guide/vault-management.md) | Changing the password, sub vaults, several machines |
@@ -55,6 +56,7 @@ How it works inside, and why.
 | [Server](design/server.md) | Partial success, errors, WebDAV, stream tickets, standalone mode |
 | [SAND TV](design/sand-tv.md) | Pairing codes, discovery, the player |
 | [SAND Gallery](design/gallery.md) | The library document, the timeline, uploads, previews, the phone backup |
+| [Immich API](design/immich.md) | The Immich-compatible API: the protocol package, the adapter, what is refused |
 | [Android app](design/android.md) | The web view and its bridge, the server on the phone, navigation and trust |
 | [Recovery kit](design/recovery-kit.md) | The offline kit that rebuilds a vault |
 | [Paced password change](design/paced-rekey.md) | Re-keying a large vault without stopping it |

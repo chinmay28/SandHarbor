@@ -97,23 +97,31 @@ func (s *Server) handleGalleryDelete(w http.ResponseWriter, r *http.Request) {
 	// The previews are found now, while the request is here to say which
 	// gallery it is for. A library that cannot be read costs the previews
 	// their sweep, not the pictures their delete.
-	scope := requestScope(r)
 	ctx, cancel := contextWithTimeout(r, time.Minute)
+	s.sweepPreviewsAfter(ctx, v, requestScope(r), plan)
+	cancel()
+
+	s.startDetachedErase(w, v, eraseLabel(v, targets), plan)
+}
+
+// sweepPreviewsAfter has a delete take the gallery's previews of its
+// pictures with it, once the pictures are gone.
+func (s *Server) sweepPreviewsAfter(ctx context.Context, v *vault.Vault, scope vault.Scope, plan *erasePlan) {
 	s.gallery.mu.Lock()
 	lib, home, err := s.loadLibrary(ctx, v, scope)
 	s.gallery.mu.Unlock()
-	cancel()
-	if err == nil && lib != nil {
-		if pairs := previewsOf(v, scope, home, plan.ids); len(pairs) > 0 {
-			plan.after = func() {
-				// On a context of its own: a run that was stopped still owes
-				// the pictures it did erase their previews.
-				ctx, cancel := context.WithTimeout(context.Background(), previewSweepTimeout)
-				defer cancel()
-				sweepPreviews(ctx, v, pairs)
-			}
-		}
+	if err != nil || lib == nil {
+		return
 	}
-
-	s.startDetachedErase(w, v, eraseLabel(v, targets), plan)
+	pairs := previewsOf(v, scope, home, plan.ids)
+	if len(pairs) == 0 {
+		return
+	}
+	plan.after = func() {
+		// On a context of its own: a run that was stopped still owes the
+		// pictures it did erase their previews.
+		ctx, cancel := context.WithTimeout(context.Background(), previewSweepTimeout)
+		defer cancel()
+		sweepPreviews(ctx, v, pairs)
+	}
 }

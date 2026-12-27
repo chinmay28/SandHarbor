@@ -28,6 +28,8 @@ func serveCmd() *cobra.Command {
 		tvDiscovery     int
 		phone           bool
 		indexEveryFile  bool
+		immichPort      int
+		immichWeb       string
 	)
 
 	cmd := &cobra.Command{
@@ -46,6 +48,8 @@ func serveCmd() *cobra.Command {
 				ChecksumsEvery:  checksumsEvery,
 				TVDiscoveryPort: tvDiscovery,
 				Phone:           phone,
+				ImmichPort:      immichPort,
+				ImmichWeb:       immichWeb,
 
 				IndexOnEveryFile: indexEveryFile,
 			}
@@ -94,6 +98,13 @@ func serveCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&indexEveryFile, "index-on-every-file", false,
 		"write the vault file as each upload, new folder and rename lands, rather than a few seconds behind them; "+
 			"slower on a large vault, and nothing stored is unrecorded if the machine loses power")
+	// Off by default, as WebDAV is: a second way into the vault, behind the
+	// same password. 2283 is the port Immich's own server uses, and so the
+	// one its apps and its documentation assume.
+	cmd.Flags().IntVar(&immichPort, "immich-port", 0,
+		"also answer Immich's API on this port, so the Immich apps can use the vault as their server (Immich's own is 2283); 0 turns it off")
+	cmd.Flags().StringVar(&immichWeb, "immich-web", os.Getenv("SAND_IMMICH_WEB"),
+		"folder holding Immich's web client as built, served on --immich-port beside the API (default from SAND_IMMICH_WEB)")
 	cmd.Flags().IntVar(&tvDiscovery, "tv-discovery-port", tvdiscover.DefaultPort,
 		"UDP port the SAND TV app broadcasts to when looking for this server; 0 turns discovery off")
 	cmd.Flags().StringVar(&profile, "profile", os.Getenv("SAND_PROFILE"),

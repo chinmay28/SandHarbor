@@ -69,6 +69,15 @@ func SourceKind(mime, name string) string {
 // FromSource draws a stored thumbnail — a JPEG no larger than Size on its
 // longest edge — from a whole file of the kind SourceKind names.
 func FromSource(ctx context.Context, data []byte, mime, name string) ([]byte, error) {
+	return Draw(ctx, data, mime, name, Size)
+}
+
+// Draw is FromSource for a picture of another size: a JPEG no larger than
+// edge on its longest side, turned the way the file says it should be.
+func Draw(ctx context.Context, data []byte, mime, name string, edge int) ([]byte, error) {
+	if edge <= 0 {
+		return nil, fmt.Errorf("a picture cannot be %d pixels across", edge)
+	}
 	if len(data) == 0 {
 		return nil, errors.New("the file is empty")
 	}
@@ -106,7 +115,7 @@ func FromSource(ctx context.Context, data []byte, mime, name string) ([]byte, er
 	}
 
 	var out bytes.Buffer
-	if err := jpeg.Encode(&out, orientate(shrink(src, Size), orient), &jpeg.Options{Quality: Quality}); err != nil {
+	if err := jpeg.Encode(&out, orientate(shrink(src, edge), orient), &jpeg.Options{Quality: Quality}); err != nil {
 		return nil, fmt.Errorf("encoding the thumbnail: %w", err)
 	}
 	return out.Bytes(), nil
@@ -181,4 +190,34 @@ func firstLine(msg []byte, err error) string {
 		return line
 	}
 	return err.Error()
+}
+
+// SourceSize is the width and height of a whole picture as it is seen, in
+// pixels: turned the way the file says it should be, so a portrait taken on
+// its side is tall. ok is false for a file the server cannot read the size
+// of. Only the file's header is read.
+func SourceSize(data []byte, mime, name string) (width, height int, ok bool) {
+	var (
+		cfg    image.Config
+		orient = 1
+		err    error
+	)
+	switch SourceKind(mime, name) {
+	case KindHEIC:
+		// The decoder reports the picture already turned.
+		cfg, err = heic.DecodeConfig(bytes.NewReader(data))
+	case KindImage:
+		cfg, _, err = image.DecodeConfig(bytes.NewReader(data))
+		orient = jpegOrientation(data)
+	default:
+		return 0, 0, false
+	}
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return 0, 0, false
+	}
+	// Orientations 5 to 8 lie on their side.
+	if orient >= 5 && orient <= 8 {
+		return cfg.Height, cfg.Width, true
+	}
+	return cfg.Width, cfg.Height, true
 }

@@ -2,6 +2,7 @@ package gallery
 
 import (
 	"path"
+	"sort"
 	"strings"
 )
 
@@ -51,4 +52,19 @@ func KindOf(name, mime string) Kind {
 		return Video
 	}
 	return NotMedia
+}
+
+// Extensions lists the file extensions that make a file a picture and those
+// that make it a video, each with its dot, in order. It is what an app is
+// told it may offer to upload.
+func Extensions() (pictures, videos []string) {
+	for ext := range pictureExts {
+		pictures = append(pictures, ext)
+	}
+	for ext := range videoExts {
+		videos = append(videos, ext)
+	}
+	sort.Strings(pictures)
+	sort.Strings(videos)
+	return pictures, videos
 }
