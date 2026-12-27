@@ -706,6 +706,11 @@ export const api = {
      it was. */
   stopErase: (id) =>
     request(`/api/delete/runs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /* What the vault has done lately — each delete, how it came out, how long
+     it took and how long each account took to answer — a page at a time,
+     newest first. Clearing answers with the empty page it leaves. */
+  activity: (offset = 0, limit = 20) => request(`/api/activity?offset=${offset}&limit=${limit}`),
+  clearActivity: () => request('/api/activity', { method: 'DELETE' }),
   /* Move a file into another folder, rename it, or both. An empty `dir` or
      `name` leaves that half alone. Nothing is uploaded or downloaded: a file's
      folder is a field in the index, and its parts are named after the file

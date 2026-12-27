@@ -65,7 +65,9 @@ func sweepPreviews(ctx context.Context, v *vault.Vault, pairs []previewOf) {
 // handleGalleryDelete erases pictures from the vault, and the previews the
 // gallery kept of them, as one detached run. It answers 202 with the run, or
 // 200 with nothing deleted when none of the pictures named is there any more
-// — a selection deleted twice, which is not an error.
+// — a selection deleted twice, which is not an error. Everything before the
+// answer is read off the index: nothing is asked of an account until the run
+// has been handed back.
 func (s *Server) handleGalleryDelete(w http.ResponseWriter, r *http.Request) {
 	var req galleryDeleteRequest
 	if err := decodeJSONLimit(r, &req, maxEraseBody); err != nil {
@@ -95,22 +97,22 @@ func (s *Server) handleGalleryDelete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The previews are found now, while the request is here to say which
-	// gallery it is for. A library that cannot be read costs the previews
+	// gallery it is for. A gallery that cannot be found costs the previews
 	// their sweep, not the pictures their delete.
-	ctx, cancel := contextWithTimeout(r, time.Minute)
-	s.sweepPreviewsAfter(ctx, v, requestScope(r), plan)
-	cancel()
+	sweepPreviewsAfter(v, requestScope(r), plan)
 
 	s.startDetachedErase(w, v, eraseLabel(v, targets), plan)
 }
 
 // sweepPreviewsAfter has a delete take the gallery's previews of its
-// pictures with it, once the pictures are gone.
-func (s *Server) sweepPreviewsAfter(ctx context.Context, v *vault.Vault, scope vault.Scope, plan *erasePlan) {
-	s.gallery.mu.Lock()
-	lib, home, err := s.loadLibrary(ctx, v, scope)
-	s.gallery.mu.Unlock()
-	if err != nil || lib == nil {
+// pictures with it, whichever page asked for the delete. It works off the
+// index alone. Where the gallery lives is all that is wanted of its Library,
+// and reading the Library itself is a fetch from the accounts whenever it is
+// not in memory: seconds, on a slow one, between a tap on Delete and anything
+// to show for it.
+func sweepPreviewsAfter(v *vault.Vault, scope vault.Scope, plan *erasePlan) {
+	library, home, err := findLibrary(v, scope)
+	if err != nil || library == nil {
 		return
 	}
 	pairs := previewsOf(v, scope, home, plan.ids)

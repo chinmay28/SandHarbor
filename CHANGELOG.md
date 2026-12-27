@@ -10,6 +10,54 @@ Each section below is the body of the corresponding GitHub release. A heading
 must name the tag exactly — a tag whose commit builds a different version is a
 tag that shouldn't be published.
 
+## v2026.12.294
+
+**Downloads:** `sand-v2026.12.294-linux-arm64` (the server),
+**`sand-vault.apk`** (SAND Vault for Android — on the phone, open
+`https://github.com/chinmay28/SandHarbor/releases/latest/download/sand-vault.apk`;
+it installs over the previous version) and **`sand-tv.apk`** (the SAND TV app
+for Fire TV). All are in `SHA256SUMS`.
+
+SAND Gallery's page is part of the server, so **updating the server** (or SAND
+Vault for Android, where the vault is on the phone) is what brings the Gallery
+changes below. SAND Gallery for Android shows that page and needs no update.
+
+### Deleting from SAND Gallery
+
+- A delete is one run on the vault rather than a request per picture: it shows
+  how far it has got, can be cancelled or sent to the background, carries on
+  with the page closed and says how it ended.
+- The tap is answered at once. The question and the viewer close and the
+  delete is on screen as "Starting to delete…" before the vault has replied,
+  the request no longer waits on reading the gallery's Library from the
+  accounts, and every button dims while it is pressed.
+- An account that takes an erase and never answers no longer holds a delete at
+  "0 done": each stored object is given two minutes, after which it is reported
+  as a part left behind and the file still leaves the index.
+
+### Activity log
+
+Every delete, from SAND Vault or SAND Gallery, is written to a log when it
+ends: what it was, how it came out, how many files went, how long it took and,
+on opening an entry, how long each account took to answer — which is where to
+look when a delete was slow. It is under **Vault settings › Activity log** and
+in SAND Gallery's Settings, a page at a time, newest first. Entries are kept
+for 30 days; the log is stored encrypted beside the vault, and a delete inside
+a sub vault is logged without its names.
+
+### Replication
+
+Replicas are made several files at once instead of one per 20 seconds. A
+replica that reaches enough of its clouds is kept and topped up later rather
+than erased, and a cloud that keeps refusing writes is rested for ten minutes
+at a time instead of holding up every file behind it.
+
+### Also
+
+- The organizer converts every transport stream in a folder to MKV.
+- Memory and CPU limits are read from the process's own cgroup, so a systemd
+  unit's `MemoryMax` is respected when the server sizes itself.
+
 ## v2026.12.289
 
 **Downloads:** `sand-v2026.12.289-linux-arm64` (the server),

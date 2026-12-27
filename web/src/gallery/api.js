@@ -57,6 +57,9 @@ export const api = {
   deletePictures: (ids) => request('/api/gallery/delete', { method: 'POST', body: { ids } }),
   deleteRuns: () => request('/api/delete/runs'),
   stopDelete: (run) => request(`/api/delete/runs/${run}`, { method: 'DELETE' }),
+  // What the vault did, how it came out and how long it took, a page at a time.
+  activity: (offset = 0, limit = 20) => request(`/api/activity?offset=${offset}&limit=${limit}`),
+  clearActivity: () => request('/api/activity', { method: 'DELETE' }),
   setPreview: (id, blob) => fetch(`/api/gallery/files/${id}/preview`, { method: 'PUT', body: blob, credentials: 'same-origin' }),
   previewURL: (id) => `/api/gallery/files/${id}/preview`,
   setThumb: (id, blob) => fetch(`/api/files/${id}/thumb`, { method: 'PUT', body: blob, credentials: 'same-origin' }),

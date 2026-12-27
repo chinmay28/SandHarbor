@@ -21,6 +21,7 @@ import { ReplicationSettings, replicationStatusLine, replicationStatusTone } fro
 import { LocalCacheSettings, cacheStatusLine } from './KeepHere'
 import { RestrictedSettings, useRestricted } from './Restricted'
 import { isOpen, restrictedStatusLine } from '../restricted'
+import ActivityList from './ActivityList'
 
 /* Everything you set on the vault itself, in one place.
 
@@ -342,6 +343,17 @@ export default function VaultSettings({
             onClick={() => setOpen('lost')}
           />
         )}
+
+        {/* Not a setting either, and here on the same ground as the two lines
+            above: the log of what the vault did and how long it took has no
+            other door. A delete says how it ended in a banner that goes away,
+            and why it took ten minutes is a question asked afterwards. */}
+        <Setting
+          icon="🧾"
+          label="Activity log"
+          hint="What was deleted, how it went and how long each account took"
+          onClick={() => setOpen('activity')}
+        />
       </div>
 
       {open === 'defaults' && (
@@ -470,6 +482,18 @@ export default function VaultSettings({
           accounts panel's figures are drawn from. */}
       {open === 'lost' && (
         <LostParts zIndex={CHILD_Z} onClose={close} onChanged={onChanged} />
+      )}
+
+      {open === 'activity' && (
+        <Modal
+          title="Activity log"
+          subtitle="What the vault was asked to do, how it went and how long it took"
+          onClose={close}
+          width={560}
+          zIndex={CHILD_Z}
+        >
+          <ActivityList load={api.activity} clear={api.clearActivity} />
+        </Modal>
       )}
     </Modal>
   )

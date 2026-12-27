@@ -825,7 +825,7 @@ func (l *immichLibrary) Delete(ctx context.Context, ids []string) error {
 	if len(plan.ids) == 0 {
 		return nil
 	}
-	l.s.sweepPreviewsAfter(ctx, v, immichScope, plan)
+	sweepPreviewsAfter(v, immichScope, plan)
 	_, err = l.s.launchErase(v, eraseLabel(v, targets), plan)
 	return err
 }
