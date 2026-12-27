@@ -69,6 +69,15 @@ the pictures. It carries on with the page closed, and is shown again when the
 page is reopened. A single picture deleted from the viewer goes straight to
 that line.
 
+The bar moves when a whole picture is gone, and a picture is gone when every
+account holding one of its parts has answered, so one slow account can hold a
+delete at "0 done" for a while. What each delete came to is kept in the
+**Activity log** under Settings (and under Vault settings in SAND Vault): when
+it ran, how many pictures went, how long it took, and, on opening an entry,
+how long each account took to answer. The log is a page at a time, newest
+first; entries are dropped after 30 days, and it is stored encrypted beside
+the vault. A delete inside a sub vault is logged without its names.
+
 ## Albums
 
 An album is a named list of pictures. Adding a picture to an album does not

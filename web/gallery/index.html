@@ -17,6 +17,8 @@
       html, body, #root { height: 100%; margin: 0; }
       body { background: #0a0e17; color: #e2e8f0; }
       button { font-family: inherit; cursor: pointer; }
+      /* A press is seen the moment it lands, whatever it sets going. */
+      button:active:not(:disabled) { opacity: 0.55; }
       a { color: #f59e0b; }
       *:focus-visible { outline: 2px solid #f59e0b; outline-offset: 2px; }
     </style>

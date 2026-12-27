@@ -69,7 +69,7 @@ func planEraseKinds(v *vault.Vault, k *eraseKinds) (*erasePlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &erasePlan{ids: ids, total: len(ids), missing: []string{}}, nil
+	return &erasePlan{ids: ids, total: len(ids), missing: []string{}, private: !vault.Scope(k.Vault).Main()}, nil
 }
 
 // kindsLabel names a by-type run for its card: "every .jpg and .png under
@@ -128,6 +128,12 @@ type erasePlan struct {
 	// time took.
 	missing []string
 
+	// label names the selection, for the run's card and the activity log,
+	// and private says some of it is in a sub vault — whose files the log,
+	// which is read with the main vault's password, does not name.
+	label   string
+	private bool
+
 	// after, when set, runs once the files in ids have been dealt with,
 	// however that went — finished, stopped or failed. It is for what must
 	// follow the files out (the gallery's previews of them) and is no part
@@ -161,10 +167,16 @@ func planErase(v *vault.Vault, targets []relocateTarget) (*erasePlan, error) {
 				plan.missing = append(plan.missing, id)
 				continue
 			}
+			if within, _ := v.ScopeOf(id); !within.Main() {
+				plan.private = true
+			}
 			plan.ids = append(plan.ids, id)
 			continue
 		}
 
+		if !scope.Main() {
+			plan.private = true
+		}
 		path := strings.TrimSpace(t.Path)
 		if entry, err := v.EntryByPath(scope, path); err == nil {
 			if seen[entry.ID] {
@@ -203,7 +215,19 @@ func planErase(v *vault.Vault, targets []relocateTarget) (*erasePlan, error) {
 // as it is for the vault: no further file is started, what was erased has
 // left the index, the rest is where it was, and the error returned is
 // ctx.Err() with the report saying how far it got.
+//
+// However it ends, it is written to the activity log with how long it took
+// and how long each account took to answer (see activity_log.go).
 func (s *Server) runErase(ctx context.Context, v *vault.Vault, plan *erasePlan, ticket *eraseTicket) (*eraseReport, error) {
+	started := time.Now()
+	ctx, timer := vault.WithAccountTimer(ctx)
+	report, err := s.erase(ctx, v, plan, ticket)
+	logErase(v, plan, report, err, started, time.Since(started), timer.Timings())
+	return report, err
+}
+
+// erase is runErase's work, without the log entry.
+func (s *Server) erase(ctx context.Context, v *vault.Vault, plan *erasePlan, ticket *eraseTicket) (*eraseReport, error) {
 	report := &eraseReport{Missing: append([]string{}, plan.missing...), Warnings: []string{}}
 	ticket.update(0, plan.total)
 
@@ -350,6 +374,7 @@ func (s *Server) eraseKinds(w http.ResponseWriter, r *http.Request, req eraseReq
 // erasePlanned carries out a plan: detached, it answers 202 with the run;
 // otherwise it holds the request open and answers with what came of it.
 func (s *Server) erasePlanned(w http.ResponseWriter, r *http.Request, v *vault.Vault, label string, plan *erasePlan, detach bool) {
+	plan.label = label
 	if detach {
 		s.startDetachedErase(w, v, label, plan)
 		return
@@ -396,6 +421,7 @@ func eraseAnswer(status string, report *eraseReport) map[string]any {
 // behind it. The context is derived from Background rather than from r — that
 // is the whole difference, and what makes closing the page harmless.
 func (s *Server) startDetachedErase(w http.ResponseWriter, v *vault.Vault, label string, plan *erasePlan) {
+	plan.label = label
 	ctx, cancel := context.WithTimeout(context.Background(), eraseRunTimeout)
 	ticket, err := s.erasures.start(label, true, cancel)
 	if err != nil {

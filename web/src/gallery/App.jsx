@@ -7,7 +7,7 @@ import Viewer from './Viewer'
 import { AddToAlbums, AlbumGrid, AlbumView } from './Albums'
 import Settings, { Setup } from './Settings'
 import { uploadFiles } from './uploads'
-import { followRun, outcomeText } from './deletes'
+import { followRun, outcomeText, startingRun } from './deletes'
 import { DeleteSheet, DeleteStrip } from './Deletes'
 
 /* Where the app is, read from the address so Back works and a reload stays
@@ -99,7 +99,7 @@ export default function App() {
   const [selection, setSelection] = useState(() => new Map())
   const [viewer, setViewer] = useState(null)
   const [adding, setAdding] = useState(null)
-  const [deleting, setDeleting] = useState(false) // false | 'asking' | 'starting'
+  const [deleting, setDeleting] = useState(false) // the question before a selection is deleted
   const [erases, setErases] = useState([])        // deletes under way: { id, run, background, stopping }
   const following = useRef(new Set())
   const asking = useRef(false)
@@ -200,19 +200,30 @@ export default function App() {
 
   /* Hand pictures to the vault to erase, as one run. A selection's run opens
      in front, where it can be watched, cancelled or sent to the background;
-     a single picture's goes straight to the background. */
+     a single picture's goes straight to the background.
+
+     The tap is answered here, before the vault is: the question and the
+     viewer close and the delete is on screen as starting at once, and the
+     run takes its place when the vault names it. A tap that shows nothing
+     until a request comes back is a tap made twice. */
   const removeFiles = async (items) => {
     if (asking.current) return // a second tap while the first is being answered
     asking.current = true
-    setDeleting((was) => (was ? 'starting' : was))
+    const background = items.length === 1
+    const placeholder = { id: `starting-${Date.now()}`, run: startingRun(items.length), background, stopping: false }
+    setErases((list) => [...list, placeholder])
+    setDeleting(false); setViewer(null)
     try {
       const resp = await api.deletePictures(items.map((item) => item.id))
-      setViewer(null); clearSelection()
-      if (resp.run) follow(resp.run, { background: items.length === 1, mine: true })
+      clearSelection()
+      if (resp.run) follow(resp.run, { background, mine: true })
       else { setNotice('Already deleted'); refresh() }
     } catch (err) {
       if (!guard(err)) setNotice(`Could not delete: ${err.message}`)
-    } finally { asking.current = false; setDeleting(false) }
+    } finally {
+      asking.current = false
+      setErases((list) => list.filter((e) => e.id !== placeholder.id))
+    }
   }
 
   const stopDelete = async (id) => {
@@ -285,7 +296,7 @@ export default function App() {
       <span role="status" style={{ flex: 1, fontSize: '17px', fontWeight: 650, paddingLeft: '4px' }}>{selection.size} selected</span>
       <IconButton icon="albums" label="Add to album" onClick={() => setAdding([...selection.values()])} />
       {route.album && <IconButton icon="link" label="Remove from this album" onClick={removeFromAlbum} />}
-      <IconButton icon="trash" label="Delete from vault" onClick={() => setDeleting('asking')} />
+      <IconButton icon="trash" label="Delete from vault" onClick={() => setDeleting(true)} />
     </header>
   ) : !wide && (
     <header style={{ display: 'flex', alignItems: 'center', gap: '10px', minHeight: '60px', padding: '0 10px 0 14px', flexShrink: 0 }}>
@@ -418,8 +429,7 @@ export default function App() {
         <Sheet title={`Delete ${selection.size} from the vault?`} onClose={() => setDeleting(false)} wide={wide}>
           <p style={{ margin: 0, fontSize: '14px', lineHeight: 1.5, color: COLORS.textDim }}>
             This erases the files themselves, from every cloud, and takes them out of every album. It cannot be undone.</p>
-          <Button danger disabled={deleting === 'starting'} onClick={() => removeFiles([...selection.values()])}>
-            {deleting === 'starting' ? 'Starting…' : 'Delete'}</Button>
+          <Button danger onClick={() => removeFiles([...selection.values()])}>Delete</Button>
         </Sheet>
       )}
       {front && (

@@ -376,6 +376,8 @@ func (v *Vault) rotate(oldPassword, newPassword string, plan *RekeySettings) err
 	// The list of files kept on this machine is sealed the same way, and is
 	// only ever on disk, so it is always re-sealed. See localcache.go.
 	v.resealLocalPinsLocked(current.dataKey, dataKey)
+	// And so is the activity log. See activity.go.
+	v.resealActivityLocked(current.dataKey, dataKey)
 	// What the old password opened is finished with: the vault key it
 	// derived opens nothing on disk any more, and the data keys the files
 	// still need are the copies in the retired map. Wiped rather than left

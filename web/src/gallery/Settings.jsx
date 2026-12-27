@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { COLORS, FONT, Button, ErrorNote, Field, IconButton, inputStyle } from './ui'
 import { Icon } from './icons'
 import { api } from './api'
+import ActivityList from '../components/ActivityList'
 
 const heading = { margin: 0, fontSize: '12px', fontWeight: 650, letterSpacing: '0.08em', textTransform: 'uppercase', color: COLORS.textDim }
 const card = { padding: '14px', borderRadius: '12px', background: COLORS.surface, border: `1px solid ${COLORS.border}`,
@@ -152,6 +153,14 @@ export default function Settings({ gallery, onSaved, onLock }) {
           </div>
         </>
       )}
+
+      <h2 style={heading}>Activity log</h2>
+      <div style={card}>
+        <p style={{ margin: 0, fontSize: '12px', lineHeight: 1.45, color: COLORS.textDim }}>
+          What the vault was asked to delete, how it went and how long it took. Open an entry to see how long each
+          storage account took to answer.</p>
+        <ActivityList load={api.activity} clear={api.clearActivity} />
+      </div>
 
       <h2 style={heading}>Vault</h2>
       <div style={card}>

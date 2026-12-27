@@ -21,9 +21,17 @@ export function fraction(run) {
   return total > 0 ? Math.min(done / total, 1) : 0
 }
 
+/* A run that has been asked for and not yet answered: what the page shows
+   from the tap until the vault says which run it is, so that the tap is
+   seen to have landed however long the answer takes. */
+export function startingRun(total) {
+  return { starting: true, at: { done: 0, total } }
+}
+
 /* What a run is doing, in a line. */
 export function progressText(run, stopping = false) {
   const { done = 0, total = 0 } = run?.at || {}
+  if (run?.starting) return `Starting to delete ${count(total)}…`
   if (stopping) return 'Stopping…'
   if (run?.waiting) return `Waiting to delete ${count(total)}`
   return `Deleting ${count(total)} · ${done.toLocaleString()} done`
