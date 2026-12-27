@@ -94,9 +94,9 @@
 #                    put TLS in front before turning it on anywhere but loopback.
 #   SAND_IMMICH      1 | 0 | <port>          also answer Immich's API, so that
 #                    Immich's phone app and web page can be a front end to the
-#                    vault's pictures (default: 0). 1 means port 8124, next
-#                    to SAND Vault's own 8123 (and sharing its number, harmlessly,
-#                    with SAND TV's discovery, which is UDP). It is a second port on the same
+#                    vault's pictures (default: 0). 1 means port 8125: SAND
+#                    Vault's own is 8123 and SAND TV's discovery has 8124. It is
+#                    a second port on the same
 #                    address as HOST, and as bare as the first: put TLS in
 #                    front of it too. See docs/guide/immich.md.
 #   SAND_IMMICH_BACKFILL  1 | 0              with SAND_IMMICH: read, once and in
@@ -442,7 +442,7 @@ IMMICH_PORT="$(prior_flag immich-port)"
 [ "$IMMICH_PORT" = 0 ] && IMMICH_PORT=""
 case "${SAND_IMMICH-}" in
   "") ;;
-  1 | true | yes | on) IMMICH_PORT="${IMMICH_PORT:-8124}" ;;
+  1 | true | yes | on) IMMICH_PORT="${IMMICH_PORT:-8125}" ;;
   0 | false | no | off) IMMICH_PORT="" ;;
   *)
     is_port "$SAND_IMMICH" || die "SAND_IMMICH must be 1, 0 or a port number (got '$SAND_IMMICH')."

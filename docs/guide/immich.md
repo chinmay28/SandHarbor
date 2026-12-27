@@ -31,7 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/chinmay28/SandHarbor/main/scripts/q
 
 | Variable | What it does |
 |---|---|
-| `SAND_IMMICH` | `1` answers Immich's API on port 8124; a number picks the port; `0` turns it off |
+| `SAND_IMMICH` | `1` answers Immich's API on port 8125; a number picks the port; `0` turns it off |
 | `SAND_IDLE_TIMEOUT` | How long the vault stays unlocked with nobody using it (`720h`). Immich's phone app is signed out when the vault locks, so background backup wants this long. Leave it out to keep 30 minutes; `default` goes back to that |
 | `SAND_IMMICH_BACKFILL` | `1` adds `--immich-backfill` ([One picture, stored once](#one-picture-stored-once)) |
 | `SAND_IMMICH_WEB` | `build` clones Immich and builds its web page on this machine, after everything else is up — it wants Node 22 (installed if missing), a couple of gigabytes of memory, and several minutes on a small board. A failed build costs only the page. Or the full path of a copy built elsewhere. The phone app does not need the page |
@@ -42,12 +42,12 @@ The installer already installs `ffmpeg`, which video thumbnails need.
 ### By hand
 
 ```bash
-sand serve --immich-port 8124 --immich-web /srv/immich-web
+sand serve --immich-port 8125 --immich-web /srv/immich-web
 ```
 
 | Flag | Meaning |
 |---|---|
-| `--immich-port` | Port to answer Immich's API on. `8124` sits next to SAND Vault's `8123`; SAND TV's discovery uses the same number over UDP, which does not clash. Any free port will do. `0`, the default, turns it off |
+| `--immich-port` | Port to answer Immich's API on. `8125` follows SAND Vault's `8123` and SAND TV's `8124`. Any free port will do. `0`, the default, turns it off |
 | `--immich-web` | A folder holding Immich's web client as built. Without it the port answers the API alone. Defaults to `$SAND_IMMICH_WEB` |
 | `--immich-backfill` | Read, in the background, every picture whose SHA-1 the server has not learned yet. See [One picture, stored once](#one-picture-stored-once) |
 
@@ -82,7 +82,7 @@ that are not answered here — the server log names each such request once
 
 ## Signing in
 
-Open `http://<server>:8124`. Type **any email address** and the **vault
+Open `http://<server>:8125`. Type **any email address** and the **vault
 password**. There is one user, the vault's owner; the email is not checked.
 
 Signing in unlocks the vault if it was locked, and the session is the vault's
@@ -107,7 +107,7 @@ was not set up already. Looking never writes anything.
 
 ## The phone app
 
-Point the Immich app at `http://<server>:8124` and sign in the same way. It
+Point the Immich app at `http://<server>:8125` and sign in the same way. It
 keeps its own copy of the library and asks the server for what has changed
 each time it wakes; the server remembers, for each signed-in app, what that
 app has confirmed receiving, and sends the difference.

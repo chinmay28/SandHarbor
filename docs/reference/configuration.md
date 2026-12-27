@@ -26,7 +26,7 @@ Every `sand` command takes these.
 | `--webdav` | off | Also serve the vault as a WebDAV share |
 | `--webdav-path` | `/dav` | Where the vault's share is mounted |
 | `--webdav-sub-path` | `/sub` | Where sub vault shares sit, one per sub vault at `<path>/<name>/`, each behind its own password |
-| `--immich-port` | `0` (off) | Also answer [Immich's API](../guide/immich.md) on this port, so Immich's web page can browse the vault's pictures. The installer and the guide use `8124`, the one after `--port`'s |
+| `--immich-port` | `0` (off) | Also answer [Immich's API](../guide/immich.md) on this port, so Immich's web page can browse the vault's pictures. The installer and the guide use `8125`, after `--port`'s `8123` and SAND TV's `8124` |
 | `--immich-web` | `$SAND_IMMICH_WEB` | Folder holding Immich's web client as built, served on `--immich-port` beside the API |
 | `--immich-backfill` | off | With `--immich-port`: read every picture whose SHA-1 is not known yet, once, in the background, so an Immich app does not send pictures another app already stored |
 | `--checksums-every` | `2m` | How often `checksums.gz` is brought up to date after the index changes. `0` writes it only on request |
@@ -115,7 +115,7 @@ so pipe two lines on stdin instead.
 | `PORT` † | `8123` | `--port` |
 | `HOST` † | `0.0.0.0` | `--bind` |
 | `SAND_WEBDAV` † | `0` | `1` adds `--webdav` |
-| `SAND_IMMICH` † | `0` | `1` adds `--immich-port 8124`; a number is the port; `0` turns it off ([Immich](../guide/immich.md)) |
+| `SAND_IMMICH` † | `0` | `1` adds `--immich-port 8125`; a number is the port; `0` turns it off ([Immich](../guide/immich.md)) |
 | `SAND_IMMICH_BACKFILL` † | `0` | `1` adds `--immich-backfill` |
 | `SAND_IMMICH_WEB` † | `0` | `build` builds Immich's web page into `<prefix>/immich-web` and adds `--immich-web`; a directory serves a copy built elsewhere |
 | `SAND_IMMICH_WEB_REF` | the tested commit | Commit or tag of Immich to build the page from |
