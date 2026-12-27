@@ -1171,10 +1171,12 @@ func (v *Vault) deleteStoredShardsReport(ctx context.Context, role provider.Role
 		go func(shard Shard, cfg provider.Config) {
 			defer wg.Done()
 
+			started := time.Now()
 			p, err := v.buildProvider(cfg)
 			if err == nil {
 				err = deleteShardObjects(ctx, p, archiveID, chunkCount, shard, v.Tuning().UploadWindow)
 			}
+			accountTimerFrom(ctx).note(cfg.Name, time.Since(started), err)
 			if err != nil {
 				mu.Lock()
 				left = append(left, shard)

@@ -820,9 +820,14 @@ func (s *Server) Handler() (http.Handler, error) {
 		"POST /api/delete":              s.handleErase,
 		"GET /api/delete/runs":          s.handleEraseRuns,
 		"DELETE /api/delete/runs/{run}": s.handleEraseStop,
-		"GET /api/extracts":             s.handleExtractRuns,
-		"DELETE /api/extracts/{run}":    s.handleExtractStop,
-		"POST /api/files/{id}/move":     s.handleFileMove,
+
+		// What the vault has been asked to do lately, how each act came out
+		// and how long it took, a page at a time. See activity_log.go.
+		"GET /api/activity":          s.handleActivity,
+		"DELETE /api/activity":       s.handleActivityClear,
+		"GET /api/extracts":          s.handleExtractRuns,
+		"DELETE /api/extracts/{run}": s.handleExtractStop,
+		"POST /api/files/{id}/move":  s.handleFileMove,
 		// And a batch of them in one index write, for a plan of thousands.
 		"POST /api/files/move":       s.handleFilesMove,
 		"GET /api/files/{id}/health": s.handleFileHealth,
