@@ -19,6 +19,28 @@ Gallery would file it. Either page shows what the other did.
 
 ## Turning it on
 
+### With the installer
+
+`scripts/quickstart.sh` ([Installation](installation.md)) sets it up, on a new
+install or an existing one:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/chinmay28/SandHarbor/main/scripts/quickstart.sh \
+  | sudo SAND_IMMICH=1 SAND_IDLE_TIMEOUT=720h bash
+```
+
+| Variable | What it does |
+|---|---|
+| `SAND_IMMICH` | `1` answers Immich's API on port 2283; a number picks the port; `0` turns it off |
+| `SAND_IDLE_TIMEOUT` | How long the vault stays unlocked with nobody using it (`720h`). Immich's phone app is signed out when the vault locks, so background backup wants this long. Leave it out to keep 30 minutes; `default` goes back to that |
+| `SAND_IMMICH_BACKFILL` | `1` adds `--immich-backfill` ([One picture, stored once](#one-picture-stored-once)) |
+| `SAND_IMMICH_WEB` | `build` clones Immich and builds its web page on this machine, after everything else is up — it wants Node 22 (installed if missing), a couple of gigabytes of memory, and several minutes on a small board. A failed build costs only the page. Or the full path of a copy built elsewhere. The phone app does not need the page |
+
+All four are remembered: a later upgrade with the bare one-liner keeps them.
+The installer already installs `ffmpeg`, which video thumbnails need.
+
+### By hand
+
 ```bash
 sand serve --immich-port 2283 --immich-web /srv/immich-web
 ```

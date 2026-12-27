@@ -115,6 +115,12 @@ so pipe two lines on stdin instead.
 | `PORT` † | `8123` | `--port` |
 | `HOST` † | `0.0.0.0` | `--bind` |
 | `SAND_WEBDAV` † | `0` | `1` adds `--webdav` |
+| `SAND_IMMICH` † | `0` | `1` adds `--immich-port 2283`; a number is the port; `0` turns it off ([Immich](../guide/immich.md)) |
+| `SAND_IMMICH_BACKFILL` † | `0` | `1` adds `--immich-backfill` |
+| `SAND_IMMICH_WEB` † | `0` | `build` builds Immich's web page into `<prefix>/immich-web` and adds `--immich-web`; a directory serves a copy built elsewhere |
+| `SAND_IMMICH_WEB_REF` | the tested commit | Commit or tag of Immich to build the page from |
+| `SAND_IMMICH_WEB_TIMEOUT` | `45` | Minutes that build may take |
+| `SAND_IDLE_TIMEOUT` † | server's (`30m`) | `--idle-timeout`; `default` removes it |
 | `SAND_USER` † | `sand` | Service user |
 | `SAND_PREFIX` † | `/opt/sand` | Install prefix. Not under `/home`, `/root` or `/run/user` |
 | `SAND_DATA_DIR` † | `/var/lib/sand` | Vault, backups, Proton state, SMART report |

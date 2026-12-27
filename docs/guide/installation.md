@@ -72,6 +72,8 @@ The common ones:
 | `HOST` | `0.0.0.0` | Bind address |
 | `PORT` | `8123` | Port |
 | `SAND_WEBDAV` | `0` | `1` also serves the vault as a WebDAV share at `/dav/`, and each sub vault at `/sub/<name>/` ([Streaming](streaming.md)) |
+| `SAND_IMMICH` | `0` | `1` also answers Immich's API on port 2283, for Immich's phone app and web page ([Immich](immich.md#with-the-installer)) |
+| `SAND_IDLE_TIMEOUT` | `30m` | How long the vault stays unlocked with nobody using it |
 | `SAND_INSTALL` | `source` | `release` downloads a prebuilt binary instead of building |
 | `SAND_REF` | `main` | Branch, tag or commit to build (source mode) |
 | `SAND_RELEASE` | `latest` | Release tag to install (release mode) |
@@ -81,9 +83,9 @@ The common ones:
 The full list, including the toolchain, path and Proton variables, is in
 [Configuration](../reference/configuration.md#installer-variables).
 
-**Settings are remembered.** `PORT`, `HOST`, `SAND_WEBDAV`, `SAND_USER`,
-`SAND_PREFIX`, `SAND_DATA_DIR` and `SAND_MOUNT_ROOTS` are read back from the
-installed unit. On an upgrade, leaving one unset keeps what the service runs
+**Settings are remembered.** `PORT`, `HOST`, `SAND_WEBDAV`, the `SAND_IMMICH`
+settings, `SAND_IDLE_TIMEOUT`, `SAND_USER`, `SAND_PREFIX`, `SAND_DATA_DIR` and
+`SAND_MOUNT_ROOTS` are read back from the installed unit. On an upgrade, leaving one unset keeps what the service runs
 with now, so the bare one-liner never moves a loopback install back onto every
 interface or points the service at a different vault. Naming a *different*
 user, prefix or data directory from the installed one is refused, with both

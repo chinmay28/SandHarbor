@@ -92,8 +92,38 @@
 #                    vault's password and showing it alone. A share sends its
 #                    password on every request rather than once at sign-in, so
 #                    put TLS in front before turning it on anywhere but loopback.
+#   SAND_IMMICH      1 | 0 | <port>          also answer Immich's API, so that
+#                    Immich's phone app and web page can be a front end to the
+#                    vault's pictures (default: 0). 1 means port 2283, the port
+#                    Immich's own server uses. It is a second port on the same
+#                    address as HOST, and as bare as the first: put TLS in
+#                    front of it too. See docs/guide/immich.md.
+#   SAND_IMMICH_BACKFILL  1 | 0              with SAND_IMMICH: read, once and in
+#                    the background, every picture stored before Immich was
+#                    turned on, to learn the checksum Immich's app knows it by
+#                    (default: 0). Without it the app sends each such picture
+#                    once and the server keeps none of them; with it the server
+#                    downloads each from your cloud accounts instead.
+#   SAND_IMMICH_WEB  build | 0 | <directory>  with SAND_IMMICH: also serve
+#                    Immich's web page on that port (default: 0 — the phone app
+#                    does not need it). 'build' clones Immich and builds its
+#                    page here, last of all, which wants Node 22, a couple of
+#                    gigabytes of memory and disk, and patience on a small
+#                    board; a directory is a copy built elsewhere, with
+#                    index.html at its top. A build that fails costs the page
+#                    and nothing else.
+#   SAND_IMMICH_WEB_REF  commit or tag of github.com/immich-app/immich to build
+#                    the page from (default: the commit this was tested against)
+#   SAND_IMMICH_WEB_TIMEOUT  minutes that build may take (default: 45)
+#   SAND_IDLE_TIMEOUT  <duration> | default   how long the vault stays unlocked
+#                    with nobody using it, as --idle-timeout takes it: 30m, 12h,
+#                    720h (default: the server's own, 30m). Immich's phone app
+#                    is signed out when the vault locks, so backing up in the
+#                    background wants this long — which is a decision about how
+#                    long the key stays in memory, and so is not made for you.
 #
-# PORT, HOST, SAND_WEBDAV, SAND_USER, SAND_PREFIX, SAND_DATA_DIR and
+# PORT, HOST, SAND_WEBDAV, SAND_IMMICH, SAND_IMMICH_BACKFILL, SAND_IMMICH_WEB,
+# SAND_IDLE_TIMEOUT, SAND_USER, SAND_PREFIX, SAND_DATA_DIR and
 # SAND_MOUNT_ROOTS are remembered. On an upgrade, leaving one unset keeps
 # whatever the service is already running with rather than resetting it to the
 # default — so re-running this script to pick up a new version cannot quietly
@@ -397,6 +427,114 @@ else
 fi
 WEBDAV_ARGS=""
 [ "$WEBDAV" = 1 ] && WEBDAV_ARGS=" --webdav"
+
+# Immich's API, off unless asked for: a second port, for Immich's own clients.
+# What the installed service runs with is kept, like the rest, so an upgrade
+# does not turn a phone's backup off.
+is_port() {
+  case "$1" in
+    "" | *[!0-9]*) return 1 ;;
+  esac
+  [ "${#1}" -le 5 ] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
+}
+IMMICH_PORT="$(prior_flag immich-port)"
+[ "$IMMICH_PORT" = 0 ] && IMMICH_PORT=""
+case "${SAND_IMMICH-}" in
+  "") ;;
+  1 | true | yes | on) IMMICH_PORT="${IMMICH_PORT:-2283}" ;;
+  0 | false | no | off) IMMICH_PORT="" ;;
+  *)
+    is_port "$SAND_IMMICH" || die "SAND_IMMICH must be 1, 0 or a port number (got '$SAND_IMMICH')."
+    IMMICH_PORT="$SAND_IMMICH"
+    ;;
+esac
+[ -z "$IMMICH_PORT" ] || [ "$IMMICH_PORT" != "$PORT" ] ||
+  die "SAND_IMMICH=$IMMICH_PORT is the port SAND Vault itself listens on. Immich's API needs one of its own: each page expects to own / and /api of its address."
+
+IMMICH_BACKFILL=0
+if [ -n "${SAND_IMMICH_BACKFILL:-}" ]; then
+  case "$SAND_IMMICH_BACKFILL" in
+    1 | true | yes | on) IMMICH_BACKFILL=1 ;;
+    0 | false | no | off) IMMICH_BACKFILL=0 ;;
+    *) die "SAND_IMMICH_BACKFILL must be 1 or 0 (got '$SAND_IMMICH_BACKFILL')." ;;
+  esac
+elif prior_switch immich-backfill; then
+  IMMICH_BACKFILL=1
+fi
+
+# Immich's web page. IMMICH_WEB_DIR is where it is served from, or nothing;
+# IMMICH_WEB_BUILD says this script is the one that builds it there. A page
+# this script built is rebuilt only when the commit asked for changes.
+IMMICH_WEB_HOME="$PREFIX/immich-web"
+IMMICH_WEB_SRC="$PREFIX/immich-src"
+IMMICH_WEB_STAMP="$PREFIX/immich-web.ref"
+IMMICH_WEB_LOG="$PREFIX/immich-web-build.log"
+IMMICH_REPO="${SAND_IMMICH_REPO:-https://github.com/immich-app/immich.git}"
+IMMICH_WEB_REF="${SAND_IMMICH_WEB_REF:-9fb8ce76f51f86d7d84e876dc7628e8fc3f00278}"
+IMMICH_WEB_TIMEOUT="${SAND_IMMICH_WEB_TIMEOUT:-45}"
+case "$IMMICH_WEB_TIMEOUT" in
+  "" | *[!0-9]*) die "SAND_IMMICH_WEB_TIMEOUT is a number of minutes (got '$IMMICH_WEB_TIMEOUT')." ;;
+esac
+IMMICH_WEB_DIR="$(prior_flag immich-web)"
+IMMICH_WEB_BUILD=0
+case "${SAND_IMMICH_WEB-}" in
+  "")
+    # The page this script built before is kept up to the commit it is built
+    # from; one somebody else put there is theirs, and is only served.
+    [ "$IMMICH_WEB_DIR" = "$IMMICH_WEB_HOME" ] && [ -f "$IMMICH_WEB_STAMP" ] && IMMICH_WEB_BUILD=1
+    ;;
+  0 | false | no | off | none) IMMICH_WEB_DIR="" ;;
+  build) IMMICH_WEB_DIR="$IMMICH_WEB_HOME"; IMMICH_WEB_BUILD=1 ;;
+  /*)
+    IMMICH_WEB_DIR="${SAND_IMMICH_WEB%/}"
+    [ -f "$IMMICH_WEB_DIR/index.html" ] ||
+      die "SAND_IMMICH_WEB=$IMMICH_WEB_DIR has no index.html at its top. It should be Immich's web client as built — the web/build folder of its source tree. Or SAND_IMMICH_WEB=build to have it built here."
+    ;;
+  *) die "SAND_IMMICH_WEB must be 'build', 0 or the full path of a directory (got '$SAND_IMMICH_WEB')." ;;
+esac
+case "$IMMICH_WEB_DIR" in
+  *[[:space:]]*) die "The Immich web directory ($IMMICH_WEB_DIR) has a space in its path, which the service's command line cannot carry. Move it." ;;
+  /home | /home/* | /root | /root/* | /run/user | /run/user/*)
+    die "The Immich web directory ($IMMICH_WEB_DIR) is somewhere the service cannot see: the unit hides /home, /root and /run/user from it. Copy it elsewhere — $IMMICH_WEB_HOME, say." ;;
+esac
+if [ -z "$IMMICH_PORT" ]; then
+  [ "${SAND_IMMICH_BACKFILL:-0}" != 0 ] && [ "$IMMICH_BACKFILL" = 1 ] &&
+    die "SAND_IMMICH_BACKFILL=1 does nothing without Immich's API. Add SAND_IMMICH=1."
+  case "${SAND_IMMICH_WEB:-0}" in
+    0 | false | no | off | none) ;;
+    *) die "SAND_IMMICH_WEB does nothing without Immich's API. Add SAND_IMMICH=1." ;;
+  esac
+  IMMICH_BACKFILL=0
+  IMMICH_WEB_DIR=""
+  IMMICH_WEB_BUILD=0
+fi
+
+# How long an unlocked vault stays unlocked. Left to the server unless said.
+IDLE_TIMEOUT="$(prior_flag idle-timeout)"
+case "${SAND_IDLE_TIMEOUT-}" in
+  "") ;;
+  default) IDLE_TIMEOUT="" ;;
+  *)
+    printf '%s' "$SAND_IDLE_TIMEOUT" | grep -Eq '^([0-9]+(\.[0-9]+)?(ms|s|m|h))+$' ||
+      die "SAND_IDLE_TIMEOUT is a duration such as 30m, 12h or 720h, or 'default' (got '$SAND_IDLE_TIMEOUT')."
+    IDLE_TIMEOUT="$SAND_IDLE_TIMEOUT"
+    ;;
+esac
+
+# serve_args is everything after --vault on the service's command line, as it
+# stands now. The Immich page is named only once it is there to be served:
+# 'sand serve' will not start on a folder with no index.html in it, and the
+# page is built after the service is up.
+serve_args() {
+  local args="$WEBDAV_ARGS"
+  [ -n "$IDLE_TIMEOUT" ] && args="$args --idle-timeout $IDLE_TIMEOUT"
+  if [ -n "$IMMICH_PORT" ]; then
+    args="$args --immich-port $IMMICH_PORT"
+    [ "$IMMICH_BACKFILL" = 1 ] && args="$args --immich-backfill"
+    [ -n "$IMMICH_WEB_DIR" ] && [ -f "$IMMICH_WEB_DIR/index.html" ] && args="$args --immich-web $IMMICH_WEB_DIR"
+  fi
+  printf '%s' "$args"
+}
 
 INSTALL_NODE="${INSTALL_NODE:-auto}"
 INSTALL_FFMPEG="${INSTALL_FFMPEG:-auto}"
@@ -712,6 +850,17 @@ printf '  %-10s %s\n' "service"  "${SERVICE_NAME}.service (user: $SVC_USER)"
 printf '  %-10s %s\n' "listen"   "http://$HOST:$PORT"
 [ "$WEBDAV" = 1 ] && printf '  %-10s %s\n' "webdav"   "http://$HOST:$PORT/dav/"
 [ "$WEBDAV" = 1 ] && printf '  %-10s %s\n' "sub vaults" "http://$HOST:$PORT/sub/<name>/"
+if [ -n "$IMMICH_PORT" ]; then
+  immich_plan="http://$HOST:$IMMICH_PORT (Immich's API"
+  [ "$IMMICH_BACKFILL" = 1 ] && immich_plan="$immich_plan, learning checksums in the background"
+  if [ "$IMMICH_WEB_BUILD" = 1 ]; then
+    immich_plan="$immich_plan, and its web page, built here"
+  elif [ -n "$IMMICH_WEB_DIR" ]; then
+    immich_plan="$immich_plan, and its web page from $IMMICH_WEB_DIR"
+  fi
+  printf '  %-10s %s\n' "immich" "$immich_plan)"
+fi
+[ -n "$IDLE_TIMEOUT" ] && printf '  %-10s %s\n' "locks"    "after $IDLE_TIMEOUT with nobody using it"
 
 # Run npm/git/go as the service user so the tree stays owned by them, and so the
 # build matches the runtime account. Falls back to plain exec before the user exists.
@@ -762,7 +911,7 @@ as_svc() {
 # ---------------------------------------------------------------------------
 # 1. Prerequisites
 # ---------------------------------------------------------------------------
-step "[1/8] Prerequisites"
+step "[1/9] Prerequisites"
 
 APT=0; command -v apt-get >/dev/null 2>&1 && APT=1
 ensure_pkg() {
@@ -837,7 +986,7 @@ fi
 # ---------------------------------------------------------------------------
 # 2. Service user
 # ---------------------------------------------------------------------------
-step "[2/8] Service user"
+step "[2/9] Service user"
 if id -u "$SVC_USER" >/dev/null 2>&1; then
   ok "user '$SVC_USER' exists"
 else
@@ -857,7 +1006,7 @@ PREV_SHA=""
 # ---------------------------------------------------------------------------
 # 3. Source or release
 # ---------------------------------------------------------------------------
-step "[3/8] Fetch"
+step "[3/9] Fetch"
 
 release_arch() {
   case "$(uname -m)" in
@@ -1069,7 +1218,7 @@ fi
 # ---------------------------------------------------------------------------
 # 4. Build (source mode only)
 # ---------------------------------------------------------------------------
-step "[4/8] Build"
+step "[4/9] Build"
 
 build_src() {
   # Build the web client first — the Go binary embeds it, so the order matters.
@@ -1129,7 +1278,7 @@ fi
 # ---------------------------------------------------------------------------
 # 5. Data dir + pre-upgrade vault snapshot
 # ---------------------------------------------------------------------------
-step "[5/8] Data directory + backup"
+step "[5/9] Data directory + backup"
 install -d -o "$SVC_USER" -g "$SVC_USER" -m 750 "$DATA_DIR" "$BACKUP_DIR"
 # 700 rather than 750: a Proton account's session passes through here on its
 # way to the client, and for those few moments it is the key material that
@@ -1224,7 +1373,7 @@ fi
 # ---------------------------------------------------------------------------
 # 6. systemd unit + (re)start
 # ---------------------------------------------------------------------------
-step "[6/8] systemd service"
+step "[6/9] systemd service"
 
 # The service is quiesced by now on an upgrade, so this is where the staged
 # binary replaces the running one (keeping the old one for rollback).
@@ -1270,7 +1419,7 @@ Type=simple
 User=$SVC_USER
 Group=$SVC_USER
 WorkingDirectory=$WORK_DIR
-ExecStart=$SERVER_BIN serve --port $PORT --bind $HOST --vault $VAULT_PATH$WEBDAV_ARGS
+ExecStart=$SERVER_BIN serve --port $PORT --bind $HOST --vault $VAULT_PATH$(serve_args)
 Environment=SAND_VAULT=$VAULT_PATH
 # Where a Proton account's client keeps its cache, and its session for the
 # moment a command runs. Without this the client falls back to a cache
@@ -1449,7 +1598,7 @@ install_smart_scan
 # ---------------------------------------------------------------------------
 # 7. Health check (with rollback on a failed upgrade)
 # ---------------------------------------------------------------------------
-step "[7/8] Health check"
+step "[7/9] Health check"
 
 # The address to probe is the one the unit binds, not loopback. The probe used
 # to go to 127.0.0.1 regardless of HOST, which was right for the default
@@ -1519,6 +1668,17 @@ journal_tail() {
   journalctl -u "${SERVICE_NAME}" -n 15 --no-pager 2>/dev/null | sed 's/^/      /'
 }
 
+# The version being rolled back to may be from before there was an Immich API,
+# and would not start on a flag it has never heard of. If this run is the one
+# that turned Immich on, the unit goes back without it.
+unit_for_rollback() {
+  prior_switch immich-port && return 0
+  [ -n "$IMMICH_PORT" ] || return 0
+  IMMICH_PORT=""
+  write_unit
+  systemctl daemon-reload
+}
+
 # Restore the pre-upgrade vault snapshot, so the version we roll back to sees
 # an index it understands.
 restore_snapshot() {
@@ -1542,6 +1702,7 @@ elif [ "$INSTALL_MODE" = release ] && [ "$UPGRADE" -eq 1 ] && [ -f "$PREV_BIN" ]
   restore_snapshot
   mv -f "$PREV_BIN" "$SERVER_BIN"
   chown "$SVC_USER":"$SVC_USER" "$SERVER_BIN" 2>/dev/null || true
+  unit_for_rollback
   start_service
   if check_health; then
     die "Upgrade to $RELEASE_VERSION failed its health check — rolled back to $("$SERVER_BIN" version 2>/dev/null || echo "the previous binary") with your vault intact. Check: journalctl -u ${SERVICE_NAME} -n 80"
@@ -1557,6 +1718,7 @@ else
     deploy_to "$PREV_SHA"
     build_src
     install_staged
+    unit_for_rollback
     start_service
     if check_health; then
       die "Upgrade failed health check — rolled back to ${PREV_SHA:0:12} with your vault intact. Check: journalctl -u ${SERVICE_NAME} -n 80"
@@ -1590,7 +1752,7 @@ fi
 # that lands after the service is up is found the moment it is wanted. The
 # other order held the whole install — and the service it was upgrading — behind
 # a compile that, on a small board, could take an hour or not finish at all.
-step "[8/8] Proton Drive client"
+step "[8/9] Proton Drive client"
 
 # bun_supported reports whether this machine has a bun to build with. bun ships
 # 64-bit builds only, so a 32-bit Raspberry Pi cannot build the client — which
@@ -2020,6 +2182,149 @@ elif install_proton_cli; then
 fi
 
 # ---------------------------------------------------------------------------
+# 9. Immich's web page
+# ---------------------------------------------------------------------------
+#
+# Only with SAND_IMMICH_WEB=build. SAND Vault does not ship Immich's page — it
+# is Immich's, under AGPL-3.0 — so the copy served is one built from Immich's
+# source, here. Last, and for the same reason Proton's client is late: it is
+# slow, it can fail, and nothing else depends on it. The API is already
+# answering on its port; this adds the page to it and restarts once.
+step "[9/9] Immich web page"
+
+IMMICH_NODE_MIN=22
+
+immich_log_tail() { tail -n 12 "$IMMICH_WEB_LOG" 2>/dev/null | tr -d '\r' | cut -c1-200 | sed 's/^/      /'; }
+
+# Node 22 or later, which source mode has usually installed already and
+# release mode has had no reason to.
+immich_node() {
+  local major
+  major="$(node -v 2>/dev/null | sed 's/^v\([0-9]*\).*/\1/')"
+  [ "${major:-0}" -ge "$IMMICH_NODE_MIN" ] 2>/dev/null && return 0
+  if [ "$INSTALL_NODE" != auto ] || [ "$APT" -ne 1 ]; then
+    warn "Immich's page needs Node >= $IMMICH_NODE_MIN to build, and this machine has ${major:+Node $major}${major:-none}."
+    return 1
+  fi
+  log "installing Node 22 (to build Immich's page)…"
+  curl -fsSL https://deb.nodesource.com/setup_22.x | bash - >/dev/null 2>&1 &&
+    apt-get install -y nodejs >/dev/null 2>&1 || { warn "Node 22 could not be installed."; return 1; }
+}
+
+# One pnpm command in Immich's tree. pnpm is fetched by npx at the version
+# Immich's own package.json asks for, into the build's home, so nothing is
+# installed on the machine for the sake of one build. CI=1 because nothing
+# here can answer a question.
+immich_pnpm() {
+  local dir="$1"
+  shift
+  as_svc env CI=1 npm_config_update_notifier=false sh -c 'cd "$1" && shift && exec npx --yes "$@"' sh "$dir" "pnpm@$IMMICH_PNPM" "$@"
+}
+
+build_immich_web() {
+  local status=0 rev
+
+  rm -rf "$IMMICH_WEB_SRC"
+  install -d -o "$SVC_USER" -g "$SVC_USER" -m 755 "$IMMICH_WEB_SRC"
+  : > "$IMMICH_WEB_LOG"
+  chown "$SVC_USER":"$SVC_USER" "$IMMICH_WEB_LOG" 2>/dev/null || true
+  # One commit, not the history: a fetch by name or by hash, into an empty
+  # repository, which is the only shallow fetch that takes either.
+  log "fetching Immich at ${IMMICH_WEB_REF:0:12}…"
+  if ! { as_svc git -C "$IMMICH_WEB_SRC" init -q &&
+         as_svc git -C "$IMMICH_WEB_SRC" remote add origin "$IMMICH_REPO" &&
+         AS_SVC_TIMEOUT=900 as_svc git -C "$IMMICH_WEB_SRC" fetch -q --depth 1 origin "$IMMICH_WEB_REF" &&
+         as_svc git -C "$IMMICH_WEB_SRC" checkout -q FETCH_HEAD; } >> "$IMMICH_WEB_LOG" 2>&1 </dev/null; then
+    warn "could not fetch $IMMICH_WEB_REF from $IMMICH_REPO. Last lines of $IMMICH_WEB_LOG:"
+    immich_log_tail
+    return 1
+  fi
+  rev="$(as_svc git -C "$IMMICH_WEB_SRC" rev-parse HEAD 2>/dev/null)"
+  IMMICH_PNPM="$(sed -n 's/.*"packageManager" *: *"pnpm@\([0-9][0-9.]*\).*/\1/p' "$IMMICH_WEB_SRC/package.json" 2>/dev/null | head -n 1)"
+  IMMICH_PNPM="${IMMICH_PNPM:-latest}"
+
+  log "building Immich's page (pnpm $IMMICH_PNPM; this takes a while on a small board)…"
+  run_watched "installing what Immich's page is built from" "$((IMMICH_WEB_TIMEOUT * 60))" "$IMMICH_WEB_LOG" \
+    immich_pnpm "$IMMICH_WEB_SRC" install --filter 'immich-web...' --frozen-lockfile --ignore-scripts || status=$?
+  [ "$status" -eq 0 ] && { run_watched "building Immich's SDK" "$((IMMICH_WEB_TIMEOUT * 60))" "$IMMICH_WEB_LOG" \
+    immich_pnpm "$IMMICH_WEB_SRC/packages/sdk" build || status=$?; }
+  [ "$status" -eq 0 ] && { run_watched "building Immich's page" "$((IMMICH_WEB_TIMEOUT * 60))" "$IMMICH_WEB_LOG" \
+    immich_pnpm "$IMMICH_WEB_SRC/web" build || status=$?; }
+  if [ "$status" -ne 0 ]; then
+    if [ "$status" -eq 124 ]; then
+      warn "Immich's page did not finish building in $IMMICH_WEB_TIMEOUT minutes and was stopped. Raise SAND_IMMICH_WEB_TIMEOUT if this machine is simply slow."
+    else
+      warn "Immich's page would not build. A build that ends in 'Killed' or 'heap out of memory' ran out of memory, which it wants a couple of gigabytes of."
+    fi
+    warn "Last lines of $IMMICH_WEB_LOG:"
+    immich_log_tail
+    return 1
+  fi
+  [ -f "$IMMICH_WEB_SRC/web/build/index.html" ] || { warn "the build finished but left no page at $IMMICH_WEB_SRC/web/build."; return 1; }
+
+  # Swapped in whole, so the service never serves half of one page and half
+  # of another; then the source and everything it pulled in, which is most of
+  # a gigabyte nobody will look at again, goes.
+  rm -rf "$IMMICH_WEB_HOME.new"
+  cp -a "$IMMICH_WEB_SRC/web/build" "$IMMICH_WEB_HOME.new"
+  rm -rf "$IMMICH_WEB_HOME.old"
+  [ -d "$IMMICH_WEB_HOME" ] && mv "$IMMICH_WEB_HOME" "$IMMICH_WEB_HOME.old"
+  mv "$IMMICH_WEB_HOME.new" "$IMMICH_WEB_HOME"
+  rm -rf "$IMMICH_WEB_HOME.old" "$IMMICH_WEB_SRC"
+  printf '%s\n%s\n' "$IMMICH_WEB_REF" "$rev" > "$IMMICH_WEB_STAMP"
+}
+
+# The unit, rewritten to name the page, and the service restarted on it. If
+# it does not come back, the page is taken out again and the API goes on as
+# it was: a page is not worth a service.
+serve_immich_web() {
+  write_unit
+  systemctl daemon-reload
+  systemctl restart "${SERVICE_NAME}.service"
+  check_health && return 0
+  warn "the service did not come back with Immich's page on it; going on without the page."
+  journal_tail
+  IMMICH_WEB_DIR=""
+  write_unit
+  systemctl daemon-reload
+  systemctl restart "${SERVICE_NAME}.service"
+  check_health || die "The service did not come back after Immich's page was taken out again. Inspect: journalctl -u ${SERVICE_NAME} -n 80"
+  return 1
+}
+
+IMMICH_WEB_READY=0
+if [ -z "$IMMICH_PORT" ]; then
+  ok "skipping Immich (SAND_IMMICH=1 turns its API on)"
+elif [ "$IMMICH_WEB_BUILD" != 1 ]; then
+  if [ -n "$IMMICH_WEB_DIR" ]; then
+    IMMICH_WEB_READY=1
+    ok "Immich's page is served from $IMMICH_WEB_DIR"
+  else
+    ok "Immich's API only — its phone app needs no more (SAND_IMMICH_WEB=build adds the web page)"
+  fi
+elif [ -f "$IMMICH_WEB_HOME/index.html" ] && [ "$(head -n 1 "$IMMICH_WEB_STAMP" 2>/dev/null)" = "$IMMICH_WEB_REF" ]; then
+  # Already built from this commit, and already on the command line: the unit
+  # was written after it was there.
+  IMMICH_WEB_READY=1
+  ok "Immich's page is already built from ${IMMICH_WEB_REF:0:12}"
+else
+  had_page=0
+  [ -f "$IMMICH_WEB_HOME/index.html" ] && had_page=1
+  if immich_node && build_immich_web; then
+    # A page that replaced an older one is served already: the files are read
+    # as they are asked for. A first one has to be named to the service.
+    if [ "$had_page" = 1 ] || serve_immich_web; then
+      IMMICH_WEB_READY=1
+      ok "Immich's page built → $IMMICH_WEB_HOME"
+    fi
+  else
+    warn "Immich's API is answering without its web page; the phone app is unaffected."
+    warn "Re-run with SAND_IMMICH_WEB=build to try again, or build it elsewhere and pass SAND_IMMICH_WEB=<directory>."
+    [ "$had_page" = 1 ] && IMMICH_WEB_READY=1
+  fi
+fi
+
+# ---------------------------------------------------------------------------
 # Done
 # ---------------------------------------------------------------------------
 lan_ip="$(hostname -I 2>/dev/null | awk '{print $1}')"; [ -n "$lan_ip" ] || lan_ip="<this-host>"
@@ -2060,6 +2365,19 @@ $(if [ "$PROTON_READY" = 1 ]; then cat <<PROTON
     $SERVER_BIN --vault $VAULT_PATH remote proton login --name proton
   It prints a link and waits. Nothing is typed here and no password reaches SAND.
 PROTON
+fi)
+$(if [ -n "$IMMICH_PORT" ]; then cat <<IMMICH
+
+  Immich:      http://$( [ "$HOST" = 127.0.0.1 ] && echo localhost || echo "$lan_ip" ):$IMMICH_PORT
+    In Immich's phone app, that is the server URL. Any e-mail address, and the
+    vault password.$( [ "$IMMICH_WEB_READY" = 1 ] && printf '\n    In a browser, the same address is Immich%ss web page.' "'" )
+    $(if [ -n "$IDLE_TIMEOUT" ]; then
+        echo "The app is signed out when the vault locks: after $IDLE_TIMEOUT with nobody using it."
+      else
+        echo "The app is signed out when the vault locks — after 30 minutes with nobody"
+        echo "    using it, unless SAND_IDLE_TIMEOUT (720h, say) keeps it open longer."
+      fi)
+IMMICH
 fi)
   Manage the service:
     systemctl status  ${SERVICE_NAME}
