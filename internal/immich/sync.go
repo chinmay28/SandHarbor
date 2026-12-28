@@ -2,6 +2,8 @@ package immich
 
 import (
 	"bufio"
+	"crypto/sha1"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -303,15 +305,48 @@ type syncAssetDTO struct {
 	StackID          *string `json:"stackId"`
 }
 
-func syncAssetOf(a Asset) syncAssetDTO {
+func syncAssetOf(a Asset, checksum string) syncAssetDTO {
 	w, h := shape(a)
 	taken := stamp(a.Taken)
 	return syncAssetDTO{
-		ID: a.ID, OwnerID: OwnerID, OriginalFileName: a.Name, Checksum: wireChecksum(a),
+		ID: a.ID, OwnerID: OwnerID, OriginalFileName: a.Name, Checksum: checksum,
 		Type: kindOf(a), Visibility: "timeline",
 		CreatedAt: stamp(a.Added), FileCreatedAt: taken, FileModifiedAt: taken, LocalDateTime: localStamp(a.Taken),
 		Duration: millis(a), Width: w, Height: h,
 	}
+}
+
+// syncChecksums gives every asset a checksum no other asset has, which is
+// what Immich's app requires of a library: its database holds one asset per
+// checksum, and a batch with two of them is refused whole, taking the sync
+// with it. Immich's own server never has two, because it refuses a duplicate
+// upload. A vault can hold the same bytes under as many names as its owner
+// likes, and each is a file on the timeline.
+//
+// So of the assets with the same bytes, one carries their checksum — the one
+// with the lowest ID, so that it is the same one each time — and that is the
+// one an app matches its own copy of the picture against. The others are
+// sent with a stand-in made from their ID, and are named in standIns.
+func syncChecksums(assets []Asset) (sums map[string]string, standIns map[string]bool) {
+	carrier := make(map[string]string, len(assets))
+	for _, a := range assets {
+		sum := wireChecksum(a)
+		if id, taken := carrier[sum]; sum != "" && (!taken || a.ID < id) {
+			carrier[sum] = a.ID
+		}
+	}
+	sums = make(map[string]string, len(assets))
+	standIns = map[string]bool{}
+	for _, a := range assets {
+		sum := wireChecksum(a)
+		if carrier[sum] != a.ID {
+			digest := sha1.Sum([]byte("sand: another file of the same bytes: " + a.ID))
+			sum = base64.StdEncoding.EncodeToString(digest[:])
+			standIns[a.ID] = true
+		}
+		sums[a.ID] = sum
+	}
+	return sums, standIns
 }
 
 type syncExifDTO struct {
@@ -505,9 +540,19 @@ func (a *api) syncAll(w *syncWriter, asked map[string]bool, snap Snapshot) error
 				return err
 			}
 		}
-		for _, asset := range snap.Assets {
-			if err := w.send(syncAssetV2, heldAsset+asset.ID, syncAssetOf(asset)); err != nil {
-				return err
+		// The stand-ins first. An app's database refuses a second asset with
+		// a checksum it already holds, so a file that has become the one to
+		// carry its bytes' checksum must not arrive while the app still holds
+		// that checksum under the file that carried it before.
+		sums, standIns := syncChecksums(snap.Assets)
+		for _, first := range []bool{true, false} {
+			for _, asset := range snap.Assets {
+				if standIns[asset.ID] != first {
+					continue
+				}
+				if err := w.send(syncAssetV2, heldAsset+asset.ID, syncAssetOf(asset, sums[asset.ID])); err != nil {
+					return err
+				}
 			}
 		}
 	}

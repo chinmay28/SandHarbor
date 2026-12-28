@@ -3,6 +3,7 @@ package immich
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"net/http"
@@ -58,7 +59,7 @@ func (f *fakeLibrary) add(name string, taken time.Time, body string) string {
 	}
 	f.assets[id] = Asset{
 		ID: id, Name: name, Path: "/Photos/" + name, Size: int64(len(body)), MIME: mime,
-		Video: mime == "video/mp4", Taken: taken, Added: taken.Add(time.Hour), Checksum: "0a0b",
+		Video: mime == "video/mp4", Taken: taken, Added: taken.Add(time.Hour), Checksum: fmt.Sprintf("%x", sha256.Sum256([]byte(body))),
 	}
 	f.bytes[id] = []byte(body)
 	return id
