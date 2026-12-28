@@ -132,6 +132,17 @@ func owner() userDTO {
 	}
 }
 
+// me is the account as the one signed in to it is told of it: under the name
+// the server was given for it. Where the owner is named beside a picture or
+// an album, the plain name will do.
+func (a *api) me(used int64) userAdminDTO {
+	me := ownerAdmin(used)
+	if a.OwnerName != "" {
+		me.Name = a.OwnerName
+	}
+	return me
+}
+
 func ownerAdmin(used int64) userAdminDTO {
 	return userAdminDTO{
 		userDTO:        owner(),

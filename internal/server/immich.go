@@ -1095,6 +1095,7 @@ func (s *Server) ImmichHandler() (http.Handler, error) {
 		Library:   newImmichLibrary(s),
 		Sessions:  immichSessions{s},
 		Build:     "SAND Vault " + version.String(),
+		OwnerName: "SAND Vault " + version.String(),
 		MaxUpload: s.MaxUploadSize,
 		Secure:    isSecureRequest,
 		Logf:      (&immichUnanswered{}).logf,

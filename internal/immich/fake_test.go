@@ -446,7 +446,7 @@ func newRig(t *testing.T, edit ...func(*Options)) *rig {
 	t.Helper()
 	r := &rig{t: t, lib: newFakeLibrary(), sessions: newFakeSessions(rigPassword)}
 	opts := Options{
-		Library: r.lib, Sessions: r.sessions, Build: "SAND Vault test",
+		Library: r.lib, Sessions: r.sessions, Build: "SAND Vault test", OwnerName: "SAND Vault v2026.12.1",
 		Images: []string{".jpg"}, Videos: []string{".mp4"},
 		Logf: func(format string, args ...any) { r.missed = append(r.missed, fmt.Sprintf(format, args...)) },
 	}

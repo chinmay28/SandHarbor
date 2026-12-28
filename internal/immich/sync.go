@@ -510,7 +510,7 @@ func (a *api) syncAll(w *syncWriter, asked map[string]bool, snap Snapshot) error
 	for _, asset := range snap.Assets {
 		used += asset.Size
 	}
-	me := ownerAdmin(used)
+	me := a.me(used)
 	if kind := syncAuthUserV2; asked["AuthUsersV2"] || asked["AuthUsersV1"] {
 		if !asked["AuthUsersV2"] {
 			kind = syncAuthUserV1

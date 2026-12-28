@@ -111,7 +111,7 @@ func (a *api) handleMe(w http.ResponseWriter, r *http.Request) {
 		libraryError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, ownerAdmin(stats.Bytes))
+	writeJSON(w, http.StatusOK, a.me(stats.Bytes))
 }
 
 // handlePreferences answers with Immich's defaults, less what there is
@@ -169,7 +169,7 @@ func (a *api) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	setLoginCookies(w, token, a.secure(r))
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"accessToken": token, "userId": OwnerID, "userEmail": ownerEmail, "name": ownerName,
+		"accessToken": token, "userId": OwnerID, "userEmail": ownerEmail, "name": a.me(0).Name,
 		"isAdmin": false, "isOnboarded": true, "shouldChangePassword": false, "profileImagePath": "",
 	})
 }
