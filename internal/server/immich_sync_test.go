@@ -133,8 +133,8 @@ func TestSandGalleryAndImmichDoNotStoreAPictureTwice(t *testing.T) {
 	if status != "created" {
 		t.Fatalf("Immich's upload: %s", status)
 	}
-	if names := c.names("/Photos/2026/11"); names != "IMG_lake.jpg" {
-		t.Fatalf("/Photos/2026/11 holds %q", names)
+	if names := c.names("/Photos/2026/November"); names != "IMG_lake.jpg" {
+		t.Fatalf("/Photos/2026/November holds %q", names)
 	}
 	// SAND Gallery's backup asks by name, size and date, and is told it is
 	// held: by its own reckoning of the month, and by a date that is not

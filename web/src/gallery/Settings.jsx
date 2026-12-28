@@ -72,7 +72,9 @@ export default function Settings({ gallery, onSaved, onLock }) {
   const dirty = large !== gallery.settings.large_thumbs || root !== gallery.settings.upload_root ||
     shown.join('\n') !== gallery.settings.folders.join('\n')
   const now = new Date()
-  const month = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}`
+  /* The month in English whatever the page's language: it is the folder's
+     name in the vault, which the server writes. */
+  const month = `${now.getFullYear()}/${now.toLocaleString('en-US', { month: 'long' })}`
 
   const add = () => {
     const f = adding.trim()

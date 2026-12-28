@@ -103,10 +103,10 @@ func TestUploadDir(t *testing.T) {
 		zone *time.Location
 		want string
 	}{
-		{"/Photos/Phone", "2026-12-24T08:12:33Z", nil, "/Photos/Phone/2026/12"},
-		{"/", "2026-03-01T00:00:00Z", nil, "/2026/03"},
+		{"/Photos/Phone", "2026-12-24T08:12:33Z", nil, "/Photos/Phone/2026/December"},
+		{"/", "2026-03-01T00:00:00Z", nil, "/2026/March"},
 		// New Year's Eve at home, already January in UTC.
-		{"/Photos", "2027-01-01T03:00:00Z", west, "/Photos/2026/12"},
+		{"/Photos", "2027-01-01T03:00:00Z", west, "/Photos/2026/December"},
 	} {
 		if got := UploadDir(c.root, at(c.at), c.zone); got != c.want {
 			t.Errorf("UploadDir(%q, %s) = %q, want %q", c.root, c.at, got, c.want)
@@ -276,6 +276,38 @@ func TestSetSettings(t *testing.T) {
 	}
 	if !reflect.DeepEqual(lib.Settings, want) {
 		t.Error("a refused change altered the settings")
+	}
+}
+
+func TestSetRoot(t *testing.T) {
+	lib := NewLibrary("/Photos")
+	lib.Settings.LargeThumbs = true
+
+	// Below a folder already shown: only where uploads go changes.
+	if err := lib.SetRoot(" /Photos/Timeline/ "); err != nil {
+		t.Fatal(err)
+	}
+	if lib.Settings.UploadRoot != "/Photos/Timeline" || len(lib.Settings.Folders) != 1 || !lib.Settings.LargeThumbs {
+		t.Errorf("settings = %+v", lib.Settings)
+	}
+
+	// Somewhere the timeline does not look: it is shown as well, and what was
+	// shown still is.
+	if err := lib.SetRoot("/Camera"); err != nil {
+		t.Fatal(err)
+	}
+	if got := lib.Settings; got.UploadRoot != "/Camera" || len(got.Folders) != 2 || got.Folders[0] != "/Photos" || got.Folders[1] != "/Camera" {
+		t.Errorf("settings = %+v", got)
+	}
+
+	// A refusal leaves everything as it was.
+	for _, bad := range []string{"", "  ", "/Photos/" + MetaDir} {
+		if err := lib.SetRoot(bad); err == nil {
+			t.Errorf("SetRoot(%q) was accepted", bad)
+		}
+	}
+	if got := lib.Settings; got.UploadRoot != "/Camera" || len(got.Folders) != 2 {
+		t.Errorf("after refusals, settings = %+v", got)
 	}
 }
 

@@ -133,6 +133,10 @@ type Vault struct {
 	liveMu sync.Mutex
 	live   map[string]provider.Provider
 
+	// late is the erasing deletes have left running behind them, and which
+	// accounts are too slow to wait on. See lateerase.go.
+	late lateErases
+
 	// spoolMu guards the set of temporary files this process is writing right
 	// now — an upload being spooled, a conversion being rebuilt, a repository
 	// being packed. Another leaf lock, taken alone.
@@ -2401,11 +2405,26 @@ type Listing struct {
 	Restricted        string          `json:"restricted,omitempty"`
 	RestrictedFolders map[string]bool `json:"restricted_folders,omitempty"`
 
+	// FolderStats says what each subfolder holds at any depth — how many
+	// files, what they weigh and the newest of them — so the folders can be
+	// sorted by size or by date as the files are. Keyed by the folder's
+	// name; one holding no files has no entry. See subfolders.go.
+	FolderStats map[string]SubfolderTotal `json:"folder_stats,omitempty"`
+
 	// Page is set when only part of the folder's files were asked for: where
 	// this part starts, and what the folder holds as a whole. Files then
 	// carries that part alone, and Folders and what is said about them come
 	// with the first page only. See ListPage.
 	Page *ListingPage `json:"page,omitempty"`
+}
+
+// subfolderTotalsFor is the stats of the subfolders a listing carries, or nothing
+// for a page that carries none.
+func subfolderTotalsFor(m *Manifest, dir string, folders []string) map[string]SubfolderTotal {
+	if len(folders) == 0 {
+		return nil
+	}
+	return m.SubfolderTotals(dir)
 }
 
 // List returns the contents of a folder in one of the vaults inside the file.
@@ -2498,6 +2517,7 @@ func (v *Vault) ListPage(scope Scope, dir string, opts ListOptions) (*Listing, e
 		Parent:       parent,
 		Page:         page,
 		Folders:      folders,
+		FolderStats:  subfolderTotalsFor(m, dir, folders),
 		Files:        append([]*Entry{}, files...),
 		Thumbs:       thumbs,
 		Movies:       v.movieBriefsForLocked(m, files),

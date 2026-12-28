@@ -137,6 +137,26 @@ func (l *Library) SetSettings(s Settings) error {
 	return nil
 }
 
+// SetRoot names the folder new pictures are filed under, and makes sure the
+// timeline shows it: a folder that is already shown, or is below one that
+// is, changes nothing else; any other joins the folders shown. Nothing stops
+// being shown, and nothing already stored is moved.
+//
+// It is the one setting SAND Vault changes from outside the gallery, so it
+// is the whole of what somebody has to say to answer "where do my photos
+// go" — for SAND Gallery and for an Immich app alike.
+func (l *Library) SetRoot(root string) error {
+	if strings.TrimSpace(root) == "" {
+		return errors.New("choose a folder for new uploads")
+	}
+	next := l.Settings
+	next.UploadRoot = root
+	if clean := cleanDir(root); !Under(clean, next.Folders) {
+		next.Folders = append(append([]string(nil), next.Folders...), clean)
+	}
+	return l.SetSettings(next)
+}
+
 // Album finds an album by ID.
 func (l *Library) Album(id string) (*Album, error) {
 	for _, a := range l.Albums {

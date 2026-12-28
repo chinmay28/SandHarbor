@@ -43,10 +43,10 @@ import (
 // expect the API at /api on the address they are given and the page at the
 // root, and both are SAND Vault's on the main one.
 
-// immichDefaultHome is where a gallery is set up when the first thing to ask
+// defaultGalleryHome is where a gallery is set up when the first thing to ask
 // for one is an Immich client, which has no way to be asked where the photos
 // are: the folder SAND Gallery itself suggests.
-const immichDefaultHome = "/Photos"
+const defaultGalleryHome = "/Photos"
 
 // immichScope is the vault an Immich client sees: the main one. A sub vault
 // has its own password and would be its own sign-in.
@@ -215,7 +215,7 @@ func (l *immichLibrary) load(ctx context.Context) (v *vault.Vault, lib *gallery.
 		return nil, nil, "", false, immichError(err)
 	}
 	if lib == nil {
-		return v, gallery.NewLibrary(immichDefaultHome), immichDefaultHome, false, nil
+		return v, gallery.NewLibrary(defaultGalleryHome), defaultGalleryHome, false, nil
 	}
 	l.s.immichSums.load(ctx, v, home)
 	return v, lib, home, true, nil
@@ -230,8 +230,8 @@ func (l *immichLibrary) edit(ctx context.Context, change func(v *vault.Vault, li
 	}
 	lib, home, err := l.s.editLibrary(ctx, v, immichScope,
 		func() (*gallery.Library, string, error) {
-			lib := gallery.NewLibrary(immichDefaultHome)
-			return lib, immichDefaultHome, v.Mkdirs(immichScope, []string{lib.Settings.UploadRoot})
+			lib := gallery.NewLibrary(defaultGalleryHome)
+			return lib, defaultGalleryHome, v.Mkdirs(immichScope, []string{lib.Settings.UploadRoot})
 		},
 		func(lib *gallery.Library) error { return change(v, lib) })
 	return v, lib, home, immichError(err)

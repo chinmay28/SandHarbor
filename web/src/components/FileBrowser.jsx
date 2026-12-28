@@ -183,12 +183,13 @@ export default function FileBrowser({
         : { kind: 'file', key: `file:${hit.file.id}`, name: hit.file.name, file: hit.file, location: hit.dir }))
     }
     return [
-      ...sortFolders(listing?.folders, prefs).map((name) => ({
+      ...sortFolders(listing?.folders, prefs, listing?.folder_stats).map((name) => ({
         kind: 'folder',
         key: `dir:${joinPath(path, name)}`,
         name,
         path: joinPath(path, name),
         art: art[joinPath(path, name)],
+        held: listing?.folder_stats?.[name],
       })),
       /* A folder still arriving is in the order its pages were cut in; it
          is listed again from the top when that order changes. One that is
@@ -1366,6 +1367,7 @@ function EntryTable({
           path={entry.path}
           location={entry.location}
           art={entry.art}
+          held={entry.held}
           previousKey={previousKey?.[entry.path] || 0}
           replicated={!!replicatedFolders?.[entry.path]}
           replicate={replicate}

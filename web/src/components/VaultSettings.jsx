@@ -22,6 +22,7 @@ import { LocalCacheSettings, cacheStatusLine } from './KeepHere'
 import { RestrictedSettings, useRestricted } from './Restricted'
 import { isOpen, restrictedStatusLine } from '../restricted'
 import ActivityList from './ActivityList'
+import PhotoRoot, { photoRootStatus } from './PhotoRoot'
 
 /* Everything you set on the vault itself, in one place.
 
@@ -67,6 +68,7 @@ export default function VaultSettings({
   const [kit, setKit] = useState(null)
   const [machine, setMachine] = useState(null)
   const [cache, setCache] = useState(null)
+  const [gallery, setGallery] = useState(null)
   const restricted = useRestricted()
 
   const defaults = (stats?.default_accounts || []).filter(
@@ -88,6 +90,9 @@ export default function VaultSettings({
       .catch(() => {})
     api.cacheStatus()
       .then((resp) => { if (!cancelled) setCache(resp) })
+      .catch(() => {})
+    api.gallery()
+      .then((resp) => { if (!cancelled) setGallery(resp) })
       .catch(() => {})
     return () => { cancelled = true }
   }, [])
@@ -265,6 +270,18 @@ export default function VaultSettings({
           onClick={() => setOpen('subvaults')}
         />
 
+        {/* One folder for both of the apps that file pictures by date, and
+            the only place it can be read without opening one of them. The
+            line says the folder, and says so when nobody has chosen it. */}
+        <Setting
+          icon="🖼"
+          label="Photos folder"
+          hint="Where SAND Gallery and Immich file new pictures, by year and month"
+          status={photoRootStatus(gallery)}
+          tone={gallery?.configured ? COLORS.textDim : COLORS.textMuted}
+          onClick={() => setOpen('photos')}
+        />
+
         <Setting
           icon="🎬"
           label="Film key"
@@ -427,6 +444,10 @@ export default function VaultSettings({
           quiet close. */}
       {open === 'machines' && (
         <Instances status={status} zIndex={CHILD_Z} onClose={close} onChanged={onChanged} />
+      )}
+
+      {open === 'photos' && (
+        <PhotoRoot zIndex={CHILD_Z} onClose={close} onChanged={setGallery} />
       )}
 
       {open === 'film' && (
