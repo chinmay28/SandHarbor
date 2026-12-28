@@ -193,10 +193,15 @@ func galleryItem(e *vault.Entry, kind gallery.Kind, thumb bool) gallery.Item {
 
 // galleryView is what GET /api/gallery answers with.
 type galleryView struct {
-	Configured bool              `json:"configured"`
-	Home       string            `json:"home,omitempty"`
-	Settings   *gallery.Settings `json:"settings,omitempty"`
-	Albums     []albumView       `json:"albums"`
+	Configured bool `json:"configured"`
+	// Root is the folder new pictures are filed under by year and month,
+	// from SAND Gallery and from an Immich app alike. Before anything has
+	// set the gallery up it is where an Immich app's first upload would put
+	// it, so the answer to "where will my photos go" is never "nowhere yet".
+	Root     string            `json:"root"`
+	Home     string            `json:"home,omitempty"`
+	Settings *gallery.Settings `json:"settings,omitempty"`
+	Albums   []albumView       `json:"albums"`
 }
 
 // albumView is an album without its list of pictures, which a grid of albums
@@ -260,10 +265,10 @@ func resolver(v *vault.Vault, scope vault.Scope, home string) func(gallery.Ref) 
 
 func (s *Server) viewOfLibrary(v *vault.Vault, scope vault.Scope, lib *gallery.Library, home string) galleryView {
 	if lib == nil {
-		return galleryView{Albums: []albumView{}}
+		return galleryView{Root: defaultGalleryHome, Albums: []albumView{}}
 	}
 	settings := lib.Settings
-	view := galleryView{Configured: true, Home: home, Settings: &settings, Albums: []albumView{}}
+	view := galleryView{Configured: true, Root: settings.UploadRoot, Home: home, Settings: &settings, Albums: []albumView{}}
 	find := resolver(v, scope, home)
 	for _, a := range lib.Albums {
 		view.Albums = append(view.Albums, viewOfAlbum(a, a.Resolve(find)))
@@ -409,6 +414,41 @@ func (s *Server) handleGallerySettings(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			// The upload root has to exist before anything is filed in it.
+			return v.Mkdirs(scope, []string{lib.Settings.UploadRoot})
+		})
+}
+
+// handleGalleryRoot names the folder photos are filed under: the one setting
+// of the gallery's that SAND Vault changes, so the root is somebody's choice
+// whether or not SAND Gallery was ever opened. On a vault with no gallery it
+// sets one up there — which is all an Immich app's first upload would have
+// done, at a folder nobody chose. On one that has a gallery it moves the
+// upload root and shows the folder in the timeline (gallery.SetRoot);
+// nothing already stored is moved either way.
+func (s *Server) handleGalleryRoot(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Root string `json:"root"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error(), "BAD_REQUEST")
+		return
+	}
+	if strings.TrimSpace(req.Root) == "" {
+		writeError(w, http.StatusBadRequest, "choose the folder your photos go in", "BAD_REQUEST")
+		return
+	}
+	v, _ := s.Vault()
+	scope := requestScope(r)
+
+	s.changeLibrary(w, r, http.StatusOK,
+		func() (*gallery.Library, string, error) {
+			home := vault.CleanDir(req.Root)
+			return gallery.NewLibrary(home), home, nil
+		},
+		func(lib *gallery.Library) error {
+			if err := lib.SetRoot(req.Root); err != nil {
+				return err
+			}
 			return v.Mkdirs(scope, []string{lib.Settings.UploadRoot})
 		})
 }
@@ -628,7 +668,7 @@ func (s *Server) handleGalleryFile(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleGalleryUpload stores new pictures under the upload root, each in the
-// folder of the year and month it was taken: <root>/2026/12. It is the
+// folder of the year and month it was taken: <root>/2026/December. It is the
 // vault's own upload with the destination worked out here — the same form,
 // the same thumbnails, the same answer — so the year-and-month rule lives in
 // one place, whichever app sends the picture.

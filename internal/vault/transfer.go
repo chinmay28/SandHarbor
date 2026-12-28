@@ -776,8 +776,10 @@ func (v *Vault) Delete(ctx context.Context, id string) ([]string, error) {
 	dir := entry.Dir
 	v.mu.RUnlock()
 
-	warnings := v.deleteEntryShards(ctx, &doomed)
-	warnings = append(warnings, v.deleteReplicaShards(ctx, doomed.Replica)...)
+	// Each account is given a few seconds, not the two minutes a silent one
+	// would take: see lateerase.go.
+	warnings, behind := v.eraseDoomed(ctx, &doomed)
+	warnings = append(warnings, lateNotes(behind)...)
 
 	v.mu.Lock()
 	m, err := v.manifestForLocked(scope)
@@ -828,6 +830,10 @@ func (v *Vault) Delete(ctx context.Context, id string) ([]string, error) {
 // count returned is what the caller may take out of the index. Everything
 // after it is exactly as it was.
 //
+// A file's round is over when its accounts have answered or eraseGrace has
+// passed. An account still erasing then is left to it, and the warnings end
+// with a line saying so (see lateerase.go).
+//
 // onProgress, when given, is told how many files are done out of how many:
 // once with (0, total) before the erasing starts, then once per file, in
 // order. It is a window for whoever is waiting, nothing more.
@@ -844,6 +850,7 @@ func (v *Vault) eraseEntries(ctx context.Context, doomed []*Entry, onProgress fu
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	finished := 0
+	behind := map[string]int{}
 	window := make(chan struct{}, max(v.Tuning().EraseWindow, 1))
 	for _, e := range doomed {
 		if ctx.Err() != nil {
@@ -855,10 +862,12 @@ func (v *Vault) eraseEntries(ctx context.Context, doomed []*Entry, onProgress fu
 		go func(e *Entry) {
 			defer wg.Done()
 			defer func() { <-window }()
-			found := v.deleteEntryShards(inflight, e)
-			found = append(found, v.deleteReplicaShards(inflight, e.Replica)...)
+			found, late := v.eraseDoomed(inflight, e)
 			mu.Lock()
 			warnings = append(warnings, found...)
+			for name, parts := range late {
+				behind[name] += parts
+			}
 			finished++
 			// Under the lock, so the counts leave in the order they were
 			// taken — two goroutines reporting outside it could hand a
@@ -871,7 +880,9 @@ func (v *Vault) eraseEntries(ctx context.Context, doomed []*Entry, onProgress fu
 		}(e)
 	}
 	wg.Wait()
-	return attempted, warnings
+	// One line an account for what was left erasing, however many files it
+	// was: a slow account is one thing to be told, not a thousand.
+	return attempted, append(warnings, lateNotes(behind)...)
 }
 
 // DeleteReport is what DeleteMany came to.

@@ -747,6 +747,12 @@ export const api = {
      which is what picking a destination needs. Folder paths and nothing else:
      no file names, no sizes, no placements. */
   folders: (vault = '') => request(`/api/folders${vault ? `?vault=${encodeURIComponent(vault)}` : ''}`),
+  /* The photo library as the vault sees it: whether one has been set up, and
+     `root`, the folder SAND Gallery and Immich file new pictures under. */
+  gallery: () => request('/api/gallery'),
+  /* Name that folder. Sets the library up there if nothing has yet; moves
+     nothing already stored. Answers with the library as it now is. */
+  setPhotoRoot: (root) => request('/api/gallery/root', { method: 'PUT', body: { root } }),
   /* Move a folder, and everything under it, somewhere else in the vault. Like
      moving a file this is an index change and nothing more — no part leaves the
      account it is on — and the whole subtree changes in one write, so there is

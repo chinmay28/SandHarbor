@@ -98,12 +98,15 @@ erasure-coded and encrypted like everything else in the vault.
 it was taken:
 
 ```
-/Photos/2026/12/IMG_20261219_1630.jpg
-/Photos/2019/07/DSC_0042.jpg
+/Photos/2026/December/IMG_20261219_1630.jpg
+/Photos/2019/July/DSC_0042.jpg
 ```
 
 The folder they go under — the **upload root** — is chosen in Settings and is
-the photos folder to begin with. The date comes from the picture's own EXIF
+the photos folder to begin with. SAND Vault shows and changes the same setting
+under **Vault settings → Photos folder**, and an Immich app files under it too.
+The month is named the way SAND Vault's "file by date" names it, so the two
+never make two folders for one month. The date comes from the picture's own EXIF
 data where it has any, and the file's date otherwise.
 
 ## Backing up a phone

@@ -36,11 +36,20 @@ Settings and albums are one JSON document, stored as an ordinary vault file at
   "settings": { "folders": ["/Photos"], "upload_root": "/Photos", "large_thumbs": false },
   "albums": [
     { "id": "…", "name": "Tahoe 2026", "created": "…", "updated": "…", "cover": "<file id>",
-      "items": [ { "id": "<file id>", "path": "/Photos/2026/12/IMG_1.jpg", "added": "…" } ] }
+      "items": [ { "id": "<file id>", "path": "/Photos/2026/December/IMG_1.jpg", "added": "…" } ] }
   ]
 }
 ```
 
+- **`upload_root` is the one setting SAND Vault also writes.** `PUT
+  /api/gallery/root {"root": "/Photos/Timeline"}` sets the library up at that
+  folder if there is none, and otherwise moves the upload root and adds the
+  folder to `folders` unless one already shown covers it
+  (`gallery.Library.SetRoot`). `GET /api/gallery` answers `root` whether or not
+  a library exists — `/Photos`, where an Immich client's first upload would
+  make one, when it does not. Uploads from both apps are filed at
+  `<root>/<year>/<month name>` by `gallery.UploadDir`, the name
+  `vault.DateSort` gives a month.
 - **It lives in the vault** so that it is replicated, encrypted and recoverable
   with everything else, and so every device sees the same albums with no
   second store to keep in step.

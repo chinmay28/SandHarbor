@@ -189,8 +189,8 @@ func TestGalleryUploadsAreFiledByYearAndMonth(t *testing.T) {
 			t.Fatalf("upload result: %v", r)
 		}
 	}
-	if names := c.names("/Photos/Phone/2026/12"); names != "PXL_1.jpg PXL_2.jpg" {
-		t.Errorf("/Photos/Phone/2026/12 holds %q", names)
+	if names := c.names("/Photos/Phone/2026/December"); names != "PXL_1.jpg PXL_2.jpg" {
+		t.Errorf("/Photos/Phone/2026/December holds %q", names)
 	}
 
 	// And it is on the timeline at the time it was taken, not uploaded.
@@ -203,7 +203,7 @@ func TestGalleryUploadsAreFiledByYearAndMonth(t *testing.T) {
 	// A picture with no date is filed under today.
 	c.galleryUpload(0, map[string]time.Time{"undated.jpg": {}})
 	now := time.Now().UTC()
-	if names := c.names("/Photos/Phone/" + now.Format("2006/01")); !strings.Contains(names, "undated.jpg") {
+	if names := c.names("/Photos/Phone/" + now.Format("2006/January")); !strings.Contains(names, "undated.jpg") {
 		t.Errorf("an undated upload went elsewhere: %q", names)
 	}
 }
@@ -474,7 +474,64 @@ func TestGallerySaysWhichFilesABackupNeedNotSend(t *testing.T) {
 	if _, body := ask(file("PXL_9.jpg", len("picture PXL_9.jpg"), edge)); fmt.Sprint(body["held"]) != "[true]" {
 		t.Errorf("a picture filed across a month boundary: held = %v", body["held"])
 	}
-	if names := c.names("/Photos/2026/12"); !strings.Contains(names, "PXL_9.jpg") {
-		t.Errorf("/Photos/2026/12 holds %q", names)
+	if names := c.names("/Photos/2026/December"); !strings.Contains(names, "PXL_9.jpg") {
+		t.Errorf("/Photos/2026/December holds %q", names)
+	}
+}
+
+// The root is SAND Vault's to set, whether or not anything has set a gallery
+// up — and an Immich app files under it, not under a folder nobody chose.
+func TestThePhotoRootIsSetFromTheVault(t *testing.T) {
+	i := newImmichClient(t)
+	c := i.c
+
+	var g struct {
+		galleryBody
+		Root string `json:"root"`
+	}
+	c.galleryGet("/api/gallery", &g)
+	if g.Configured || g.Root != "/Photos" {
+		t.Fatalf("before anything is set: %+v", g)
+	}
+	if w, _ := c.json(http.MethodPut, "/api/gallery/root", map[string]any{"root": " "}); w.Code != http.StatusBadRequest {
+		t.Errorf("an empty root: %d", w.Code)
+	}
+
+	// No gallery yet: naming the root is what sets one up, there.
+	if w, _ := c.json(http.MethodPut, "/api/gallery/root", map[string]any{"root": "/Pictures/Timeline"}); w.Code != http.StatusOK {
+		t.Fatalf("setting the root: %d %s", w.Code, w.Body.String())
+	}
+	c.galleryGet("/api/gallery", &g)
+	if !g.Configured || g.Root != "/Pictures/Timeline" || g.Home != "/Pictures/Timeline" ||
+		strings.Join(g.Settings.Folders, ",") != "/Pictures/Timeline" {
+		t.Fatalf("after setting the root: %+v", g)
+	}
+
+	taken := time.Date(2026, 12, 19, 16, 12, 0, 0, time.UTC)
+	if _, status, code := i.upload("IMG_lake.jpg", []byte("a lake"), taken); code != http.StatusCreated {
+		t.Fatalf("an Immich upload: %d %s", code, status)
+	}
+	if names := c.names("/Pictures/Timeline/2026/December"); names != "IMG_lake.jpg" {
+		t.Errorf("/Pictures/Timeline/2026/December holds %q", names)
+	}
+
+	// Moved: uploads follow, the new folder is shown, the old one still is,
+	// and the picture already stored stays where it was.
+	if w, _ := c.json(http.MethodPut, "/api/gallery/root", map[string]any{"root": "/Camera"}); w.Code != http.StatusOK {
+		t.Fatalf("moving the root: %d %s", w.Code, w.Body.String())
+	}
+	c.galleryGet("/api/gallery", &g)
+	if g.Root != "/Camera" || g.Home != "/Pictures/Timeline" || g.Settings.UploadRoot != "/Camera" ||
+		strings.Join(g.Settings.Folders, ",") != "/Pictures/Timeline,/Camera" {
+		t.Fatalf("after moving the root: %+v", g)
+	}
+	if _, status, code := i.upload("IMG_hill.jpg", []byte("a hill"), taken); code != http.StatusCreated {
+		t.Fatalf("an Immich upload: %d %s", code, status)
+	}
+	if names := c.names("/Camera/2026/December"); names != "IMG_hill.jpg" {
+		t.Errorf("/Camera/2026/December holds %q", names)
+	}
+	if names := c.names("/Pictures/Timeline/2026/December"); names != "IMG_lake.jpg" {
+		t.Errorf("/Pictures/Timeline/2026/December holds %q: setting the root moved something", names)
 	}
 }

@@ -271,8 +271,8 @@ func TestImmichUploadIsFiledWhereTheGalleryFilesIt(t *testing.T) {
 	if code != http.StatusCreated || status != "created" || id == "" {
 		t.Fatalf("upload: %d %s %s", code, status, id)
 	}
-	if names := c.names("/Photos/2026/12"); names != "IMG_lake.jpg" {
-		t.Fatalf("/Photos/2026/12 holds %q", names)
+	if names := c.names("/Photos/2026/December"); names != "IMG_lake.jpg" {
+		t.Fatalf("/Photos/2026/December holds %q", names)
 	}
 	// The first upload set the gallery up, as SAND Gallery would have been.
 	var g galleryBody
@@ -517,7 +517,7 @@ func TestImmichAlbumsAreTheGallerysAlbums(t *testing.T) {
 		t.Errorf("deleting the album: %d", w.Code)
 	}
 	// An album is a list: deleting one deletes no picture.
-	if names := c.names("/Photos/2026/12"); names != "hill.jpg lake.jpg" {
+	if names := c.names("/Photos/2026/December"); names != "hill.jpg lake.jpg" {
 		t.Errorf("after deleting an album the folder holds %q", names)
 	}
 	if w := i.send(http.MethodGet, "/api/albums/"+family.ID, nil, ""); w.Code != http.StatusBadRequest {
@@ -544,8 +544,8 @@ func TestImmichDeleteErasesFromTheVault(t *testing.T) {
 	if len(runs) != 1 {
 		t.Fatalf("delete runs: %v", runs)
 	}
-	if names := c.names("/Photos/2026/12"); names != "hill.jpg" {
-		t.Errorf("after the delete /Photos/2026/12 holds %q", names)
+	if names := c.names("/Photos/2026/December"); names != "hill.jpg" {
+		t.Errorf("after the delete /Photos/2026/December holds %q", names)
 	}
 	if names := c.names("/Docs"); names != "taxes.pdf" {
 		t.Errorf("after the delete /Docs holds %q", names)

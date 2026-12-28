@@ -21,6 +21,10 @@ test('an entry is titled by what it did and how it ended', () => {
   assert.equal(activityTitle({ kind: 'delete', what: '46 items', outcome: 'stopped' }), 'Delete of 46 items stopped')
   assert.equal(activityTitle({ kind: 'delete', what: '46 items', outcome: 'failed' }), 'Delete of 46 items failed')
   assert.equal(activityTitle({ kind: 'later', what: 'x', outcome: 'done' }), 'Finished x')
+  assert.equal(activityTitle({ kind: 'erase', what: '3 parts left with Drime', outcome: 'done' }),
+    'Erased 3 parts left with Drime')
+  assert.equal(activityTitle({ kind: 'erase', what: '3 parts left with Drime', outcome: 'failed' }),
+    'Erasing 3 parts left with Drime failed')
 })
 
 test('the count says how far it got only when it stopped short', () => {
@@ -28,6 +32,9 @@ test('the count says how far it got only when it stopped short', () => {
   assert.equal(activityCount({ files: 1, of: 1 }), '1 file')
   assert.equal(activityCount({ files: 12, of: 46 }), '12 of 46 files')
   assert.equal(activityCount({ files: 300, of: 300, folders: 2 }), '300 files, 2 folders')
+  // What a delete left a slow account to finish is counted in parts.
+  assert.equal(activityCount({ kind: 'erase', files: 2, of: 3 }), '2 of 3 parts')
+  assert.equal(activityCount({ kind: 'erase', files: 1, of: 1 }), '1 part')
 })
 
 test('the tone follows the outcome, and warnings dull a success', () => {

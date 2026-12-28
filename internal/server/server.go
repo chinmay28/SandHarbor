@@ -1095,6 +1095,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	// SAND Gallery: the vault read as a photo library. See handlers_gallery.go.
 	protected["GET /api/gallery"] = s.handleGallery
 	protected["PUT /api/gallery/settings"] = s.handleGallerySettings
+	protected["PUT /api/gallery/root"] = s.handleGalleryRoot
 	protected["GET /api/gallery/timeline"] = s.handleTimeline
 	protected["GET /api/gallery/timeline/{month}"] = s.handleTimelineMonth
 	protected["GET /api/gallery/files/{id}"] = s.handleGalleryFile

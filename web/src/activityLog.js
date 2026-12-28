@@ -24,12 +24,21 @@ export function tookText(ms) {
 }
 
 const files = (n) => `${n.toLocaleString()} ${n === 1 ? 'file' : 'files'}`
+const parts = (n) => `${n.toLocaleString()} ${n === 1 ? 'part' : 'parts'}`
+
+/* What each kind of act is called when it went through, and when it did
+   not. An 'erase' is what a delete left a slow account to finish behind it:
+   its count is of stored parts, not of files. */
+const VERBS = {
+  delete: ['Deleted', 'Delete of'],
+  erase: ['Erased', 'Erasing'],
+}
 
 /* What an entry did, in a line: "Deleted /Photos/lake.jpg", "Deleted 46
-   items", "Delete of 46 items stopped". */
+   items", "Delete of 46 items stopped", "Erased 3 parts left with Drime". */
 export function activityTitle(entry) {
   const what = entry?.what || 'something'
-  const verb = entry?.kind === 'delete' ? ['Deleted', 'Delete of'] : ['Finished', 'Work on']
+  const verb = VERBS[entry?.kind] || ['Finished', 'Work on']
   if (entry?.outcome === 'stopped') return `${verb[1]} ${what} stopped`
   if (entry?.outcome === 'failed') return `${verb[1]} ${what} failed`
   return `${verb[0]} ${what}`
@@ -40,7 +49,8 @@ export function activityCount(entry) {
   const done = entry?.files || 0
   const of = entry?.of || 0
   const folders = entry?.folders || 0
-  let text = of > done ? `${done.toLocaleString()} of ${files(of)}` : files(done)
+  const things = entry?.kind === 'erase' ? parts : files
+  let text = of > done ? `${done.toLocaleString()} of ${things(of)}` : things(done)
   if (folders > 0) text += `, ${folders.toLocaleString()} ${folders === 1 ? 'folder' : 'folders'}`
   return text
 }

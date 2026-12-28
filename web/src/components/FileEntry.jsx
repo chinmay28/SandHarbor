@@ -1396,7 +1396,7 @@ function useFolderActions({
 }
 
 export function FolderRow({
-  name, path, location, art, mobile, providers, columns, selecting, selected,
+  name, path, location, art, held, mobile, providers, columns, selecting, selected,
   onSelect, onNavigate, onRefresh, onError,
   vault = '', subVaults = [], previousKey = 0, replicated = false, replicate = null,
   restricted = false, restrictedByFolder = false,
@@ -1482,10 +1482,18 @@ export function FolderRow({
   return (
     <Row check={check} columns={columns} selected={selected}>
       {nameButton}
-      {/* The middle cells only exist to fill the grid — except the parts
-          column, which carries how many files under this folder are still on
-          the previous key, the folder's answer to the marker a file row wears. */}
-      <span /><span />
+      {/* What is under the folder, in the columns a file's own figures are
+          in: what it all weighs and the newest file inside, which are what
+          the folders are sorted on. Empty for a folder holding nothing, and
+          for a search result, which carries no such figures. The parts
+          column carries how many files under this folder are still on the
+          previous key, the folder's answer to the marker a file row wears. */}
+      <span title={held ? `${held.files.toLocaleString()} file${held.files === 1 ? '' : 's'} under this folder` : undefined}>
+        {held ? formatBytes(held.bytes) : ''}
+      </span>
+      <span title={held?.modified_at ? 'The newest file under this folder' : undefined}>
+        {held?.modified_at ? formatDate(held.modified_at) : ''}
+      </span>
       <span style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
         {previousKey > 0 && (
           <span

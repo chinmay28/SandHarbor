@@ -15,8 +15,10 @@ import { useCallback, useEffect, useState } from 'react'
 
 export const VIEWS = ['list', 'grid']
 
-/* What can be sorted on. A folder carries only its name, so the other three
-   fall back to the name for folders — see sortFolders. */
+/* What can be sorted on. Folders are sorted on the same three things the
+   files are — a folder's size and date being what is under it, added up —
+   and by name where kind is asked for, a folder having none. See
+   sortFolders. */
 export const SORT_KEYS = [
   { key: 'name', label: 'Name', up: 'A to Z', down: 'Z to A' },
   { key: 'size', label: 'Size', up: 'Smallest first', down: 'Largest first' },
@@ -88,13 +90,25 @@ export function sortDirectionLabel(key, dir) {
    base-sensitive so a capital letter does not sort a name into its own group. */
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
-/* Folders are ordered by name whatever the sort is. The listing carries a
-   folder as a name and nothing else — there is no size or date to sort it on —
-   and inventing one by walking the tree would cost a request per folder to
-   answer a question nobody asked. */
-export function sortFolders(folders, { dir }) {
+/* Folders are ordered the way the files are: by name, by size or by date.
+
+   A folder in the index is a name and nothing else, so its size is what the
+   files under it weigh and its date the newest of them, at any depth — which
+   the listing sends for every subfolder at once (`folder_stats`, from the
+   one walk of the index it already makes). That is what puts a year filed by
+   month in the order of the months rather than of their names. A folder
+   holding nothing weighs nothing and is older than everything; two that tie
+   fall back to their names, always A to Z, so an order never depends on the
+   one it replaced. Kind means nothing for a folder and reads as name. */
+export function sortFolders(folders, { key, dir }, stats = {}) {
   const sign = dir === 'desc' ? -1 : 1
-  return [...(folders || [])].sort((a, b) => sign * collator.compare(a, b))
+  const of = (name) => stats?.[name] || {}
+  const measure = key === 'size' ? (name) => of(name).bytes || 0
+    : key === 'modified' ? (name) => stamp(of(name).modified_at)
+      : null
+  return [...(folders || [])].sort((a, b) => (measure
+    ? (sign * (measure(a) - measure(b))) || collator.compare(a, b)
+    : sign * collator.compare(a, b)))
 }
 
 export function sortFiles(files, { key, dir }) {

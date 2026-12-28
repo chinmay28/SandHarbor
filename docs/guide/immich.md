@@ -102,13 +102,26 @@ own: it ends when the vault locks, from either page or by `--idle-timeout`.
 | Playing a video | The file itself, streamed in ranges. Whether it plays is up to the browser — nothing is transcoded |
 | Download | The original file; several at once as a zip, written as it is read |
 | Folders | The vault's folders that hold pictures, as Immich's folder view |
-| Upload | Filed at `<upload folder>/YYYY/MM/`, with a thumbnail drawn on arrival. A file whose bytes the timeline already holds — under any name, in any folder — is reported as a duplicate and not stored twice |
+| Upload | Filed at `<photos folder>/2026/December/` — the year, then the month by name — with a thumbnail drawn on arrival. A file whose bytes the timeline already holds — under any name, in any folder — is reported as a duplicate and not stored twice |
 | Albums: create, rename, cover, add, remove, delete | SAND Gallery's albums. Deleting an album deletes no picture |
 | Search | By file name and by folder path |
 | Delete | **Erases the file from the vault**, as one of the vault's background delete runs: the request returns once the run has started, and SAND Vault's page shows it |
 
-The first upload or album from Immich sets SAND Gallery up at `/Photos` if it
-was not set up already. Looking never writes anything.
+### Where uploads go
+
+Immich's apps have no way to ask which folder your photos belong in, so the
+folder is the vault's setting: **Vault settings → Photos folder** in SAND Vault
+shows it and changes it. It is the same folder SAND Gallery calls its upload
+root, and both apps file under it the same way, so a month is one folder
+whichever app sent the picture. Changing it moves nothing already stored.
+
+If nothing has chosen a folder, the first upload or album from Immich sets the
+library up at `/Photos`. Looking never writes anything.
+
+Uploads made before month folders were named sit in numbered folders
+(`2026/12`). They stay on the timeline as they are. To fold them into the named
+ones, open the photos folder in SAND Vault and use `🗂` → **File into folders by
+date** → **Everything under it** (see [folder tools](folder-tools.md)).
 
 ## The phone app
 

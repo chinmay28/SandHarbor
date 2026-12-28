@@ -459,7 +459,7 @@ function SortSheet({ prefs, view, onClose }) {
   return (
     <ActionSheet
       title="Sort by"
-      subtitle="Folders lead whichever column is chosen — a folder in the index carries a name and nothing else to sort on."
+      subtitle="Folders lead, in the same order as the files: a folder's size is everything under it, and its date the newest file inside."
       onClose={onClose}
       items={SORT_KEYS.map((spec) => ({
         key: spec.key,
