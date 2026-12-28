@@ -275,6 +275,13 @@ func (a *api) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"assets": map[string]any{"count": len(items), "items": items, "nextPage": nil, "nextCursor": nil},
+		// total, facets and albums are not in Immich's API as it stands, and
+		// were in it not long ago: an app from then will not read an answer
+		// without them, and one from now does not look.
+		"assets": map[string]any{
+			"count": len(items), "total": len(items), "items": items,
+			"nextPage": nil, "nextCursor": nil, "facets": []any{},
+		},
+		"albums": map[string]any{"count": 0, "total": 0, "items": []any{}, "facets": []any{}},
 	})
 }

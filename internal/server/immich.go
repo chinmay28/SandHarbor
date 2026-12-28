@@ -118,6 +118,8 @@ type immichLibrary struct {
 	// drawing bounds how many pictures are being drawn from their originals
 	// at once: each is a whole file fetched and decoded.
 	drawing chan struct{}
+	// undrawable is the files a failure to draw has been logged for.
+	undrawable sync.Map
 }
 
 func newImmichLibrary(s *Server) *immichLibrary {
@@ -436,6 +438,7 @@ func (l *immichLibrary) original(ctx context.Context, v *vault.Vault, e *vault.E
 		return nil, immich.ErrNoPicture
 	}
 	if e.Size > thumb.MaxSourceBytes {
+		l.undrawn(e, fmt.Errorf("it is larger than the %d MB a picture is drawn from", thumb.MaxSourceBytes>>20))
 		return nil, immich.ErrNoPicture
 	}
 	select {
@@ -473,6 +476,7 @@ func (l *immichLibrary) noteSum(sha256, sum string) {
 // film.
 func (l *immichLibrary) frame(ctx context.Context, v *vault.Vault, e *vault.Entry, body io.ReadSeeker) ([]byte, error) {
 	if !thumb.HasVideoTool() {
+		l.undrawn(e, thumb.ErrNoVideoTool)
 		return nil, immich.ErrNoPicture
 	}
 	select {
@@ -490,13 +494,22 @@ func (l *immichLibrary) frame(ctx context.Context, v *vault.Vault, e *vault.Entr
 	}
 	frame, length, err := thumb.VideoFrame(ctx, body)
 	if err != nil {
-		log.Printf("immich: a picture of %s: %v", e.Path(), err)
+		l.undrawn(e, err)
 		return nil, immich.ErrNoPicture
 	}
 	if w, h, ok := thumb.SourceSize(frame, frameMIME, frameName); ok {
 		l.shapes.put(e.ID, shape{hash: e.Hash, ratio: float64(w) / float64(h), w: w, h: h, length: length})
 	}
 	return frame, nil
+}
+
+// undrawn says in the log, once for a file as it stands, why no picture of
+// it could be drawn. Without this the only sign is a grey tile in an app,
+// and a 404 that does not say which of several reasons it is.
+func (l *immichLibrary) undrawn(e *vault.Entry, err error) {
+	if _, said := l.undrawable.LoadOrStore(e.ID+e.Hash, true); !said {
+		log.Printf("immich: no picture can be drawn of %s: %v", e.Path(), err)
+	}
 }
 
 // A video's frame is a JPEG, and is drawn from as one.
@@ -506,7 +519,9 @@ const frameMIME, frameName = "image/jpeg", "frame.jpg"
 // kind and name to draw it as: the file itself for a picture, a frame for a
 // video.
 func (l *immichLibrary) drawable(ctx context.Context, v *vault.Vault, e *vault.Entry) (whole []byte, mime, name string, err error) {
-	if gallery.KindOf(e.Name, e.MIME) == gallery.Video {
+	// A video, or a picture of a kind the server has no decoder of its own
+	// for — WebP, AVIF, TIFF, BMP — which ffmpeg reads as a film of one frame.
+	if gallery.KindOf(e.Name, e.MIME) == gallery.Video || thumb.SourceKind(e.MIME, e.Name) == "" {
 		whole, err = l.frame(ctx, v, e, nil)
 		return whole, frameMIME, frameName, err
 	}
@@ -554,6 +569,7 @@ func (l *immichLibrary) Picture(ctx context.Context, id string, size immich.Size
 func (l *immichLibrary) drawThumb(ctx context.Context, v *vault.Vault, e *vault.Entry, a immich.Asset, whole []byte, mime, name string) ([]byte, error) {
 	data, err := thumb.FromSource(ctx, whole, mime, name)
 	if err != nil {
+		l.undrawn(e, err)
 		return nil, immich.ErrNoPicture
 	}
 	if err := v.SetThumb(ctx, e.ID, data); err != nil {

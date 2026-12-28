@@ -119,6 +119,13 @@ func (p *phone) apply(line syncLine) {
 	case syncAssetV2:
 		var a syncAssetDTO
 		read(&a)
+		// The app's database holds one asset to a checksum, and refuses the
+		// whole batch — and with it the sync — for a second.
+		for id, held := range p.assets {
+			if id != a.ID && held.Checksum == a.Checksum {
+				p.t.Fatalf("the phone was sent %s with the checksum it holds %s under: its database refuses that", a.ID, id)
+			}
+		}
 		p.assets[a.ID] = a
 	case syncAssetDeleteV1:
 		json.Unmarshal(line.Data, &ref)
@@ -182,11 +189,12 @@ func (p *phone) apply(line syncLine) {
 func (p *phone) agrees() {
 	p.t.Helper()
 	snap, _ := p.r.lib.Snapshot(nil)
+	sums, _ := syncChecksums(snap.Assets)
 	if len(p.assets) != len(snap.Assets) || len(p.exifs) != len(snap.Assets) {
 		p.t.Errorf("the phone has %d assets and %d details; the library has %d", len(p.assets), len(p.exifs), len(snap.Assets))
 	}
 	for _, a := range snap.Assets {
-		if got, want := p.assets[a.ID], syncAssetOf(a); !jsonEqual(got, want) {
+		if got, want := p.assets[a.ID], syncAssetOf(a, sums[a.ID]); !jsonEqual(got, want) {
 			p.t.Errorf("asset %s: the phone has %+v, the library %+v", a.ID, got, want)
 		}
 	}
@@ -464,5 +472,51 @@ func TestSeveralPicturesDownloadAsOneArchive(t *testing.T) {
 	}
 	if w := r.json(http.MethodPost, "/api/download/archive", `{"assetIds":["nothing"]}`); w.Code != http.StatusBadRequest {
 		t.Errorf("an archive of what is not there: %d", w.Code)
+	}
+}
+
+// A vault may hold the same picture under two names, in two folders. Immich
+// never does, and its app's database is built on that: two assets with one
+// checksum are refused, and the sync with them.
+func TestAPhoneIsNeverSentOneChecksumTwice(t *testing.T) {
+	r := newRig(t)
+	first := r.lib.add("lake.jpg", dec19, "the same bytes")
+	second := r.lib.add("lake (copy).jpg", dec19, "the same bytes")
+	third := r.lib.add("lake (another).jpg", dec19, "the same bytes")
+	r.lib.add("hill.jpg", dec19, "other bytes")
+	p := newPhone(t, r)
+	p.sync()
+	p.agrees()
+	if len(p.assets) != 4 {
+		t.Fatalf("the phone holds %d assets, want all 4", len(p.assets))
+	}
+	// One of them carries the bytes' own checksum, which is the one the
+	// phone knows its copy of the picture by.
+	own := wireChecksum(r.lib.assets[first])
+	if p.assets[first].Checksum != own || p.assets[second].Checksum == own || p.assets[third].Checksum == own {
+		t.Errorf("checksums: %s %s %s, want only the first to be %s",
+			p.assets[first].Checksum, p.assets[second].Checksum, p.assets[third].Checksum, own)
+	}
+
+	// The one that carried it goes, and another carries it from then on.
+	r.do(http.MethodDelete, "/api/assets", strings.NewReader(`{"ids":["`+first+`"]}`))
+	p.sync()
+	p.agrees()
+	if p.assets[second].Checksum != own {
+		t.Errorf("after the first was deleted the second has %s", p.assets[second].Checksum)
+	}
+
+	// A file that sorts before it turns up with the same bytes — stored
+	// through the vault, which refuses nothing — and takes the checksum
+	// over. The phone is told of the one giving it up first.
+	r.lib.mu.Lock()
+	early := r.lib.assets[second]
+	early.ID, early.Name = "00000000-0000-4000-8000-000000000000", "lake (first).jpg"
+	r.lib.assets[early.ID] = early
+	r.lib.mu.Unlock()
+	p.sync()
+	p.agrees()
+	if p.assets[early.ID].Checksum != own || p.assets[second].Checksum == own {
+		t.Errorf("after an earlier file arrived: %s and %s", p.assets[early.ID].Checksum, p.assets[second].Checksum)
 	}
 }

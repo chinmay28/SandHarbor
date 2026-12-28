@@ -306,6 +306,49 @@ func TestImmichDrawsAVideoFromAFrameOfIt(t *testing.T) {
 	}
 }
 
+// A picture of a kind the server cannot decode itself is drawn by ffmpeg,
+// as a film one frame long.
+func TestImmichDrawsPicturesOfOtherKindsWithFfmpeg(t *testing.T) {
+	tool, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg is not installed")
+	}
+	inUTC(t)
+	i := newImmichClient(t)
+	c := i.c
+	c.mkdir("/Photos")
+	at := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+	drawn := 0
+	for _, name := range []string{"shot.webp", "scan.tiff", "icon.bmp"} {
+		path := filepath.Join(t.TempDir(), name)
+		if out, err := exec.Command(tool, "-nostdin", "-loglevel", "error", "-f", "lavfi",
+			"-i", "testsrc=size=320x180", "-frames:v", "1", path).CombinedOutput(); err != nil {
+			t.Logf("ffmpeg here cannot write %s: %v: %s", name, err, out)
+			continue
+		}
+		data, _ := os.ReadFile(path)
+		id := c.uploadAt(name, "/Photos", data, at)["id"].(string)
+		w := i.send(http.MethodGet, "/api/assets/"+id+"/thumbnail?size=thumbnail", nil, "")
+		if w.Code != http.StatusOK {
+			t.Errorf("a thumbnail of %s: %d %s", name, w.Code, w.Body.String())
+			continue
+		}
+		if tw, th := sizeOf(t, w.Body.Bytes()); tw != 256 || th != 144 {
+			t.Errorf("the thumbnail of %s is %d×%d", name, tw, th)
+		}
+		drawn++
+	}
+	if drawn == 0 {
+		t.Skip("ffmpeg here writes none of the kinds tried")
+	}
+
+	// What cannot be drawn at all is still a plain 404, said once in the log.
+	id := c.uploadAt("broken.webp", "/Photos", []byte("not a picture"), at)["id"].(string)
+	if w := i.send(http.MethodGet, "/api/assets/"+id+"/thumbnail", nil, ""); w.Code != http.StatusNotFound {
+		t.Errorf("a thumbnail of nonsense: %d", w.Code)
+	}
+}
+
 func deref(p *int) any {
 	if p == nil {
 		return nil
