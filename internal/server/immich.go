@@ -56,6 +56,44 @@ const immichScope = vault.Scope("")
 // UUIDs Immich requires of them. Any fixed value will do; it must not change.
 var immichAlbumSpace = uuid.MustParse("5a4e4400-0000-4000-8000-00000000a1b0")
 
+// immichShows reports whether a file is one an Immich client may be told of.
+// A restricted file is not, and that does not depend on whether restricted
+// files are open: opening them is done in SAND Vault's own page, for whoever
+// is sitting at it, and a phone that had synced them in the meantime would
+// keep its copies after they closed. So to Immich they do not exist — not on
+// the timeline, in an album, a search or a count, and not by ID. A file that
+// cannot be asked about is not shown either.
+//
+// The one thing still said of them is that their bytes are held, to a client
+// that sends those very bytes or their checksum (Store, Known): the other
+// answer would be a second copy of the file, unrestricted, on the timeline.
+func immichShows(v *vault.Vault, id string) bool {
+	restricted, err := v.Restricted(id)
+	return err == nil && !restricted
+}
+
+// immichItems is the gallery's timeline less what Immich is not shown.
+func immichItems(v *vault.Vault, home string, folders []string) []gallery.Item {
+	items := galleryItems(v, immichScope, home, folders)
+	shown := items[:0]
+	for _, it := range items {
+		if immichShows(v, it.ID) {
+			shown = append(shown, it)
+		}
+	}
+	return shown
+}
+
+// immichResolver finds the file an album's reference points at, unless it is
+// one Immich is not shown: an album lists, and counts, only the rest.
+func immichResolver(v *vault.Vault, home string) func(gallery.Ref) (gallery.Item, bool) {
+	find := resolver(v, immichScope, home)
+	return func(r gallery.Ref) (gallery.Item, bool) {
+		it, ok := find(r)
+		return it, ok && immichShows(v, it.ID)
+	}
+}
+
 // albumUUID is a gallery album's ID as Immich is given it.
 func albumUUID(id string) string {
 	return uuid.NewSHA1(immichAlbumSpace, []byte(id)).String()
@@ -295,13 +333,13 @@ func (l *immichLibrary) items(ctx context.Context, q immich.Query) (*vault.Vault
 		return nil, nil, err
 	}
 	if q.Album == "" {
-		return v, galleryItems(v, immichScope, home, lib.Settings.Folders), nil
+		return v, immichItems(v, home, lib.Settings.Folders), nil
 	}
 	album := findAlbum(lib, q.Album)
 	if album == nil {
 		return nil, nil, immich.ErrNotFound
 	}
-	return v, album.Resolve(resolver(v, immichScope, home)), nil
+	return v, album.Resolve(immichResolver(v, home)), nil
 }
 
 // findAlbum finds an album by the UUID Immich knows it by.
@@ -346,7 +384,9 @@ func (l *immichLibrary) Month(ctx context.Context, key string, q immich.Query) (
 	return out, nil
 }
 
-// media finds the entry of a picture or a video by ID.
+// media finds the entry of a picture or a video by ID. Everything a client
+// does to a file it names goes through here — reading it, drawing it, erasing
+// it, putting it in an album — so a file Immich is not shown is not found.
 func (l *immichLibrary) media(id string) (*vault.Vault, *vault.Entry, immich.Asset, error) {
 	v, err := l.s.Vault()
 	if err != nil {
@@ -356,7 +396,7 @@ func (l *immichLibrary) media(id string) (*vault.Vault, *vault.Entry, immich.Ass
 		return nil, nil, immich.Asset{}, immich.ErrLocked
 	}
 	e, err := v.Entry(id)
-	if err != nil {
+	if err != nil || !immichShows(v, id) {
 		return nil, nil, immich.Asset{}, immich.ErrNotFound
 	}
 	a, ok := l.asset(e)
@@ -538,10 +578,6 @@ func (l *immichLibrary) Picture(ctx context.Context, id string, size immich.Size
 	if err != nil {
 		return nil, err
 	}
-	// A picture of a file is as shut as the file.
-	if err := v.CheckReadable(id); err != nil {
-		return nil, immich.ErrNoPicture
-	}
 	if size == immich.Preview {
 		if data, err := l.preview(ctx, v, e); err == nil {
 			return data, nil
@@ -702,7 +738,8 @@ func digests(body io.ReadSeeker) (sum256, sum1 string, err error) {
 
 // sameBytes finds a picture already on the timeline that is, byte for byte,
 // a file of this size and SHA-256, and answers with its ID, or "". The vault
-// keeps a SHA-256 of every file, so no stored file is read.
+// keeps a SHA-256 of every file, so no stored file is read. A restricted file
+// counts: see immichShows.
 func sameBytes(v *vault.Vault, home string, folders []string, size int64, sum256 string) string {
 	for _, it := range galleryItems(v, immichScope, home, folders) {
 		if it.Size != size {
@@ -715,7 +752,8 @@ func sameBytes(v *vault.Vault, home string, folders []string, size int64, sum256
 	return ""
 }
 
-// Known finds the assets that have the SHA-1s asked about.
+// Known finds the assets that have the SHA-1s asked about, restricted ones
+// among them: see immichShows.
 func (l *immichLibrary) Known(ctx context.Context, sha1s []string) (map[string]string, error) {
 	v, lib, home, err := l.library(ctx)
 	if err != nil {
@@ -745,7 +783,7 @@ func (l *immichLibrary) Snapshot(ctx context.Context) (immich.Snapshot, error) {
 	if err != nil {
 		return immich.Snapshot{}, err
 	}
-	items := galleryItems(v, immichScope, home, lib.Settings.Folders)
+	items := immichItems(v, home, lib.Settings.Folders)
 	snap := immich.Snapshot{Assets: make([]immich.Asset, 0, len(items)), Albums: []immich.AlbumItems{}}
 	for _, it := range items {
 		e, err := v.Entry(it.ID)
@@ -763,7 +801,7 @@ func (l *immichLibrary) Snapshot(ctx context.Context) (immich.Snapshot, error) {
 		}
 		return a.ID < b.ID
 	})
-	find := resolver(v, immichScope, home)
+	find := immichResolver(v, home)
 	for _, a := range lib.Albums {
 		resolved := a.Resolve(find)
 		held := immich.AlbumItems{Album: albumOf(a, resolved), Items: make([]string, 0, len(resolved))}
@@ -870,10 +908,12 @@ func (l *immichLibrary) Albums(ctx context.Context, asset string) ([]immich.Albu
 		return nil, err
 	}
 	only := map[string]bool{}
-	for _, id := range lib.AlbumsOf(asset) {
-		only[id] = true
+	if asset != "" && immichShows(v, asset) {
+		for _, id := range lib.AlbumsOf(asset) {
+			only[id] = true
+		}
 	}
-	find := resolver(v, immichScope, home)
+	find := immichResolver(v, home)
 	out := []immich.Album{}
 	for _, a := range lib.Albums {
 		if asset != "" && !only[a.ID] {
@@ -894,7 +934,7 @@ func (l *immichLibrary) Album(ctx context.Context, id string) (immich.Album, err
 	if a == nil {
 		return immich.Album{}, immich.ErrNotFound
 	}
-	return albumOf(a, a.Resolve(resolver(v, immichScope, home))), nil
+	return albumOf(a, a.Resolve(immichResolver(v, home))), nil
 }
 
 // immichUntitled is the name given to an album made with none. Immich's page
@@ -934,7 +974,7 @@ func (l *immichLibrary) editAlbum(ctx context.Context, id string, change func(v 
 	if err != nil {
 		return immich.Album{}, immichError(err)
 	}
-	return albumOf(a, a.Resolve(resolver(v, immichScope, home))), nil
+	return albumOf(a, a.Resolve(immichResolver(v, home))), nil
 }
 
 func (l *immichLibrary) CreateAlbum(ctx context.Context, name string, assets []string) (immich.Album, error) {
@@ -943,6 +983,11 @@ func (l *immichLibrary) CreateAlbum(ctx context.Context, name string, assets []s
 		id, err := newAlbumID()
 		if err != nil {
 			return err
+		}
+		for _, asset := range assets {
+			if _, err := v.Entry(asset); err == nil && !immichShows(v, asset) {
+				return fmt.Errorf("no such file: %s", asset)
+			}
 		}
 		refs, err := refsFor(v, assets)
 		if err != nil {
@@ -966,7 +1011,7 @@ func (l *immichLibrary) CreateAlbum(ctx context.Context, name string, assets []s
 	if err != nil {
 		return immich.Album{}, immichError(err)
 	}
-	return albumOf(a, a.Resolve(resolver(v, immichScope, home))), nil
+	return albumOf(a, a.Resolve(immichResolver(v, home))), nil
 }
 
 func (l *immichLibrary) UpdateAlbum(ctx context.Context, id string, change immich.AlbumChange) (immich.Album, error) {
@@ -1044,7 +1089,7 @@ func (l *immichLibrary) RemoveFromAlbum(ctx context.Context, id string, assets [
 		}
 		in := held(a)
 		for _, asset := range assets {
-			if in[asset] {
+			if in[asset] && immichShows(v, asset) {
 				removed = append(removed, asset)
 			}
 		}

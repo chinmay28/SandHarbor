@@ -162,6 +162,9 @@ contents and its thumbnail stay out of reach until restricted files are opened
 with a second password. Use it for files that may sit in a folder you browse in
 front of other people, without moving them somewhere separate.
 
+The one place they are not listed is [Immich](immich.md): a restricted file is
+never shown or served there, opened or not.
+
 ```bash
 sand restricted passwd                  # set the password for restricted files
 sand restricted mark /Diaries           # a folder: everything in it, now and later

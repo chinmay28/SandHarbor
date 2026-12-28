@@ -92,6 +92,14 @@ thumbnail yet is a square until first drawn. True pixel sizes are reported
 only when the server has had the whole file in hand (on upload, or when
 drawing), and are `null` otherwise — never the thumbnail's size.
 
+Restricted files (`vault/restrict.go`) are left out of all of it, open or
+not: `immichShows` is asked for every item of the timeline and every album
+reference, and by `media`, which every read or write by ID goes through, so
+one is a 404 rather than a 403. Opening restricted files is something done at
+SAND Vault's page for whoever is sitting there; a phone that synced them in
+that window would keep them. `Known` and `Store`'s duplicate check alone still
+count them, since saying "not held" would file an unrestricted copy.
+
 Timelines the vault cannot have (favourites, bin, archive, locked, a person, a
 tag, a map box, another user) are answered empty without touching the vault.
 

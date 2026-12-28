@@ -183,6 +183,14 @@ the answer is honest rather than pretend:
 - **Camera details** in the info panel — only the file's name, size, date and,
   once the server has had the whole file, its pixel size.
 - **Sub vaults** — the Immich port shows the main vault only.
+- **Restricted files** — never, whether or not they are open in SAND Vault.
+  A file or folder marked restricted is not on the timeline, in an album's
+  count, in search or in the phone's sync, and cannot be opened, drawn, added
+  to an album or deleted from Immich; mark one that a phone has already synced
+  and it goes from the phone's timeline at its next sync. Uploads filed into a
+  restricted folder are stored and then not shown. The one thing Immich is
+  told is that the bytes are held, when a phone offers the very same file —
+  so that it is not stored a second time, unrestricted.
 
 Thumbnails for files that never had one (stored by `sand put`, say) are drawn
 the first time they are looked at, so the first visit to an old month lays out
