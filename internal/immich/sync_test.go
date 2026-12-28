@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"sort"
@@ -17,9 +18,11 @@ import (
 // it: lines are taken a run of one kind at a time, each run is applied and
 // then its last line acknowledged.
 type phone struct {
-	t      *testing.T
-	r      *rig
-	users  map[string]bool
+	t     *testing.T
+	r     *rig
+	users map[string]bool
+	// names is every name a user has been sent under.
+	names  map[string]bool
 	assets map[string]syncAssetDTO
 	exifs  map[string]syncExifDTO
 	albums map[string]syncAlbumDTO
@@ -113,9 +116,13 @@ func (p *phone) apply(line syncLine) {
 	var ref struct{ AssetID, AlbumID, UserID, Role, Key string }
 	switch line.Type {
 	case syncAuthUserV2, syncUserV1:
-		var u struct{ ID string }
+		var u struct{ ID, Name string }
 		json.Unmarshal(line.Data, &u)
 		p.users[u.ID] = true
+		if p.names == nil {
+			p.names = map[string]bool{}
+		}
+		p.names[u.Name] = true
 	case syncAssetV2:
 		var a syncAssetDTO
 		read(&a)
@@ -518,5 +525,49 @@ func TestAPhoneIsNeverSentOneChecksumTwice(t *testing.T) {
 	p.agrees()
 	if p.assets[early.ID].Checksum != own || p.assets[second].Checksum == own {
 		t.Errorf("after an earlier file arrived: %s and %s", p.assets[early.ID].Checksum, p.assets[second].Checksum)
+	}
+}
+
+// Immich's app has one place a server can say which server it is: the name
+// of the account. The version it shows as the server's is Immich's.
+func TestTheAccountIsNamedForTheServerAnswering(t *testing.T) {
+	r := newRig(t)
+	const name = "SAND Vault v2026.12.1"
+
+	var me struct{ Name string }
+	read := func(path string, out any) {
+		t.Helper()
+		if err := json.Unmarshal(r.do(http.MethodGet, path, nil).Body.Bytes(), out); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+	}
+	read("/api/users/me", &me)
+	if me.Name != name {
+		t.Errorf("users/me is named %q", me.Name)
+	}
+	var version struct{ Major, Minor, Patch int }
+	read("/api/server/version", &version)
+	if got := fmt.Sprintf("%d.%d.%d", version.Major, version.Minor, version.Patch); got != APIVersion {
+		t.Errorf("the server's version is %s, want Immich's %s", got, APIVersion)
+	}
+
+	// A phone is sent the name, and sent it again when the server is a
+	// newer one.
+	p := newPhone(t, r)
+	p.sync()
+	if !p.names[name] {
+		t.Errorf("the phone was told of %v", p.names)
+	}
+	r.api.OwnerName = "SAND Vault v2026.12.2"
+	p.sync()
+	if !p.names["SAND Vault v2026.12.2"] || p.lines[syncUserV1] != 1 {
+		t.Errorf("after an upgrade the phone was told of %v in %v", p.names, p.lines)
+	}
+
+	// With no name given, it is the plain one.
+	r.api.OwnerName = ""
+	read("/api/users/me", &me)
+	if me.Name != ownerName {
+		t.Errorf("with no name given, users/me is named %q", me.Name)
 	}
 }

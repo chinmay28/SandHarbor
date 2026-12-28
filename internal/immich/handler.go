@@ -26,6 +26,13 @@ type Options struct {
 	// show where the software came from, and this is not Immich's server.
 	Build string
 
+	// OwnerName is the name the one account goes by. Immich's phone app
+	// shows nothing of Build, and what it shows as the server's version has
+	// to be the version of Immich's API that is spoken — the app chooses how
+	// to talk by it — so the name is where a server says which it is. Empty
+	// means "SAND Vault".
+	OwnerName string
+
 	// Images and Videos are the file extensions the library takes, each with
 	// its dot. A client offers only these to upload.
 	Images, Videos []string

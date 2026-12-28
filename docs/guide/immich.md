@@ -85,6 +85,11 @@ that are not answered here — the server log names each such request once
 Open `http://<server>:8125`. Type **any email address** and the **vault
 password**. There is one user, the vault's owner; the email is not checked.
 
+The account is named for the server, **SAND Vault v2026.12.…**, which is where
+to read SAND Vault's version in Immich's phone app. The *Server Version* the
+app shows is the version of Immich's API being spoken, not SAND Vault's: the
+app chooses how to talk by it.
+
 Signing in unlocks the vault if it was locked, and the session is the vault's
 own: it ends when the vault locks, from either page or by `--idle-timeout`.
 
