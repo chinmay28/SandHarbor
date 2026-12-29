@@ -4,6 +4,7 @@ import { api } from '../api'
 import { Banner, Button, Modal, Spinner } from './ui'
 import { SPACE_QUOTA, spaceLabel, spaceOf, spaceTitle, tightClouds } from '../space'
 import { archivePicks, describeExtract, describePicks, totalBytes } from '../upload'
+import { isAvailable, pickAll, pickAvailable, samePick } from '../cloudPick'
 
 /* Choosing where a file's shards go, and how it is cut.
 
@@ -308,6 +309,39 @@ export function CloudChoice({ providers, selected, onChange, cap: capProp }) {
           {cap} clouds is as wide as a file goes. Unpick one to swap it for another.
         </p>
       )}
+    </div>
+  )
+}
+
+/* Every cloud at once, or every cloud that is answering.
+
+   Spreading a file as wide as it will go is one decision, and with a dozen
+   accounts connected it should not be a dozen clicks. The second button is the
+   same gesture with the unreachable accounts left out — the selection a move
+   can actually be carried out against today. Each says how many clouds it
+   comes to, and goes quiet once the selection already is that. */
+export function BulkPick({ providers, selected, onChange, cap: capProp, disabled = false }) {
+  const cap = Math.min(capProp ?? providers.length, MAX_CLOUDS)
+  const all = pickAll(providers, selected, cap)
+  const available = pickAvailable(providers, selected, cap)
+  const reachable = providers.filter(isAvailable).length
+
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
+      <Button
+        type="button"
+        size="sm"
+        onClick={() => onChange(all)}
+        disabled={disabled || samePick(all, selected)}
+        title="Pick every connected cloud"
+      >Select all clouds ({all.length})</Button>
+      <Button
+        type="button"
+        size="sm"
+        onClick={() => onChange(available)}
+        disabled={disabled || reachable === 0 || samePick(available, selected)}
+        title="Pick every cloud that is reachable right now, and none that is not"
+      >Select all available clouds ({available.length})</Button>
     </div>
   )
 }
@@ -1042,6 +1076,14 @@ export function RelocateClouds({
           </>
         )}
       </p>
+
+      <BulkPick
+        providers={providers}
+        selected={selected}
+        onChange={setSelected}
+        cap={providers.length}
+        disabled={moving}
+      />
 
       <CloudChoice
         providers={providers}
