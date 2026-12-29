@@ -595,3 +595,118 @@ func TestImmichWebFolderMustHoldTheWebClient(t *testing.T) {
 		t.Errorf("a folder with no index.html in it: %v", err)
 	}
 }
+
+// restrict marks a file or a folder restricted, setting a password for
+// restricted files first if there is none.
+func (i *immichClient) restrict(path string) {
+	i.t.Helper()
+	c := i.c
+	if _, status := c.json(http.MethodGet, "/api/restricted", nil); status["configured"] != true {
+		if w, body := c.json(http.MethodPost, "/api/restricted/password", map[string]any{"password": apiRestrictedPassword}); w.Code != http.StatusOK {
+			i.t.Fatalf("set password: %d %v", w.Code, body)
+		}
+	}
+	if w, body := c.json(http.MethodPost, "/api/restricted/mark", map[string]any{"path": path, "restricted": true}); w.Code != http.StatusOK {
+		i.t.Fatalf("mark %s: %d %v", path, w.Code, body)
+	}
+}
+
+// A restricted file does not exist as far as an Immich client can tell, and
+// opening restricted files in SAND Vault does not change that.
+func TestImmichIsNeverShownRestrictedFiles(t *testing.T) {
+	inUTC(t)
+	i := newImmichClient(t)
+	c := i.c
+	day := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+	lakeBytes, noteBytes := picture(t, 30, 20, 1), picture(t, 30, 20, 2)
+	lake, _, _ := i.upload("lake.jpg", lakeBytes, day)
+	note, _, _ := i.upload("note.jpg", noteBytes, day)
+	// A second folder on the timeline, restricted as a folder.
+	c.mkdir("/Photos/private")
+	inFolder, _ := c.uploadInto("", "safe.jpg", "/Photos/private", picture(t, 30, 20, 3))["id"].(string)
+	if lake == "" || note == "" || inFolder == "" {
+		t.Fatalf("uploads: %q %q %q", lake, note, inFolder)
+	}
+
+	var album immichAlbum
+	if w := i.post(http.MethodPost, "/api/albums", `{"albumName":"Trip","assetIds":["`+lake+`","`+note+`"]}`, &album); w.Code != http.StatusCreated || album.AssetCount != 2 {
+		t.Fatalf("an album: %d %+v", w.Code, album)
+	}
+
+	i.restrict("/Photos/2026/December/note.jpg")
+	i.restrict("/Photos/private")
+
+	check := func(when string) {
+		t.Helper()
+		if synced := i.synced(); len(synced) != 1 || synced[lake] == nil {
+			t.Errorf("%s: the sync feed holds %d assets, want only the unrestricted one", when, len(synced))
+		}
+		var buckets immichBuckets
+		i.get("/api/timeline/buckets", &buckets)
+		total := 0
+		for _, b := range buckets {
+			total += b.Count
+		}
+		if total != 1 {
+			t.Errorf("%s: the timeline counts %d, want 1", when, total)
+		}
+		var got immichAlbum
+		i.get("/api/albums/"+album.ID, &got)
+		if got.AssetCount != 1 {
+			t.Errorf("%s: the album counts %d, want 1", when, got.AssetCount)
+		}
+		var of []immichAlbum
+		i.get("/api/albums?assetId="+note, &of)
+		if len(of) != 0 {
+			t.Errorf("%s: a restricted file is said to be in %d albums", when, len(of))
+		}
+		for _, id := range []string{note, inFolder} {
+			for _, path := range []string{"/api/assets/" + id, "/api/assets/" + id + "/original", "/api/assets/" + id + "/thumbnail", "/api/assets/" + id + "/thumbnail?size=preview"} {
+				if w := i.send(http.MethodGet, path, nil, ""); w.Code != http.StatusNotFound && w.Code != http.StatusBadRequest {
+					t.Errorf("%s: GET %s: %d, want it not found", when, path, w.Code)
+				}
+			}
+		}
+		if w := i.send(http.MethodGet, "/api/assets/"+lake+"/original", nil, ""); w.Code != http.StatusOK {
+			t.Errorf("%s: the unrestricted file: %d", when, w.Code)
+		}
+	}
+	check("closed")
+	if w, body := c.json(http.MethodPost, "/api/restricted/open", map[string]any{"password": apiRestrictedPassword, "minutes": 5}); w.Code != http.StatusOK {
+		t.Fatalf("open: %d %v", w.Code, body)
+	}
+	check("open")
+
+	// Nor can one be changed by naming it: not put in an album, taken out of
+	// one, or erased.
+	var added []struct {
+		ID      string
+		Success bool
+	}
+	i.post(http.MethodPut, "/api/albums/"+album.ID+"/assets", `{"ids":["`+inFolder+`"]}`, &added)
+	if len(added) != 1 || added[0].Success {
+		t.Errorf("adding a restricted file to an album: %+v", added)
+	}
+	i.post(http.MethodDelete, "/api/albums/"+album.ID+"/assets", `{"ids":["`+note+`"]}`, nil)
+	i.post(http.MethodDelete, "/api/assets", `{"ids":["`+note+`","`+inFolder+`"],"force":true}`, nil)
+	if names := c.listNames(t, "", "/Photos/2026/December"); len(names) != 2 {
+		t.Errorf("after a delete of a restricted file by ID, /Photos/2026/December holds %v", names)
+	}
+	if names := c.listNames(t, "", "/Photos/private"); len(names) != 1 {
+		t.Errorf("after a delete of a restricted file by ID, /Photos/private holds %v", names)
+	}
+	var g galleryBody
+	c.galleryGet("/api/gallery", &g)
+	if len(g.Albums) != 1 || g.Albums[0].Count != 2 {
+		t.Errorf("SAND Gallery's album after Immich tried to take a restricted file out: %+v", g.Albums)
+	}
+
+	// A phone holding the same bytes is told they are stored, rather than
+	// given a second, unrestricted copy of them.
+	if held := i.held(noteBytes); held != note {
+		t.Errorf("the upload check for a restricted file's bytes: %q, want %q", held, note)
+	}
+	if id, status, _ := i.upload("again.jpg", noteBytes, day); id != note || status != "duplicate" {
+		t.Errorf("sending a restricted file's bytes again: %q %q", id, status)
+	}
+}
