@@ -10,6 +10,63 @@ Each section below is the body of the corresponding GitHub release. A heading
 must name the tag exactly — a tag whose commit builds a different version is a
 tag that shouldn't be published.
 
+## v2026.12.303
+
+**Downloads:** `sand-v2026.12.303-linux-arm64` (the server),
+**`sand-vault.apk`** (SAND Vault for Android — on the phone, open
+`https://github.com/chinmay28/SandHarbor/releases/latest/download/sand-vault.apk`;
+it installs over the previous version) and **`sand-tv.apk`** (the SAND TV app
+for Fire TV). All are in `SHA256SUMS`.
+
+### Storage policies
+
+A storage policy is a named set of rules for a folder, made in **Vault
+settings › Storage policies** and put on a folder from its **⋯** menu. It can
+name:
+
+- the **default clouds** and code for files stored in the folder;
+- whether the folder is **replicated**, and **replication clouds** of its own
+  in place of the vault's;
+- a **quota** for the folder and everything under it.
+
+A folder follows the nearest policy at or above it. Quotas nest: every quota
+above a folder holds, the tightest deciding, and one inside another may not be
+larger than it. An upload, copy or move that would pass a quota is refused and
+leaves nothing behind.
+
+Every way in follows the policy — the browser, `sand put`, imports, the
+mounted drive (WebDAV, which answers `507 Insufficient Storage` at the quota)
+and Immich's apps, which are shown the quota as the account's storage limit.
+See [Storing files](docs/guide/storing-files.md#storage-policies).
+
+### Immich's apps as a front end
+
+`sand serve --immich-port 2283` has the vault answer as an
+[Immich](https://github.com/immich-app/immich) server, so Immich's web page
+and phone app can browse it and back a phone up to it. Nothing is copied: the
+timeline is the vault's photos folder, the albums are SAND Gallery's, and an
+upload is filed where SAND Gallery files it. Sign in with any email address
+and the vault password. See [the guide](docs/guide/immich.md) for what works
+and what a vault does not keep (favourites, a bin, sharing).
+
+- An album changed in one app shows in the other without a restart.
+- Restricted files and folders are never shown to Immich, open or not.
+- A vault holding the same picture twice no longer stops a phone's sync.
+
+### Photos
+
+- Uploads are filed under the month's name (`2026/December`), the same as
+  **File into folders by date**. Numbered folders stay as they are.
+- **Vault settings › Photos folder** shows and sets the folder uploads from
+  SAND Gallery and Immich go under.
+
+### Also
+
+- A delete no longer waits on a slow cloud: each account gets five seconds,
+  the file leaves the listing, and the erase carries on behind it.
+- Folders sort by size and by date, and the list shows both for a folder.
+- **Move to other clouds** can tick every cloud, or every one reachable now.
+
 ## v2026.12.294
 
 **Downloads:** `sand-v2026.12.294-linux-arm64` (the server),
