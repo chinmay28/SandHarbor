@@ -3,6 +3,7 @@ package immich
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -76,11 +77,24 @@ func (a *api) handleAbout(w http.ResponseWriter, r *http.Request) {
 
 // handleStorage answers how full the disk is. A vault's storage is a set of
 // cloud accounts with no single size, so what is given is what the library
-// holds, as all of a disk exactly that large.
+// holds, as all of a disk exactly that large. Where uploads are held to a
+// quota, the quota is the disk: its limit, what is taken of it, and the room
+// left.
 func (a *api) handleStorage(w http.ResponseWriter, r *http.Request) {
 	stats, err := a.Library.Stats(r.Context())
 	if err != nil {
 		libraryError(w, err)
+		return
+	}
+	if q := stats.Quota; q != nil && q.Limit > 0 {
+		free := max(q.Limit-q.Used, 0)
+		percent := math.Round(float64(q.Used)/float64(q.Limit)*10000) / 100
+		writeJSON(w, http.StatusOK, map[string]any{
+			"diskSize": humanBytes(q.Limit), "diskSizeRaw": q.Limit,
+			"diskUse": humanBytes(q.Used), "diskUseRaw": q.Used,
+			"diskAvailable": humanBytes(free), "diskAvailableRaw": free,
+			"diskUsagePercentage": min(percent, 100),
+		})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -111,7 +125,7 @@ func (a *api) handleMe(w http.ResponseWriter, r *http.Request) {
 		libraryError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.me(stats.Bytes))
+	writeJSON(w, http.StatusOK, a.me(stats.Bytes, stats.Quota))
 }
 
 // handlePreferences answers with Immich's defaults, less what there is
@@ -169,7 +183,7 @@ func (a *api) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	setLoginCookies(w, token, a.secure(r))
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"accessToken": token, "userId": OwnerID, "userEmail": ownerEmail, "name": a.me(0).Name,
+		"accessToken": token, "userId": OwnerID, "userEmail": ownerEmail, "name": a.me(0, nil).Name,
 		"isAdmin": false, "isOnboarded": true, "shouldChangePassword": false, "profileImagePath": "",
 	})
 }

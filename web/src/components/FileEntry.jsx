@@ -17,6 +17,7 @@ import { onPreviousKey } from '../keys'
 import { RelocateClouds, fileScheme, schemeName, storedParts } from './CloudSelect'
 import { RebuildRepo } from './RebuildRepo'
 import { ReplicaBadges, ReplicaDots, ReplicateFolderDialog } from './Replication'
+import { FolderPolicyDialog } from './StoragePolicies'
 import { KeepHereDialog } from './KeepHere'
 import MoveToFolder from './MoveToFolder'
 import FolderArtPicker from './FolderArt'
@@ -1042,7 +1043,7 @@ function folderNote(held) {
    into, moved onto other clouds wholesale, or deleted with what is inside it. */
 function useFolderActions({
   name, path, art, providers, vault = '', subVaults = [], replicated = false, replicate = null,
-  restricted = false, restrictedByFolder = false,
+  policy = '', restricted = false, restrictedByFolder = false,
   onNavigate, onRefresh, onError,
 }) {
   /* Opening a restricted folder only lists it, which needs nothing; what
@@ -1053,6 +1054,7 @@ function useFolderActions({
   const [menu, setMenu] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [replicating, setReplicating] = useState(false)
+  const [policing, setPolicing] = useState(false)
   const [relocating, setRelocating] = useState(false)
   const [moving, setMoving] = useState(false)
   const [renaming, setRenaming] = useState(false)
@@ -1160,6 +1162,17 @@ function useFolderActions({
                 : 'A second copy on the replication clouds, in a folder of their own',
               onSelect: () => setReplicating(true),
             },
+            /* The policy the folder wears: default clouds, replication and
+               a quota, made in settings and given here. Main vault only. */
+            !vault && {
+              key: 'policy',
+              glyph: '▤',
+              label: 'Storage policy',
+              hint: policy
+                ? `“${policy}” — its clouds, replication and quota hold for everything inside`
+                : 'Default clouds, replication and a quota for everything inside',
+              onSelect: () => setPolicing(true),
+            },
             /* Everything under it on this machine's disk, sealed, until a
                date — what is added later too. See KeepHere. */
             !vault && {
@@ -1247,6 +1260,14 @@ function useFolderActions({
              right or by a folder above it — as Move to other clouds is. */
           replicas={replicated || !!replicate?.enabled}
           onClose={() => setKeeping(false)}
+        />
+      )}
+
+      {policing && (
+        <FolderPolicyDialog
+          path={path}
+          onClose={() => setPolicing(false)}
+          onChanged={onRefresh}
         />
       )}
 
@@ -1399,10 +1420,10 @@ export function FolderRow({
   name, path, location, art, held, mobile, providers, columns, selecting, selected,
   onSelect, onNavigate, onRefresh, onError,
   vault = '', subVaults = [], previousKey = 0, replicated = false, replicate = null,
-  restricted = false, restrictedByFolder = false,
+  policy = '', restricted = false, restrictedByFolder = false,
 }) {
   const a = useFolderActions({
-    name, path, art, providers, vault, subVaults, replicated, replicate,
+    name, path, art, providers, vault, subVaults, replicated, replicate, policy,
     restricted, restrictedByFolder, onNavigate, onRefresh, onError,
   })
 
@@ -1680,10 +1701,10 @@ export function FolderTile({
   name, path, location, art, mobile, providers, aspect = TILE_SQUARE, selecting, selected,
   onSelect, onNavigate, onRefresh, onError,
   vault = '', subVaults = [], replicated = false, replicate = null,
-  restricted = false, restrictedByFolder = false,
+  policy = '', restricted = false, restrictedByFolder = false,
 }) {
   const a = useFolderActions({
-    name, path, art, providers, vault, subVaults, replicated, replicate,
+    name, path, art, providers, vault, subVaults, replicated, replicate, policy,
     restricted, restrictedByFolder, onNavigate, onRefresh, onError,
   })
 

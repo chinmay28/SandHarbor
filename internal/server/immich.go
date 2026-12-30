@@ -220,6 +220,8 @@ func immichError(err error) error {
 		return nil
 	case errors.Is(err, vault.ErrLocked):
 		return immich.ErrLocked
+	case errors.Is(err, vault.ErrQuotaExceeded):
+		return fmt.Errorf("%w: %v", immich.ErrQuota, err)
 	case errors.Is(err, gallery.ErrNoAlbum):
 		return immich.ErrNotFound
 	case errors.Is(err, gallery.ErrAlbumExists):
@@ -458,6 +460,9 @@ func (l *immichLibrary) Stats(ctx context.Context) (immich.Stats, error) {
 		return immich.Stats{}, err
 	}
 	var stats immich.Stats
+	if v, lib, _, err := l.library(ctx); err == nil {
+		stats.Quota = uploadQuota(v, lib)
+	}
 	for _, it := range items {
 		if it.Video {
 			stats.Videos++
@@ -467,6 +472,24 @@ func (l *immichLibrary) Stats(ctx context.Context) (immich.Stats, error) {
 		stats.Bytes += it.Size
 	}
 	return stats, nil
+}
+
+// uploadQuota is the quota an Immich upload counts against: the tightest of
+// the storage policy quotas standing over the folder uploads are filed
+// under. Nil where none does. The vault refuses an upload past it whatever
+// is said here; this is so a client can show the limit before it is met.
+func uploadQuota(v *vault.Vault, lib *gallery.Library) *immich.Quota {
+	standing, err := v.FolderStoragePolicy(lib.Settings.UploadRoot)
+	if err != nil || standing == nil || len(standing.Quotas) == 0 {
+		return nil
+	}
+	tightest := standing.Quotas[0]
+	for _, q := range standing.Quotas[1:] {
+		if q.Limit-q.Used < tightest.Limit-tightest.Used {
+			tightest = q
+		}
+	}
+	return &immich.Quota{Limit: tightest.Limit, Used: tightest.Used}
 }
 
 // original reads a whole file into memory, for drawing a picture from. It
@@ -784,7 +807,7 @@ func (l *immichLibrary) Snapshot(ctx context.Context) (immich.Snapshot, error) {
 		return immich.Snapshot{}, err
 	}
 	items := immichItems(v, home, lib.Settings.Folders)
-	snap := immich.Snapshot{Assets: make([]immich.Asset, 0, len(items)), Albums: []immich.AlbumItems{}}
+	snap := immich.Snapshot{Assets: make([]immich.Asset, 0, len(items)), Albums: []immich.AlbumItems{}, Quota: uploadQuota(v, lib)}
 	for _, it := range items {
 		e, err := v.Entry(it.ID)
 		if err != nil {

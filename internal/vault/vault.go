@@ -1914,6 +1914,7 @@ func (v *Vault) RemoveProvider(id string, force bool) error {
 
 	// And the replication policy, for the same reason.
 	v.pruneReplicationLocked(surviving)
+	v.pruneStoragePoliciesLocked(surviving)
 
 	// Before the records naming it go: a sample of what it held, so that if
 	// this storage is connected again and its parts are put back, the vault
@@ -2389,6 +2390,14 @@ type Listing struct {
 	Replicate         FolderReplicate `json:"replicate"`
 	ReplicatedFolders map[string]bool `json:"replicated_folders,omitempty"`
 
+	// StoragePolicy is the storage policy this folder follows — its own or
+	// one from a folder above — with the default clouds an upload here will
+	// use and every quota that holds for it; nil when no policy reaches it.
+	// PolicyFolders names, for the subfolders that have been given a policy
+	// of their own, which one. Main vault only. See storagepolicy.go.
+	StoragePolicy *FolderPolicy     `json:"storage_policy,omitempty"`
+	PolicyFolders map[string]string `json:"policy_folders,omitempty"`
+
 	// Unreachable names the files in this listing that this machine cannot
 	// read on its own — too few of their parts are on clouds it reaches, a
 	// disk on another machine holding the rest — and for each, which other
@@ -2552,6 +2561,27 @@ func (v *Vault) ListPage(scope Scope, dir string, opts ListOptions) (*Listing, e
 				return nil
 			}
 			return replicatedFoldersUnder(m, paths)
+		}(),
+		StoragePolicy: func() *FolderPolicy {
+			if scope != MainScope {
+				return nil
+			}
+			return v.folderPolicyLocked(m, dir)
+		}(),
+		PolicyFolders: func() map[string]string {
+			if scope != MainScope {
+				return nil
+			}
+			var out map[string]string
+			for _, p := range paths {
+				if policy := m.assignedPolicy(p); policy != nil {
+					if out == nil {
+						out = map[string]string{}
+					}
+					out[p] = policy.Name
+				}
+			}
+			return out
 		}(),
 	}, nil
 }
@@ -2789,7 +2819,28 @@ func (v *Vault) MoveFolder(ctx context.Context, scope Scope, oldDir, newDir stri
 		return fmt.Errorf("no such folder: %s", parent)
 	}
 
+	// The whole tree arrives in the new parent at once, and counts against
+	// every quota there that it was not under already. A quota on the folder
+	// itself, or inside it, travels with it and is no fuller for the move.
+	if scope.Main() {
+		if ledger := m.quotaLedger(); ledger != nil {
+			if err := ledger.admit(parentOf(oldDir), parentOf(newDir), m.bytesUnder(oldDir)); err != nil {
+				v.mu.Unlock()
+				return err
+			}
+		}
+	}
+
 	undo := m.moveFolder(oldDir, newDir)
+	// And where it has arrived, a quota it carries must still fit inside the
+	// ones that now enclose it.
+	if scope.Main() {
+		if err := m.checkQuotaNesting(); err != nil {
+			undo()
+			v.mu.Unlock()
+			return err
+		}
+	}
 	err = v.persistLocked()
 	if err != nil {
 		undo()
@@ -2876,6 +2927,14 @@ func (v *Vault) Move(ctx context.Context, id, newDir, newName string) (*Entry, e
 	if existing := m.ByPath(JoinPath(dir, name)); existing != nil {
 		v.mu.Unlock()
 		return nil, fmt.Errorf("%s already exists", JoinPath(dir, name))
+	}
+	// A move into a folder is bytes arriving in it, as far as its quota is
+	// concerned, unless they were under that quota already.
+	if scope.Main() && dir != e.Dir {
+		if err := m.quotaLedger().admit(e.Dir, dir, e.Size); err != nil {
+			v.mu.Unlock()
+			return nil, err
+		}
 	}
 
 	e.Dir = dir

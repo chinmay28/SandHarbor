@@ -89,8 +89,13 @@ func (s *stagedUpload) store(ctx context.Context, opts UploadOptions) (*Entry, [
 	v := s.v
 	defer s.discard()
 
+	// Asked before anything leaves for a cloud: a file its folder's quota
+	// has no room for is refused here, not scattered and then taken back.
+	if err := v.admitUpload(s.scope, s.dir, s.name, s.size, opts.Overwrite); err != nil {
+		return nil, nil, failedAt(UploadPlacing, err)
+	}
 	placed, err := v.scatterStream(ctx, s.scope, s.name, s.spool, s.size, s.hash,
-		spread{preferred: opts.Accounts, exact: true, scheme: opts.Scheme}, v.uploadChunkSize(),
+		spread{dir: s.dir, preferred: opts.Accounts, exact: true, scheme: opts.Scheme}, v.uploadChunkSize(),
 		opts.OnScattered)
 	defer v.releaseDataKey(placed.keyID)
 	if err != nil {
@@ -125,6 +130,10 @@ func (v *Vault) UploadStreamAt(ctx context.Context, scope Scope, dir, name strin
 		return nil, nil, failedAt(UploadPlacing, err)
 	}
 
+	if err := v.admitUpload(scope, dir, name, size, opts.Overwrite); err != nil {
+		return nil, nil, failedAt(UploadPlacing, err)
+	}
+
 	readerAt, ok := src.(io.ReaderAt)
 	if !ok {
 		// Nothing to gain over the spooling path, and correctness beats the
@@ -147,7 +156,7 @@ func (v *Vault) UploadStreamAt(ctx context.Context, scope Scope, dir, name strin
 	}
 
 	placed, err := v.scatterStream(ctx, scope, name, readerAt, size, hash,
-		spread{preferred: opts.Accounts, exact: true, scheme: opts.Scheme}, v.uploadChunkSize(),
+		spread{dir: dir, preferred: opts.Accounts, exact: true, scheme: opts.Scheme}, v.uploadChunkSize(),
 		opts.OnScattered)
 	defer v.releaseDataKey(placed.keyID)
 	if err != nil {
@@ -355,6 +364,16 @@ func (v *Vault) commitUpload(ctx context.Context, scope Scope, dir, name string,
 		v.mu.Unlock()
 		v.deleteEntryShards(context.WithoutCancel(ctx), entry)
 		return nil, warnings, failedAt(UploadRecording, err)
+	}
+
+	// The quota, asked where the answer counts: under the lock the row is
+	// added under, so two uploads cannot both take the last of the room.
+	if scope.Main() {
+		if err := admitUploadLocked(m, dir, name, size, opts.Overwrite); err != nil {
+			v.mu.Unlock()
+			v.deleteEntryShards(context.WithoutCancel(ctx), entry)
+			return nil, warnings, failedAt(UploadRecording, err)
+		}
 	}
 
 	var replaced *Entry

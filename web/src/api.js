@@ -1218,6 +1218,19 @@ export const api = {
      null puts it back to following its parent. Main vault only. */
   setReplicate: (path, enabled) =>
     request('/api/replicate', { method: 'POST', body: { path, enabled } }),
+  /* Storage policies: named default clouds, whether to replicate and where
+     to, and a quota — made in settings and given to folders. A policy's body
+     is {name, accounts, scheme, replicate, replica_accounts, replica_scheme,
+     quota_bytes}; an empty `policy` in assign takes a folder's own away.
+     Main vault only. */
+  storagePolicies: () => request('/api/storage-policies'),
+  saveStoragePolicy: (id, policy) => request(
+    id ? `/api/storage-policies/${encodeURIComponent(id)}` : '/api/storage-policies',
+    { method: id ? 'PUT' : 'POST', body: policy }),
+  deleteStoragePolicy: (id) =>
+    request(`/api/storage-policies/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  assignStoragePolicy: (path, policy) =>
+    request('/api/storage-policies/assign', { method: 'POST', body: { path, policy } }),
   /* Files and folders kept on the machine running SAND, as sealed parts, until
      a date: the pins, how far each has arrived, and the room the cache has.
      keepFor is a length such as '7d'; until a moment. from is the placement

@@ -274,7 +274,7 @@ func (fs *FileSystem) Rename(ctx context.Context, oldName, newName string) error
 			// no longer there.
 			fs.reserved.releaseUnder(oldClean)
 		}
-		return vaultError(err)
+		return vaultError(noteQuota(ctx, err))
 	}
 
 	dir, base := split(newClean)
@@ -295,7 +295,7 @@ func (fs *FileSystem) Rename(ctx context.Context, oldName, newName string) error
 		return os.ErrNotExist
 	}
 	if _, err = fs.Vault.Move(ctx, entry.ID, dir, base); err != nil {
-		return vaultError(err)
+		return vaultError(noteQuota(ctx, err))
 	}
 	// A real file now has the name, so nothing is merely holding it.
 	fs.reserved.release(newClean)

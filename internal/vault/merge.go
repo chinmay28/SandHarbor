@@ -458,6 +458,9 @@ func combine(local, remote *Manifest, report *MergeReport) *Manifest {
 	out.MovieFolders = unionKeep(local.MovieFolders, remote.MovieFolders, nil)
 	out.Automations = unionKeep(local.Automations, remote.Automations, nil)
 	out.ReplicatedFolders = unionKeep(local.ReplicatedFolders, remote.ReplicatedFolders, nil)
+	out.StoragePolicies = mergeStoragePolicies(local.StoragePolicies, remote.StoragePolicies)
+	out.FolderPolicies = unionKeep(local.FolderPolicies, remote.FolderPolicies, nil)
+	out.pruneFolderPolicies()
 	// A union, so a folder unmarked on one machine while the other diverged
 	// comes back marked: the merge errs towards restricted, never away.
 	out.RestrictedFolders = unionKeep(local.RestrictedFolders, remote.RestrictedFolders, nil)

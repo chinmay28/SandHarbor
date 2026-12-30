@@ -94,11 +94,13 @@ func (v *Vault) RemoveEmptyFolders(ctx context.Context, scope Scope, dirs []stri
 		art := maps.Clone(m.FolderArt)
 		replicated := maps.Clone(m.ReplicatedFolders)
 		restricted := maps.Clone(m.RestrictedFolders)
+		policies := maps.Clone(m.FolderPolicies)
 		restore = func() {
 			m.Folders, m.FolderTombstones = folders, tombstones
 			m.MovieFolders, m.Automations = movies, automations
 			m.FolderArt, m.ReplicatedFolders = art, replicated
 			m.RestrictedFolders = restricted
+			m.FolderPolicies = policies
 		}
 	}
 
@@ -127,6 +129,7 @@ func (v *Vault) RemoveEmptyFolders(ctx context.Context, scope Scope, dirs []stri
 		m.dropAutomations(dir)
 		m.dropFolderArt(dir)
 		m.dropReplicatedFolders(dir)
+		m.dropFolderPolicies(dir)
 		m.dropRestrictedFolders(dir)
 
 		recorded[dir] = false

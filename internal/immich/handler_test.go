@@ -706,3 +706,31 @@ func TestWireHelpers(t *testing.T) {
 		t.Errorf("wireChecksum of nonsense = %q", got)
 	}
 }
+
+// A library whose uploads are held to a quota tells a client the limit and
+// how much of it is taken, and refuses what does not fit in Immich's words.
+func TestAQuotaIsShownAndHeldTo(t *testing.T) {
+	r := newRig(t)
+	r.lib.add("lake.jpg", dec19, "lake")
+	r.lib.quota = 10
+
+	me := decode[map[string]any](t, r.do(http.MethodGet, "/api/users/me", nil), http.StatusOK)
+	if me["quotaSizeInBytes"] != float64(10) || me["quotaUsageInBytes"] != float64(4) {
+		t.Errorf("me: size %v, usage %v, want 10 and 4", me["quotaSizeInBytes"], me["quotaUsageInBytes"])
+	}
+	disk := decode[map[string]any](t, r.do(http.MethodGet, "/api/server/storage", nil), http.StatusOK)
+	if disk["diskSizeRaw"] != float64(10) || disk["diskUseRaw"] != float64(4) || disk["diskAvailableRaw"] != float64(6) || disk["diskUsagePercentage"] != float64(40) {
+		t.Errorf("storage: %v", disk)
+	}
+
+	if w := r.upload("hill.jpg", "a hill", nil); w.Code != http.StatusCreated {
+		t.Fatalf("an upload that fits: %d %s", w.Code, w.Body.String())
+	}
+	w := r.upload("sea.jpg", "the sea", nil)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Quota has been exceeded!") {
+		t.Fatalf("an upload past the quota: %d %s", w.Code, w.Body.String())
+	}
+	if n := len(r.lib.stored); n != 1 {
+		t.Errorf("%d uploads were stored, want only the one that fitted", n)
+	}
+}

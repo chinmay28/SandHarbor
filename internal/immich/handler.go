@@ -146,6 +146,9 @@ func libraryError(w http.ResponseWriter, err error) {
 		fail(w, http.StatusBadRequest, "Not found or no access")
 	case errors.Is(err, ErrNoPicture):
 		fail(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, ErrQuota):
+		// Immich's own words and status for it, which its clients show.
+		fail(w, http.StatusBadRequest, "Quota has been exceeded!")
 	case errors.Is(err, ErrExists), errors.Is(err, ErrInvalid):
 		fail(w, http.StatusBadRequest, err.Error())
 	default:

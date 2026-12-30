@@ -282,87 +282,19 @@ func (v *Vault) setReplication(s ReplicationSettings) error {
 		return nil
 	}
 
-	seen := map[string]bool{}
-	for _, a := range s.Accounts {
-		if seen[a.ID] {
-			return fmt.Errorf("%s is listed twice — every shard of a replica goes to a different account", a.ID)
-		}
-		seen[a.ID] = true
+	if err := distinctReplicaAccounts(s.Accounts); err != nil {
+		return err
 	}
-
-	scheme := s.Scheme
-	if scheme == (archive.Scheme{}) {
-		if len(s.Accounts) == 1 {
-			scheme = archive.WholeCopy
-		} else {
-			var err error
-			if scheme, err = SchemeFor(len(s.Accounts)); err != nil {
-				return err
-			}
-		}
-	}
-	switch {
-	case len(s.Accounts) == 1 && !scheme.IsWholeCopy():
-		return fmt.Errorf("one replication cloud holds the whole copy; %s needs %d clouds", scheme, scheme.Total)
-	case len(s.Accounts) > 1 && scheme.IsWholeCopy():
-		return fmt.Errorf("a whole copy goes to one cloud; choose a code for %d", len(s.Accounts))
-	case !scheme.IsWholeCopy():
-		if err := scheme.Check(); err != nil {
-			return err
-		}
-		if scheme.Total != len(s.Accounts) {
-			return fmt.Errorf("%s names %d clouds and %d were chosen", scheme, scheme.Total, len(s.Accounts))
-		}
+	scheme, err := replicaSchemeFor(len(s.Accounts), s.Scheme)
+	if err != nil {
+		return err
 	}
 	if s.BytesPerDay < 0 {
 		return fmt.Errorf("the daily budget cannot be negative")
 	}
-
-	// Every account checked, and every folder validated against its own
-	// parts folder, before anything is changed: a half-applied policy would
-	// be a policy naming an account that refused its folder.
-	ids := make([]string, 0, len(s.Accounts))
-	updated := make([]provider.Config, len(v.providers))
-	copy(updated, v.providers)
-	for _, a := range s.Accounts {
-		idx := -1
-		for i, cfg := range updated {
-			if cfg.ID == a.ID {
-				idx = i
-			}
-		}
-		if idx < 0 {
-			return fmt.Errorf("no connected account with id %s", a.ID)
-		}
-		cfg := updated[idx]
-		cfg.ReplicaFolder = strings.TrimSpace(a.ReplicaFolder)
-		if cfg.ReplicaFolder == "" {
-			return fmt.Errorf("%s needs a replica folder", cfg.Name)
-		}
-		if err := cfg.Validate(); err != nil {
-			return err
-		}
-		// Reached at its replica root the way AddProvider reaches an account
-		// at its parts root. A backend creates its folder on Ping and only
-		// there — a local folder's Put refuses a root that is not there, so
-		// a replica folder nobody has Pinged would take no replica.
-		at, err := replicaConfig(cfg)
-		if err != nil {
-			return err
-		}
-		live, err := v.newLiveProvider(at)
-		if err != nil {
-			return err
-		}
-		pingCtx, cancel := context.WithTimeout(context.Background(), pingBudget(live))
-		err = live.Ping(pingCtx)
-		cancel()
-		closeProvider(live)
-		if err != nil {
-			return fmt.Errorf("%s's replica folder does not answer: %w", cfg.Name, err)
-		}
-		updated[idx] = cfg
-		ids = append(ids, a.ID)
+	updated, ids, _, err := v.replicaFoldersLocked(s.Accounts, false)
+	if err != nil {
+		return err
 	}
 
 	previousProviders, previousPolicy := v.providers, v.manifest.Replication
@@ -395,6 +327,123 @@ func (v *Vault) setReplication(s ReplicationSettings) error {
 	v.replicate.rests.reset()
 	v.replicateMu.Unlock()
 	return nil
+}
+
+// distinctReplicaAccounts refuses a list of replication clouds that names one
+// twice.
+func distinctReplicaAccounts(accounts []ReplicaAccount) error {
+	seen := map[string]bool{}
+	for _, a := range accounts {
+		if seen[a.ID] {
+			return fmt.Errorf("%s is listed twice — every shard of a replica goes to a different account", a.ID)
+		}
+		seen[a.ID] = true
+	}
+	return nil
+}
+
+// replicaSchemeFor settles the code replicas are cut with for a number of
+// replication clouds: the one named, or with none named the whole copy for
+// one cloud and the default family's code otherwise.
+func replicaSchemeFor(accounts int, scheme archive.Scheme) (archive.Scheme, error) {
+	if scheme == (archive.Scheme{}) {
+		if accounts == 1 {
+			scheme = archive.WholeCopy
+		} else {
+			var err error
+			if scheme, err = SchemeFor(accounts); err != nil {
+				return scheme, err
+			}
+		}
+	}
+	switch {
+	case accounts == 1 && !scheme.IsWholeCopy():
+		return scheme, fmt.Errorf("one replication cloud holds the whole copy; %s needs %d clouds", scheme, scheme.Total)
+	case accounts > 1 && scheme.IsWholeCopy():
+		return scheme, fmt.Errorf("a whole copy goes to one cloud; choose a code for %d", accounts)
+	case !scheme.IsWholeCopy():
+		if err := scheme.Check(); err != nil {
+			return scheme, err
+		}
+		if scheme.Total != accounts {
+			return scheme, fmt.Errorf("%s names %d clouds and %d were chosen", scheme, scheme.Total, accounts)
+		}
+	}
+	return scheme, nil
+}
+
+// replicaFoldersLocked checks a list of replication clouds and works out the
+// accounts as they would stand with each one's replica folder set: the
+// configs to store, the IDs in the order given, and which accounts' folders
+// changed. Nothing is written — the caller stores the configs with whatever
+// else it is setting, in one write.
+//
+// Every account is checked, and every folder validated against its own parts
+// folder and reached, before anything is returned: a half-applied list would
+// name an account that refused its folder.
+//
+// keep lets an account that already has a replica folder be named without
+// one, and leaves a folder that is not changing unpinged — which is what a
+// storage policy naming clouds the replication policy already set up wants.
+// The caller must hold the write lock.
+func (v *Vault) replicaFoldersLocked(accounts []ReplicaAccount, keep bool) ([]provider.Config, []string, []string, error) {
+	if err := distinctReplicaAccounts(accounts); err != nil {
+		return nil, nil, nil, err
+	}
+
+	ids := make([]string, 0, len(accounts))
+	var moved []string
+	updated := make([]provider.Config, len(v.providers))
+	copy(updated, v.providers)
+	for _, a := range accounts {
+		idx := -1
+		for i, cfg := range updated {
+			if cfg.ID == a.ID {
+				idx = i
+			}
+		}
+		if idx < 0 {
+			return nil, nil, nil, fmt.Errorf("no connected account with id %s", a.ID)
+		}
+		cfg := updated[idx]
+		had := cfg.ReplicaFolder
+		cfg.ReplicaFolder = strings.TrimSpace(a.ReplicaFolder)
+		if cfg.ReplicaFolder == "" && keep {
+			cfg.ReplicaFolder = had
+		}
+		if cfg.ReplicaFolder == "" {
+			return nil, nil, nil, fmt.Errorf("%s needs a replica folder", cfg.Name)
+		}
+		ids = append(ids, a.ID)
+		if keep && cfg.ReplicaFolder == had {
+			continue
+		}
+		if err := cfg.Validate(); err != nil {
+			return nil, nil, nil, err
+		}
+		// Reached at its replica root the way AddProvider reaches an account
+		// at its parts root. A backend creates its folder on Ping and only
+		// there — a local folder's Put refuses a root that is not there, so
+		// a replica folder nobody has Pinged would take no replica.
+		at, err := replicaConfig(cfg)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		live, err := v.newLiveProvider(at)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		pingCtx, cancel := context.WithTimeout(context.Background(), pingBudget(live))
+		err = live.Ping(pingCtx)
+		cancel()
+		closeProvider(live)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("%s's replica folder does not answer: %w", cfg.Name, err)
+		}
+		updated[idx] = cfg
+		moved = append(moved, a.ID)
+	}
+	return updated, ids, moved, nil
 }
 
 // forgetLiveReplica drops the replica-root instance of one account from the
@@ -492,17 +541,25 @@ func (v *Vault) SetReplicate(path string, enabled *bool) error {
 type FolderReplicate struct {
 	Enabled bool   `json:"enabled"`
 	Source  string `json:"source,omitempty"`
+	// Policy names the storage policy that gave the answer, when it was one
+	// and not the folder's own setting.
+	Policy string `json:"policy,omitempty"`
 }
 
 // folderReplicateLocked walks up from dir to the nearest folder with an
-// answer. The caller must hold at least the read lock.
+// answer: one said for the folder itself, or failing that one its storage
+// policy gives (storagepolicy.go). The caller must hold at least the read
+// lock.
 func folderReplicateLocked(m *Manifest, dir string) FolderReplicate {
-	if len(m.ReplicatedFolders) == 0 {
+	if len(m.ReplicatedFolders) == 0 && len(m.FolderPolicies) == 0 {
 		return FolderReplicate{}
 	}
 	for at := CleanDir(dir); ; {
 		if on, ok := m.ReplicatedFolders[at]; ok {
 			return FolderReplicate{Enabled: on, Source: at}
+		}
+		if p := m.assignedPolicy(at); p != nil && p.Replicate != nil {
+			return FolderReplicate{Enabled: *p.Replicate, Source: at, Policy: p.Name}
 		}
 		if at == "/" {
 			return FolderReplicate{}
@@ -528,7 +585,7 @@ func replicatedLocked(m *Manifest, e *Entry) bool {
 // in it replicate — only the ones that do, so a vault with none carries
 // nothing. The caller must hold at least the read lock.
 func replicatedFoldersUnder(m *Manifest, folders []string) map[string]bool {
-	if len(m.ReplicatedFolders) == 0 {
+	if len(m.ReplicatedFolders) == 0 && len(m.FolderPolicies) == 0 {
 		return nil
 	}
 	out := map[string]bool{}
@@ -541,6 +598,62 @@ func replicatedFoldersUnder(m *Manifest, folders []string) map[string]bool {
 		return nil
 	}
 	return out
+}
+
+// ---------------------------------------------------------------------------
+// Which clouds a file's replica goes to
+
+// replicaTargets answers, file by file, which policy a replica is held to:
+// the vault's replication policy, or that policy with its clouds and code
+// swapped for the ones the file's storage policy names (storagepolicy.go).
+// The pace, the pause and the meter are always the vault's — a storage
+// policy says where, not how fast.
+//
+// It remembers its answers by folder, so a pass over the whole index asks
+// each folder once. Made under the lock and not kept past it.
+type replicaTargets struct {
+	m        *Manifest
+	base     *ReplicationPolicy
+	byDir    map[string]*ReplicationPolicy
+	byPolicy map[string]*ReplicationPolicy
+}
+
+// replicaTargetsLocked is the answers as the index stands. The caller must
+// hold at least the read lock.
+func (v *Vault) replicaTargetsLocked() *replicaTargets {
+	return &replicaTargets{m: v.manifest, base: v.manifest.Replication}
+}
+
+// of is the policy one file's replica is held to. Nil when the vault has no
+// replication policy: a storage policy's clouds stand in for the vault's,
+// and with nothing set up there is nothing to stand in for.
+func (t *replicaTargets) of(e *Entry) *ReplicationPolicy {
+	if t.base == nil || len(t.m.FolderPolicies) == 0 {
+		return t.base
+	}
+	if p, ok := t.byDir[e.Dir]; ok {
+		return p
+	}
+	target := t.base
+	if sp, _ := t.m.storagePolicyAt(e.Dir); sp != nil && len(sp.ReplicaAccounts) > 0 {
+		derived, ok := t.byPolicy[sp.ID]
+		if !ok {
+			copied := *t.base
+			copied.Accounts = append([]string(nil), sp.ReplicaAccounts...)
+			copied.DataShards, copied.TotalShards = sp.ReplicaDataShards, sp.ReplicaTotalShards
+			derived = &copied
+			if t.byPolicy == nil {
+				t.byPolicy = map[string]*ReplicationPolicy{}
+			}
+			t.byPolicy[sp.ID] = derived
+		}
+		target = derived
+	}
+	if t.byDir == nil {
+		t.byDir = map[string]*ReplicationPolicy{}
+	}
+	t.byDir[e.Dir] = target
+	return target
 }
 
 // ---------------------------------------------------------------------------
@@ -754,11 +867,22 @@ func (v *Vault) nextReplicateLocked(now time.Time) replicatePick {
 	}
 	mem := &v.replicate
 	resting := mem.rests.resting(now)
-	reachable := p.TotalShards
-	for _, id := range p.Accounts {
-		if _, rested := resting[id]; rested {
-			reachable--
+	targets := v.replicaTargetsLocked()
+	// How many of a policy's clouds are taking writes, worked out once for
+	// each of the few policies there are.
+	reach := map[*ReplicationPolicy]int{}
+	reachableOf := func(p *ReplicationPolicy) int {
+		n, ok := reach[p]
+		if !ok {
+			n = p.TotalShards
+			for _, id := range p.Accounts {
+				if _, rested := resting[id]; rested {
+					n--
+				}
+			}
+			reach[p] = n
 		}
+		return n
 	}
 
 	var best *Entry
@@ -766,9 +890,16 @@ func (v *Vault) nextReplicateLocked(now time.Time) replicatePick {
 	var bestCost int64
 	waiting := false
 	for _, e := range v.manifest.Entries {
-		if !replicatedLocked(v.manifest, e) || v.replicaCurrentLocked(e, p) {
+		if !replicatedLocked(v.manifest, e) {
 			continue
 		}
+		// The file's own clouds from here on: its storage policy's, or the
+		// vault's.
+		p := targets.of(e)
+		if v.replicaCurrentLocked(e, p) {
+			continue
+		}
+		reachable := reachableOf(p)
 		waiting = true
 		if mem.active[e.ID] != nil {
 			continue
@@ -1127,7 +1258,7 @@ func (v *Vault) replicateFile(ctx context.Context, id string, at func() time.Tim
 		v.mu.RUnlock()
 		return replicaOutcome{}, nil
 	}
-	policy := v.manifest.Replication
+	policy := v.replicaTargetsLocked().of(entry)
 	if !policy.Active() || v.replicaFitsLocked(entry, policy) {
 		v.mu.RUnlock()
 		return replicaOutcome{}, nil
@@ -1437,6 +1568,7 @@ func (v *Vault) ReplicationStatus(now time.Time) (ReplicationStatus, error) {
 		out.Current, out.CurrentDone, out.CurrentSize = first.Path, first.Done, first.Size
 	}
 
+	targets := v.replicaTargetsLocked()
 	for _, e := range v.manifest.Entries {
 		if e.Replica != nil {
 			for _, s := range e.Replica.Shards {
@@ -1446,6 +1578,7 @@ func (v *Vault) ReplicationStatus(now time.Time) (ReplicationStatus, error) {
 		if !replicatedLocked(v.manifest, e) {
 			continue
 		}
+		p := targets.of(e)
 		if v.replicaCurrentLocked(e, p) {
 			out.Replicated++
 			continue
@@ -1502,10 +1635,12 @@ func (v *Vault) replicationSummaryLocked() *ReplicationSummary {
 	if p.Scheme().IsWholeCopy() {
 		out.Scheme = "whole"
 	}
+	targets := v.replicaTargetsLocked()
 	for _, e := range v.manifest.Entries {
 		if !replicatedLocked(v.manifest, e) {
 			continue
 		}
+		p := targets.of(e)
 		switch {
 		case v.replicaCurrentLocked(e, p):
 			out.Replicated++

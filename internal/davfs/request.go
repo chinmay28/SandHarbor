@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -43,6 +45,10 @@ type requestInfo struct {
 	src, dst string
 
 	mu sync.Mutex
+	// overQuota is set when the vault refused what the request asked for on
+	// account of a folder's storage quota, so the answer can be the 507
+	// WebDAV has for exactly that. See quotaStatus.
+	overQuota bool
 	// aside is where the previous occupant of dst was moved to make room, or
 	// "" when there was none. See FileSystem.setAside.
 	aside    string
@@ -268,6 +274,57 @@ func (fs *FileSystem) finishReplacement(info *requestInfo, landed bool) {
 // statusRecorder notes the status a handler answered with, which is how the
 // endpoint learns whether a COPY or MOVE landed: the library reports that to
 // the client and to nobody else.
+// noteQuota records, on the request a context belongs to, that the vault
+// refused it for a folder's quota, and passes the error through.
+func noteQuota(ctx context.Context, err error) error {
+	if errors.Is(err, vault.ErrQuotaExceeded) {
+		if info := requestInfoFrom(ctx); info != nil {
+			info.mu.Lock()
+			info.overQuota = true
+			info.mu.Unlock()
+		}
+	}
+	return err
+}
+
+// quotaStatus answers 507 Insufficient Storage in place of whatever failure
+// the library settled on, when the failure was a folder's storage quota.
+//
+// The library has no way to be told: a file that will not close is a 405 to
+// it, and a rename that fails a 403 or a 500, none of which says to a sync
+// client what RFC 4918 gives 507 for — that the destination has no room, and
+// that sending the same bytes again will not change it.
+type quotaStatus struct {
+	http.ResponseWriter
+	info *requestInfo
+	// said is set once the status was changed: the body the handler wrote for
+	// its own status ("Method Not Allowed") is then replaced with the one that
+	// goes with 507.
+	said bool
+}
+
+func (q *quotaStatus) WriteHeader(code int) {
+	q.info.mu.Lock()
+	over := q.info.overQuota
+	q.info.mu.Unlock()
+	if over && code >= 400 {
+		code = http.StatusInsufficientStorage
+		q.said = true
+		q.Header().Del("Content-Length")
+	}
+	q.ResponseWriter.WriteHeader(code)
+	if q.said {
+		_, _ = io.WriteString(q.ResponseWriter, http.StatusText(code)+": the folder's storage quota is full\n")
+	}
+}
+
+func (q *quotaStatus) Write(b []byte) (int, error) {
+	if q.said {
+		return len(b), nil
+	}
+	return q.ResponseWriter.Write(b)
+}
+
 type statusRecorder struct {
 	http.ResponseWriter
 	status int

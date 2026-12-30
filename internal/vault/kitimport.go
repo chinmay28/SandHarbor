@@ -866,6 +866,8 @@ func (v *Vault) installKitIndex(snapshot *Snapshot, sibling bool) error {
 	manifest.Repos = snapshot.Manifest.Repos
 	manifest.Replication = snapshot.Manifest.Replication
 	manifest.ReplicatedFolders = snapshot.Manifest.ReplicatedFolders
+	manifest.StoragePolicies = snapshot.Manifest.StoragePolicies
+	manifest.FolderPolicies = snapshot.Manifest.FolderPolicies
 	manifest.Rekey = snapshot.Manifest.Rekey
 	manifest.SubVaults = append([]*SubVaultMeta(nil), snapshot.Manifest.SubVaults...)
 	// Deliberately not carried across: the ids are preserved by a kit import,

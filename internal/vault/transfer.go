@@ -99,8 +99,11 @@ func (v *Vault) Upload(ctx context.Context, scope Scope, dir, name string, data 
 	// Either the upload's own choice or, left to itself, the vault's default —
 	// and whichever it turns out to be is followed exactly. Only a vault with
 	// neither picks accounts of its own, inside the scatter.
+	if err := v.admitUpload(scope, dir, name, int64(len(data)), opts.Overwrite); err != nil {
+		return nil, nil, failedAt(UploadPlacing, err)
+	}
 	placed, err := v.scatterChunked(ctx, scope, name, data,
-		spread{preferred: opts.Accounts, exact: true, scheme: opts.Scheme}, v.uploadChunkSize())
+		spread{dir: dir, preferred: opts.Accounts, exact: true, scheme: opts.Scheme}, v.uploadChunkSize())
 	defer v.releaseDataKey(placed.keyID)
 	if err != nil {
 		return nil, placed.warnings, err
@@ -116,6 +119,14 @@ func (v *Vault) Upload(ctx context.Context, scope Scope, dir, name string, data 
 // that writes shards — an upload, a re-encryption, a recode onto other clouds —
 // hands one of these to snapshotTarget.
 type spread struct {
+	// dir is the folder an upload is bound for, which is where its storage
+	// policy is read from: a policy's default clouds stand in for the
+	// vault's when the upload names none (storagepolicy.go). Empty for
+	// everything that is not a new file going into a folder — a
+	// re-encryption, a replica, a thumbnail pack — which keeps to what it is
+	// told.
+	dir string
+
 	// preferred is where the parts should go. Left empty it falls back to the
 	// vault's default accounts, and failing that to a random pick.
 	preferred []string
@@ -332,7 +343,7 @@ func (v *Vault) snapshotTarget(scope Scope, sp spread) (*transferTarget, error) 
 		scheme:        sp.scheme,
 		resting:       sp.resting,
 	}
-	defaults, fallback := v.defaultsForLocked(scope)
+	defaults, fallback := v.uploadDefaultsLocked(scope, sp.dir)
 	t.fallback = fallback
 	configs := append([]provider.Config(nil), v.providers...)
 	v.mu.RUnlock()
@@ -1086,6 +1097,7 @@ func (v *Vault) Rmdir(ctx context.Context, scope Scope, dir string, recursive bo
 		m.dropAutomations(dir)
 		m.dropFolderArt(dir)
 		m.dropReplicatedFolders(dir)
+		m.dropFolderPolicies(dir)
 		m.dropRestrictedFolders(dir)
 	}
 	err = v.persistLocked()

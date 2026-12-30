@@ -340,6 +340,12 @@ func (e *Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := withRequestInfo(r.Context(), info)
 	r = r.WithContext(ctx)
+	switch info.method {
+	case http.MethodPut, "COPY", "MOVE":
+		// The three that can bring bytes into a folder, and so the three a
+		// storage quota can refuse.
+		w = &quotaStatus{ResponseWriter: w, info: info}
+	}
 
 	if info.method == "UNLOCK" {
 		// A name that was locked and never written to is, as of the unlock,

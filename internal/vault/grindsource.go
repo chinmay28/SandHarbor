@@ -186,7 +186,7 @@ func (v *Vault) importGround(ctx context.Context, scope Scope, link *grindLink, 
 	}
 
 	placed, ground, err := v.scatterGround(ctx, scope, name, session, source.Root, f.remote,
-		spread{preferred: req.Accounts, exact: true, scheme: req.Scheme}, v.uploadChunkSize(), report)
+		spread{dir: dir, preferred: req.Accounts, exact: true, scheme: req.Scheme}, v.uploadChunkSize(), report)
 	defer v.releaseDataKey(placed.keyID)
 	if err != nil {
 		// Out of step unless the grinder itself gave the file up: then it has

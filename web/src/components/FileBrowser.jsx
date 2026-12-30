@@ -106,8 +106,18 @@ export default function FileBrowser({
   /* Where an upload here goes unless it chooses: a sub vault's own default
      clouds where it has them, the vault's where it follows those. */
   const scopeDefaults = vault ? subVaults.find((s) => s.id === vault)?.defaults : null
-  const uploadDefaults = scopeDefaults ? (scopeDefaults.default_accounts || []) : defaultAccounts
-  const uploadScheme = scopeDefaults ? (scopeDefaults.default_scheme || '') : defaultScheme
+  /* The storage policy this folder follows, if one reaches it: its clouds are
+     what an upload here goes to, ahead of the vault's default, and its quotas
+     are what an upload here has to fit. The vault applies both whatever this
+     page does; reading them here is only so the dialog opens on the truth. */
+  const storagePolicy = vault ? null : (listing?.storage_policy || null)
+  const policyClouds = storagePolicy?.accounts?.length > 0
+  const uploadDefaults = policyClouds
+    ? storagePolicy.accounts
+    : scopeDefaults ? (scopeDefaults.default_accounts || []) : defaultAccounts
+  const uploadScheme = policyClouds
+    ? (storagePolicy.scheme || '')
+    : scopeDefaults ? (scopeDefaults.default_scheme || '') : defaultScheme
   /* Where a selection could be sent. Standing in the main vault that is every
      open sub vault; standing inside one it is the way back out. A locked sub
      vault is never a target — the move has to write into its index. */
@@ -639,6 +649,9 @@ export default function FileBrowser({
        do: what a row's menu needs to say "replicate" or "stop". */
     replicate: listing?.replicate,
     replicatedFolders: listing?.replicated_folders,
+    /* Which subfolders have been given a storage policy of their own, and
+       its name: what a folder's menu says beside "Storage policy". */
+    policyFolders: listing?.policy_folders,
     /* Which folder makes this one restricted, if one does, and which
        subfolders are restricted themselves: what a row needs to draw its
        mark, guard its opening, and offer to restrict or unrestrict it. */
@@ -1018,6 +1031,7 @@ export default function FileBrowser({
           providers={providers}
           defaults={uploadDefaults}
           defaultScheme={uploadScheme}
+          storagePolicy={storagePolicy}
           vault={vault}
           vaultLabel={vaultLabel}
           onClose={() => setPending(null)}
@@ -1298,7 +1312,7 @@ function EntryTable({
   entries, thumbs, tracked, movies, films, mobile, providers, selecting, selected,
   onToggle, onSelectAll, onSelectNone, partial = false,
   onNavigate, onPreview, onInspect, onFilm, onRefresh, onError,
-  vault, subVaults, previousKey, replicate, replicatedFolders, unreachable,
+  vault, subVaults, previousKey, replicate, replicatedFolders, policyFolders, unreachable,
   restrictedHere, restrictedFolders,
 }) {
   const all = entries.length > 0 && entries.every((entry) => selected.has(entry.key))
@@ -1371,6 +1385,7 @@ function EntryTable({
           previousKey={previousKey?.[entry.path] || 0}
           replicated={!!replicatedFolders?.[entry.path]}
           replicate={replicate}
+          policy={policyFolders?.[entry.path] || ''}
           restricted={!!restrictedHere || !!restrictedFolders?.[entry.path]}
           restrictedByFolder={!!restrictedHere}
           mobile={mobile}
@@ -1417,7 +1432,7 @@ function EntryTable({
 function EntryGrid({
   entries, thumbs, tracked, movies, films, mobile, providers, selecting, selected, onToggle,
   onNavigate, onPreview, onInspect, onFilm, onRefresh, onError,
-  vault, subVaults, replicate, replicatedFolders, unreachable,
+  vault, subVaults, replicate, replicatedFolders, policyFolders, unreachable,
   restrictedHere, restrictedFolders,
 }) {
   /* Posters are two-by-three and photographs are not, so the shape belongs to
@@ -1442,6 +1457,7 @@ function EntryGrid({
           art={entry.art}
           replicated={!!replicatedFolders?.[entry.path]}
           replicate={replicate}
+          policy={policyFolders?.[entry.path] || ''}
           restricted={!!restrictedHere || !!restrictedFolders?.[entry.path]}
           restrictedByFolder={!!restrictedHere}
           mobile={mobile}

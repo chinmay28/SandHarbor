@@ -137,6 +137,15 @@ whichever app sent the picture. Changing it moves nothing already stored.
 If nothing has chosen a folder, the first upload or album from Immich sets the
 library up at `/Photos`. Looking never writes anything.
 
+A [storage policy](storing-files.md#storage-policies) on the photos folder, or
+on a folder above it, holds for what Immich sends: uploads go to the policy's
+default clouds, are replicated if it says so, and count against its quota. The
+quota is shown in the app as the account's storage limit — the tightest one
+standing over the photos folder, with everything that folder holds counted,
+thumbnails included — and an upload that would pass it is refused with
+Immich's "Quota has been exceeded!", so the app keeps the picture to send
+again once there is room.
+
 Uploads made before month folders were named sit in numbered folders
 (`2026/12`). They stay on the timeline as they are. To fold them into the named
 ones, open the photos folder in SAND Vault and use `🗂` → **File into folders by

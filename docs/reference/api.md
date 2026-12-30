@@ -123,6 +123,7 @@ status each is sent with:
 | `REATTACH_BUSY`, `SWEEP_BUSY`, `RESTORE_BUSY`, `MOVIE_SCAN_BUSY` | 409 | A job of that kind is running for a different scope |
 | `NO_CHECK` | 409 | A repair was asked for with no finished deep check to repair from |
 | `PARSE_ERROR` | 400 | A multipart body could not be read |
+| `QUOTA_EXCEEDED` | 507 | An upload, copy or move would take a folder past a storage policy's quota |
 | `TOO_LARGE` | 413 | An upload request over the 2 GiB ceiling |
 | `MISSING_FILE` | 400 | A multipart upload with no file in it |
 | `BAD_PATH` | 400 | An upload's folder path is not a plain name, or climbs out of its folder |
@@ -373,6 +374,9 @@ unlocked vault; **quiet** is a session check that does not count as use;
 | POST | `/api/snapshots/restore` · `/stop` | session | Restore job · stop |
 | GET · PUT | `/api/vault/replication` | session | Replication status · policy |
 | POST | `/api/replicate` | session | Replicate, exclude or reset a path |
+| GET · POST | `/api/storage-policies` | session | Storage policies · make one |
+| PUT · DELETE | `/api/storage-policies/{id}` | session | Change · delete one |
+| POST | `/api/storage-policies/assign` | session | Put a policy on a folder, or take it off |
 | GET · POST | `/api/cache` | session | Kept on this machine · keep a path |
 | DELETE | `/api/cache/{id}` | session | Stop keeping it |
 | PUT | `/api/cache/limits` | session | The cache's limit and reserve |
@@ -844,7 +848,9 @@ A file entry, as listings and metadata return it:
 `?path=/&vault=`. → `{path, parent, folders: [names], files: [entry], thumbs:
 [ids with a thumbnail], movies?, movie_lookup, automation?, folder_art?,
 repos?, tracked_repos?, previous_key?, replicate, replicated_folders?,
-unreachable?}`.
+storage_policy?, policy_folders?, unreachable?}`. `storage_policy` is what the
+folder follows (see [storage policies](#storage-policies)); `policy_folders`
+maps each listed folder that has a policy of its own to the policy's name.
 
 #### GET /api/search
 
@@ -1406,6 +1412,37 @@ A `target` is `{"account": "<id>"}` or `{"machine": "<id>", "dir?": "…"}`. Gui
 are missing a shard a cloud would not take, which is written once the cloud takes writes again. `active` is
 the files being copied now (`top_up` marks a missing shard being put on); `current*` is the first of them.
 `resting` is the replication clouds left out for now after refusing writes, and when each is next tried.
+
+## Storage policies
+
+Named rules for a folder: default clouds, replication, replication clouds and a
+quota. Main vault only. See [Storing files](../guide/storing-files.md#storage-policies).
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `GET /api/storage-policies` | | `{policies: [policy]}` |
+| `POST /api/storage-policies` | settings | `201` the policy |
+| `PUT /api/storage-policies/{id}` | settings | the policy; `404 NOT_FOUND` |
+| `DELETE /api/storage-policies/{id}` | | `204`; its folders go back to following their parents |
+| `POST /api/storage-policies/assign` | `{path, policy}` (`policy: ""` takes it off) | `{storage_policy}` |
+
+Settings: `{name, accounts?, scheme?, replicate?: true|false|null,
+replica_accounts?: [{id, replica_folder}], replica_scheme?, quota_bytes?}`.
+Everything but `name` is optional and an unset part follows the vault.
+
+A policy: `{id, name, accounts?, scheme?, replicate?, replica_accounts?,
+replica_data_shards?, replica_total_shards?, quota_bytes?, updated_at,
+folders: [{dir, used}]}`.
+
+`storage_policy` (here and in `GET /api/files`): `{id?, name?, source?,
+accounts?, scheme?, quotas?: [{dir, policy, limit, used}], free?}`. `source` is
+the folder the policy is assigned to; `quotas` is every quota at or above the
+folder, nearest first, and `free` the room under the tightest.
+
+A quota may not be larger than one enclosing it: an assignment or a change that
+would make it so is `400`. Anything that would take a folder past a quota is
+`507 QUOTA_EXCEEDED`, on `POST /api/files`, the move endpoints, and as a plain
+`507` from WebDAV `PUT`, `COPY` and `MOVE`.
 
 ## Kept on this machine
 

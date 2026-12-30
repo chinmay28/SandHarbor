@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { COLORS, FONT, KIND_ICONS, accountColor, formatBytes } from '../theme'
 import { api } from '../api'
+import { quotaShortfall } from '../storagePolicy'
 import { Banner, Button, Modal, Spinner } from './ui'
 import { SPACE_QUOTA, spaceLabel, spaceOf, spaceTitle, tightClouds } from '../space'
 import { archivePicks, describeExtract, describePicks, totalBytes } from '../upload'
@@ -574,7 +575,7 @@ export function saveDefaults(vault, accounts, scheme) {
    rather than the whole vault's. */
 export function UploadDestination({
   picks, path, providers, defaults, defaultScheme, vault = '', vaultLabel = '',
-  onUpload, onClose, onChanged,
+  storagePolicy = null, onUpload, onClose, onChanged,
 }) {
   const [selected, setSelected] = useState(() => initialSelection(providers, defaults))
   // The vault's own default is where the threshold starts, so an upload that
@@ -649,7 +650,9 @@ export function UploadDestination({
         color: COLORS.textMuted,
         lineHeight: 1.6,
       }}>
-        {usingDefault
+        {usingDefault && storagePolicy?.accounts?.length > 0
+          ? `The clouds of this folder's storage policy, “${storagePolicy.name}”, are selected. Change them for this upload if you want.`
+          : usingDefault
           ? 'Your default clouds are selected. Change them for this upload if you want.'
           : (defaults?.length
             ? 'Chosen for this upload, in place of your default clouds.'
@@ -670,6 +673,15 @@ export function UploadDestination({
       </div>
 
       <SpaceNote providers={providers} selected={selected} scheme={scheme} bytes={total} />
+
+      {/* The folder's quota, said before the bytes are sent. The vault is
+          what refuses; a batch may still fit in part, so this warns and does
+          not block. */}
+      {quotaShortfall(storagePolicy, total) && (
+        <div style={{ marginTop: '10px' }}>
+          <Banner tone="warn">{quotaShortfall(storagePolicy, total)} Files are refused once it is full.</Banner>
+        </div>
+      )}
 
       {archives.length > 0 && (
         <label style={{

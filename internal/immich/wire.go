@@ -135,20 +135,21 @@ func owner() userDTO {
 // me is the account as the one signed in to it is told of it: under the name
 // the server was given for it. Where the owner is named beside a picture or
 // an album, the plain name will do.
-func (a *api) me(used int64) userAdminDTO {
-	me := ownerAdmin(used)
+func (a *api) me(used int64, quota *Quota) userAdminDTO {
+	me := ownerAdmin(used, quota)
 	if a.OwnerName != "" {
 		me.Name = a.OwnerName
 	}
 	return me
 }
 
-func ownerAdmin(used int64) userAdminDTO {
+func ownerAdmin(held int64, quota *Quota) userAdminDTO {
+	used, limit := quota.usage(held)
 	return userAdminDTO{
 		userDTO:        owner(),
 		ClusterGroupID: OwnerID,
 		CreatedAt:      stamp(epoch), UpdatedAt: stamp(epoch),
-		QuotaUsageInBytes: used, Status: "active",
+		QuotaSizeInBytes: limit, QuotaUsageInBytes: used, Status: "active",
 	}
 }
 

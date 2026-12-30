@@ -18,6 +18,8 @@ import {
   DefaultClouds, PARTS_PER_FILE, defaultSchemeFor, parseScheme, schemeName,
 } from './CloudSelect'
 import { ReplicationSettings, replicationStatusLine, replicationStatusTone } from './Replication'
+import { StoragePolicySettings } from './StoragePolicies'
+import { policiesStatusLine } from '../storagePolicy'
 import { LocalCacheSettings, cacheStatusLine } from './KeepHere'
 import { RestrictedSettings, useRestricted } from './Restricted'
 import { isOpen, restrictedStatusLine } from '../restricted'
@@ -69,6 +71,7 @@ export default function VaultSettings({
   const [machine, setMachine] = useState(null)
   const [cache, setCache] = useState(null)
   const [gallery, setGallery] = useState(null)
+  const [policies, setPolicies] = useState(null)
   const restricted = useRestricted()
 
   const defaults = (stats?.default_accounts || []).filter(
@@ -101,6 +104,13 @@ export default function VaultSettings({
      about it worth reading without opening anything. */
   const loadKit = () => api.kitStatus().then(setKit).catch(() => {})
   useEffect(() => { loadKit() }, [])
+
+  /* Only so the line can say how many there are and how many folders wear
+     one; asked again when the dialog closes, since that is where they change. */
+  const loadPolicies = () => api.storagePolicies()
+    .then((resp) => setPolicies(resp.policies || []))
+    .catch(() => {})
+  useEffect(() => { loadPolicies() }, [])
 
   const close = () => setOpen(null)
 
@@ -139,6 +149,20 @@ export default function VaultSettings({
             status={replicationStatusLine(stats)}
             tone={replicationStatusTone(stats)}
             onClick={() => setOpen('replication')}
+          />
+        )}
+
+        {/* The first two, bundled and named, for one folder at a time: its
+            own default clouds, whether it replicates and where to, and a
+            quota. Made here and given to a folder from the folder's menu. */}
+        {providers.length > 0 && (
+          <Setting
+            icon="▤"
+            label="Storage policies"
+            hint="Default clouds, replication and a quota for the folders you give them to"
+            status={policiesStatusLine(policies)}
+            tone={policies?.length ? COLORS.textDim : COLORS.textMuted}
+            onClick={() => setOpen('policies')}
           />
         )}
 
@@ -390,6 +414,15 @@ export default function VaultSettings({
           stats={stats}
           zIndex={CHILD_Z}
           onClose={close}
+          onChanged={onChanged}
+        />
+      )}
+
+      {open === 'policies' && (
+        <StoragePolicySettings
+          providers={providers}
+          zIndex={CHILD_Z}
+          onClose={() => { close(); loadPolicies() }}
           onChanged={onChanged}
         />
       )}
