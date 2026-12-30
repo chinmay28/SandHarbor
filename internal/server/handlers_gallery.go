@@ -360,6 +360,7 @@ func (s *Server) changeLibrary(w http.ResponseWriter, r *http.Request, status in
 	var unset *librarySetupError
 	switch {
 	case err == nil:
+		s.tellImmich(scope)
 		writeJSON(w, status, s.viewOfLibrary(v, scope, next, home))
 	case errors.Is(err, errNotSetUp):
 		writeError(w, http.StatusConflict, err.Error(), "NOT_SET_UP")

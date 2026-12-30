@@ -156,8 +156,24 @@ Sent: the owner (`AuthUserV2`, `UserV1`), assets and their details
 and faces are asked for and have nothing to send. Lines go out in Immich's
 own order, so nothing arrives before what it hangs off.
 
-After any change made through this API the socket carries `on_album_update`,
-which the phone app takes as "sync now" and the web page does not listen for.
+After any change made through this API — a picture or an album — the socket
+carries `on_album_update`, which the phone app takes as "sync now" and the web
+page does not listen for.
+
+**Albums changed in SAND Gallery.** The library has two front ends, and an
+app that keeps its own copy has to hear of the other's changes. So
+`immich.Handler` has one method besides `ServeHTTP`:
+
+```go
+func (h *Handler) Changed()   // "the Library changed by another hand: ask again"
+```
+
+`Server.changeLibrary` — every album and settings write from SAND Gallery —
+calls it through `tellImmich` when the write was to the main vault, and the
+signed-in apps get the same `on_album_update`. In the other direction there
+is no socket to SAND Gallery's page: it reads the album list again when it
+comes back into view and when Albums is opened, and redraws only if the list
+differs (`web/src/gallery/albums.js`).
 
 ## Checksums
 

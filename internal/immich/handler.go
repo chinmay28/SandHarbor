@@ -66,16 +66,33 @@ type api struct {
 // changed, which is their cue to ask what did. Immich's server sends this
 // event for a change to an album; its phone app takes it, as it takes
 // several others, to mean "sync now", and its web page does not listen for
-// it at all.
+// it at all. Every handler that changes the library calls it, pictures and
+// albums alike.
 func (a *api) changed() {
 	a.socket.emit(a.Sessions, "on_album_update", OwnerID)
 }
 
-// NewHandler serves Immich's API under /api, and its web client at the root
+// Handler serves Immich's API under /api, and its web client at the root
 // when Options has one.
-func NewHandler(o Options) http.Handler {
-	return newAPI(o).handler()
+type Handler struct {
+	api   *api
+	serve http.Handler
 }
+
+// NewHandler builds a Handler from its options.
+func NewHandler(o Options) *Handler {
+	a := newAPI(o)
+	return &Handler{api: a, serve: a.handler()}
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.serve.ServeHTTP(w, r) }
+
+// Changed tells the signed-in apps that the Library has changed by some
+// other hand than this Handler's — an album made in another front end to
+// the same library — so that they ask for it again. A change made through
+// the Handler itself is announced without being asked. It is safe to call
+// from any goroutine, and costs nothing when no app is listening.
+func (h *Handler) Changed() { h.api.changed() }
 
 func newAPI(o Options) *api {
 	if o.MaxUpload <= 0 {

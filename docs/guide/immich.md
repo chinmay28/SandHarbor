@@ -107,6 +107,25 @@ own: it ends when the vault locks, from either page or by `--idle-timeout`.
 | Search | By file name and by folder path |
 | Delete | **Erases the file from the vault**, as one of the vault's background delete runs: the request returns once the run has started, and SAND Vault's page shows it |
 
+### Albums in both apps
+
+There is one list of albums. One made, renamed, filled or deleted in Immich is
+that album in SAND Gallery, and the other way round:
+
+- **SAND Gallery → Immich.** An Immich app that is signed in is told at once
+  and brings its copy up to date; one that is closed catches up when it is
+  next opened. Immich's web page shows the change when its album list is next
+  loaded.
+- **Immich → SAND Gallery.** SAND Gallery reads the list again whenever it
+  comes back to the front and whenever Albums is opened, so an album made in
+  Immich is there without restarting it.
+
+An album's name is all that crosses over besides its pictures and its cover:
+Immich's description, order and pin have nowhere to be kept (see below), and
+an album sent with a description is refused rather than stored without it.
+A restricted picture stays out of Immich's view of an album and in SAND
+Gallery's ([below](#what-does-not-and-why)).
+
 ### Where uploads go
 
 Immich's apps have no way to ask which folder your photos belong in, so the
