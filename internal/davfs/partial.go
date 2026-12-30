@@ -283,6 +283,11 @@ func (e *Endpoint) finishUpload(w http.ResponseWriter, r *http.Request, clean st
 		answerOffset(w, http.StatusConflict, misplaced.Received, err.Error())
 	case errors.Is(err, errPartTotalChanged):
 		answerOffset(w, http.StatusBadRequest, total, err.Error())
+	case errors.Is(err, vault.ErrQuotaExceeded):
+		// The folder's storage policy has no room for it: 507, which is what
+		// WebDAV calls a quota, and nothing a retry would change.
+		w.Header().Set(offsetHeader, strconv.FormatInt(total, 10))
+		http.Error(w, "storing "+base+": "+err.Error(), http.StatusInsufficientStorage)
 	case err != nil:
 		log.Printf("webdav PUT %s: storing the file sent in parts: %v", clean, err)
 		w.Header().Set(offsetHeader, strconv.FormatInt(total, 10))

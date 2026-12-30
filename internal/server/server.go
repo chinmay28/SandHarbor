@@ -607,7 +607,14 @@ func (s *Server) Handler() (http.Handler, error) {
 		"GET /api/vault/replication": s.handleReplicationStatus,
 		"PUT /api/vault/replication": s.handleReplicationSet,
 		"POST /api/replicate":        s.handleReplicateSet,
-		"POST /api/vault/backup":     s.handleVaultBackup,
+		// Storage policies: named default clouds, replication and a quota,
+		// given to folders. See handlers_storagepolicy.go.
+		"GET /api/storage-policies":         s.handleStoragePolicies,
+		"POST /api/storage-policies":        s.handleStoragePolicySet,
+		"PUT /api/storage-policies/{id}":    s.handleStoragePolicySet,
+		"DELETE /api/storage-policies/{id}": s.handleStoragePolicyDelete,
+		"POST /api/storage-policies/assign": s.handleStoragePolicyAssign,
+		"POST /api/vault/backup":            s.handleVaultBackup,
 		// Files and folders kept on this machine's disk, as sealed parts,
 		// until a date. See handlers_cache.go and vault/localcache.go.
 		"GET /api/cache":         s.handleCacheStatus,
@@ -1689,6 +1696,12 @@ func vaultErrorResponse(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, err.Error(), "NO_REPLICA")
 	case errors.Is(err, vault.ErrNoAccount):
 		writeError(w, http.StatusNotFound, err.Error(), "NOT_FOUND")
+	case errors.Is(err, vault.ErrNoStoragePolicy):
+		writeError(w, http.StatusNotFound, err.Error(), "NOT_FOUND")
+	case errors.Is(err, vault.ErrQuotaExceeded):
+		// 507: the request is fine and so are the clouds; it is the folder
+		// that its storage policy says is full.
+		writeError(w, http.StatusInsufficientStorage, err.Error(), "QUOTA_EXCEEDED")
 	case errors.Is(err, vault.ErrCannotGrind):
 		// 409: the request is fine and so is the machine, for a plain import;
 		// it is the machine that has to change — sand installed, or a login

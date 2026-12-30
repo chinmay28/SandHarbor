@@ -278,6 +278,49 @@ sand relocate /photos --accounts box,s3,drive --from replica --dry-run
 sand relocate /photos --accounts box,s3,drive --from replica
 ```
 
+## Storage policies
+
+A storage policy is a named set of rules for a folder. It is made once, in
+**Vault settings › Storage policies**, and put on as many folders as you like
+from a folder's **⋯** menu (**Storage policy**). A policy can say any of:
+
+- **Default clouds** and the code (*m of n*) for files stored in the folder.
+  Every way in follows it: the browser's upload dialog opens on them, and so do
+  `sand put`, an import, and a file saved through the
+  [mounted drive](streaming.md) (WebDAV), which has no dialog
+  to ask in. Choosing clouds by hand for one upload still wins.
+- **Replication**: replicate the folder, keep it out, or leave that to the
+  folder's own setting and its parents'.
+- **Replication clouds** of the policy's own, each with its replica folder.
+  Replicas of files under the folder then go to these instead of the vault's
+  replication clouds. The pace, the pause and the monthly meter stay the
+  vault's, so [replication](#replication) has to be set up for any of it to run.
+- **A quota**: the most the folder and everything under it may hold, counted
+  in the files' own sizes (not what they take on the clouds).
+
+A folder follows the **nearest** policy at or above it. What that policy leaves
+unset follows the vault's settings, not a policy further up. A folder's own
+**Replicate this folder** choice beats the policy on the same folder.
+
+Quotas are the exception to "nearest": **every** quota at or above a folder
+holds, and the tightest one decides. So a 10 GB quota on `/photos` still holds
+inside `/photos/2024` when that folder has a 2 GB quota of its own, and a
+quota inside another may not be larger than the one around it — assigning a
+policy, editing one, or moving a folder that would make it so is refused.
+
+A quota removes nothing. It refuses an upload, a copy or a move that would take
+the folder past it, and says how much room is left; replacing a file counts only
+what it grows by, and moving within the same quota'd folder is free. The mounted
+drive answers `507 Insufficient Storage`.
+
+Default clouds apply to files stored from then on; files already there stay
+where they are until [moved to other clouds](#changing-an-existing-files-code-or-clouds).
+A policy travels with its folder when the folder is moved or renamed and goes
+when the folder is deleted. Disconnecting a cloud takes it out of every
+policy's default clouds, and a policy that replicated to it goes back to the
+vault's replication clouds. Policies are for the main vault; sub vaults keep
+their own defaults.
+
 ## Moving to another folder
 
 The folder a file is in is a field in the encrypted index, and its shards are

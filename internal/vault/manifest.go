@@ -331,6 +331,14 @@ type Manifest struct {
 	Primary           *Primary        `json:"primary,omitempty"`
 	ReplicatedFolders map[string]bool `json:"replicated_folders,omitempty"`
 
+	// StoragePolicies are the named storage policies, by ID: default clouds,
+	// whether to replicate and where to, and a quota. FolderPolicies says, by
+	// folder path, which folders have been given one; everything under a
+	// folder follows it until a nearer folder has its own. Both only ever on
+	// the main vault's manifest. See storagepolicy.go.
+	StoragePolicies map[string]*StoragePolicy `json:"storage_policies,omitempty"`
+	FolderPolicies  map[string]string         `json:"folder_storage_policies,omitempty"`
+
 	// RestrictedFolders are the folders marked restricted, by path: every
 	// file at or below one is restricted (Entry.Restricted), and so is every
 	// file stored into one later. The value is always true; a map so a merge
@@ -891,6 +899,17 @@ func (m *Manifest) moveFolder(oldDir, newDir string) func() {
 		m.ReplicatedFolders = rekeyed
 	}
 
+	// A storage policy travels with the folder it was given to.
+	previousPolicies := m.FolderPolicies
+	if len(m.FolderPolicies) > 0 {
+		rekeyed := make(map[string]string, len(m.FolderPolicies))
+		for dir, id := range m.FolderPolicies {
+			to, _ := underFolder(dir, oldDir, newDir)
+			rekeyed[to] = id
+		}
+		m.FolderPolicies = rekeyed
+	}
+
 	return func() {
 		for _, m := range changed {
 			m.entry.Dir = m.from
@@ -901,6 +920,7 @@ func (m *Manifest) moveFolder(oldDir, newDir string) func() {
 		m.Automations = previousAutomations
 		m.FolderArt = previousFolderArt
 		m.ReplicatedFolders = previousReplicated
+		m.FolderPolicies = previousPolicies
 		undoRestricted()
 	}
 }

@@ -413,6 +413,11 @@ func (v *Vault) Recover(ctx context.Context, snapshot *Snapshot, dryRun bool) (*
 	recovered.Repos = snapshot.Manifest.Repos
 	recovered.FolderArt = snapshot.Manifest.FolderArt
 	recovered.ReplicatedFolders = snapshot.Manifest.ReplicatedFolders
+	// Storage policies too, with their default clouds translated onto the
+	// reconnected accounts (recoveredStoragePolicies).
+	recovered.StoragePolicies = recoveredStoragePolicies(snapshot.Manifest.StoragePolicies,
+		func(old string) (string, bool) { cfg, ok := byOldID[old]; return cfg.ID, ok })
+	recovered.FolderPolicies = snapshot.Manifest.FolderPolicies
 	// And what is restricted, with the password that opens it: a recovery
 	// must not be a way to read restricted files.
 	recovered.RestrictedFolders = snapshot.Manifest.RestrictedFolders

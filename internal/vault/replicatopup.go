@@ -55,7 +55,10 @@ func (v *Vault) topUpReplica(ctx context.Context, id string, at func() time.Time
 		return replicaOutcome{}, ErrLocked
 	}
 	entry := v.manifest.ByID(id)
-	policy := v.manifest.Replication
+	var policy *ReplicationPolicy
+	if entry != nil {
+		policy = v.replicaTargetsLocked().of(entry)
+	}
 	if entry == nil || !policy.Active() || !v.replicaFitsLocked(entry, policy) {
 		v.mu.RUnlock()
 		return replicaOutcome{}, nil

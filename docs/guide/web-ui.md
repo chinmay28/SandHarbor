@@ -60,7 +60,8 @@ what the app is for. `☰` brings it out; `☰` again, or `✕` on the panel, fo
 Two tiles sit under the cards:
 
 - **⚙️ Vault settings**: everything that belongs to the vault rather than to an
-  account or a folder. Its rows are Default clouds, Replication, Cloud health,
+  account or a folder. Its rows are Default clouds, Replication, Storage policies,
+  Cloud health,
   Index backup, Machines, Password, Recovery kit, Sub vaults, Film key, Sandy,
   This machine, Mount as a drive (only when the share is on), Stray parts and
   Lost parts. The pages that cover them:

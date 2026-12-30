@@ -177,6 +177,7 @@ func (f *writeFile) Close() error {
 	f.mu.Unlock()
 
 	if result.err != nil {
+		noteQuota(f.ctx, result.err)
 		return fmt.Errorf("storing %s: %w", f.name, result.err)
 	}
 	if f.stored != nil {

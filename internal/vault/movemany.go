@@ -131,6 +131,10 @@ func (v *Vault) moveMany(orders []MoveOrder) (*MoveReport, []thumbCarry, error) 
 	// an answer a map gives in one, so the whole index is turned into maps
 	// once here and kept true as the orders are applied.
 	index := v.entryIndexLocked()
+	// Nil, and so free, on a vault with no quotas. Kept true across the
+	// batch, so a hundred files moved into a folder with room for fifty
+	// stop at fifty.
+	quotas := v.manifest.quotaLedger()
 
 	applied := 0
 	for _, order := range orders {
@@ -169,6 +173,13 @@ func (v *Vault) moveMany(orders []MoveOrder) (*MoveReport, []thumbCarry, error) 
 			report.Refused = append(report.Refused,
 				fmt.Sprintf("%s: %s already exists", e.Path(), JoinPath(dir, name)))
 			continue
+		}
+
+		if found.scope.Main() && dir != e.Dir {
+			if err := quotas.admit(e.Dir, dir, e.Size); err != nil {
+				report.Refused = append(report.Refused, fmt.Sprintf("%s: %s", e.Path(), err))
+				continue
+			}
 		}
 
 		changed = append(changed, change{entry: e, dir: e.Dir, name: e.Name})
