@@ -22,6 +22,9 @@ var (
 	// ErrInvalid is a request the library will not carry out as worded: a
 	// name that cannot be a file's, an album with no name.
 	ErrInvalid = errors.New("invalid")
+	// ErrQuota is an upload the library has no room for: storing it would
+	// take the folder uploads are filed in past its quota.
+	ErrQuota = errors.New("quota exceeded")
 )
 
 // Asset is one picture or video.
@@ -83,6 +86,25 @@ type Stats struct {
 	Images, Videos int
 	// Bytes is what the pictures and videos add up to.
 	Bytes int64
+	// Quota is the limit uploads are held to, nil where there is none.
+	Quota *Quota
+}
+
+// Quota is a limit on what the place uploads are filed in may hold, and how
+// much of it is taken. Used counts everything held against the limit, which
+// need not be the timeline's pictures alone.
+type Quota struct {
+	Limit, Used int64
+}
+
+// usage is the account's usage and limit as a client is told them: against
+// the quota where there is one, and otherwise what the library holds with no
+// limit.
+func (q *Quota) usage(held int64) (used int64, limit *int64) {
+	if q == nil {
+		return held, nil
+	}
+	return q.Used, &q.Limit
 }
 
 // Timeline is a library read by date. Months and assets come newest first.
@@ -188,6 +210,8 @@ type Snapshot struct {
 	// their shapes: a snapshot measures nothing.
 	Assets []Asset
 	Albums []AlbumItems
+	// Quota is the limit uploads are held to, nil where there is none.
+	Quota *Quota
 }
 
 // Feed is the library read whole, for a client that keeps its own copy and

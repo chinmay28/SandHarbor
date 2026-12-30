@@ -510,13 +510,14 @@ func (a *api) syncAll(w *syncWriter, asked map[string]bool, snap Snapshot) error
 	for _, asset := range snap.Assets {
 		used += asset.Size
 	}
-	me := a.me(used)
+	me := a.me(used, snap.Quota)
 	if kind := syncAuthUserV2; asked["AuthUsersV2"] || asked["AuthUsersV1"] {
 		if !asked["AuthUsersV2"] {
 			kind = syncAuthUserV1
 		}
 		if err := w.send(kind, heldAuth+OwnerID, syncAuthUserDTO{
-			ID: me.ID, Name: me.Name, Email: me.Email, ProfileChangedAt: me.ProfileChangedAt, QuotaUsageInBytes: used,
+			ID: me.ID, Name: me.Name, Email: me.Email, ProfileChangedAt: me.ProfileChangedAt,
+			QuotaSizeInBytes: me.QuotaSizeInBytes, QuotaUsageInBytes: me.QuotaUsageInBytes,
 		}); err != nil {
 			return err
 		}

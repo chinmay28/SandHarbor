@@ -29,6 +29,21 @@ type fakeLibrary struct {
 	// stored and deleted record what arrived.
 	stored  []Upload
 	deleted []string
+	// quota, when set, is the most the library may hold.
+	quota int64
+}
+
+// held is the quota as the library reports it, nil when it has none. The
+// caller must hold the lock.
+func (f *fakeLibrary) held() *Quota {
+	if f.quota == 0 {
+		return nil
+	}
+	q := &Quota{Limit: f.quota}
+	for _, a := range f.assets {
+		q.Used += a.Size
+	}
+	return q
 }
 
 type fakeAlbum struct {
@@ -158,6 +173,7 @@ func (f *fakeLibrary) Stats(ctx context.Context) (Stats, error) {
 		}
 		s.Bytes += a.Size
 	}
+	s.Quota = f.held()
 	return s, nil
 }
 
@@ -198,6 +214,10 @@ func (f *fakeLibrary) Store(ctx context.Context, up Upload) (string, bool, error
 			return id, true, nil
 		}
 	}
+	if q := f.held(); q != nil && q.Used+int64(len(body)) > q.Limit {
+		f.mu.Unlock()
+		return "", false, fmt.Errorf("%w: %s does not fit", ErrQuota, up.Name)
+	}
 	up.Body = nil
 	f.stored = append(f.stored, up)
 	f.mu.Unlock()
@@ -226,7 +246,7 @@ func (f *fakeLibrary) Snapshot(ctx context.Context) (Snapshot, error) {
 	defer f.mu.Unlock()
 	f.called("Snapshot")
 	assets, _ := f.list(Query{})
-	snap := Snapshot{Assets: assets, Albums: []AlbumItems{}}
+	snap := Snapshot{Assets: assets, Albums: []AlbumItems{}, Quota: f.held()}
 	for _, a := range f.albums {
 		snap.Albums = append(snap.Albums, AlbumItems{Album: f.view(a), Items: append([]string{}, a.items...)})
 	}

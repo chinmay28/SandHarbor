@@ -286,9 +286,9 @@ from a folder's **⋯** menu (**Storage policy**). A policy can say any of:
 
 - **Default clouds** and the code (*m of n*) for files stored in the folder.
   Every way in follows it: the browser's upload dialog opens on them, and so do
-  `sand put`, an import, and a file saved through the
-  [mounted drive](streaming.md) (WebDAV), which has no dialog
-  to ask in. Choosing clouds by hand for one upload still wins.
+  `sand put`, an import, a file saved through the
+  [mounted drive](streaming.md) (WebDAV) and a picture sent by an
+  [Immich](immich.md) app, neither of which has a dialog to ask in. Choosing clouds by hand for one upload still wins.
 - **Replication**: replicate the folder, keep it out, or leave that to the
   folder's own setting and its parents'.
 - **Replication clouds** of the policy's own, each with its replica folder.
@@ -311,7 +311,9 @@ policy, editing one, or moving a folder that would make it so is refused.
 A quota removes nothing. It refuses an upload, a copy or a move that would take
 the folder past it, and says how much room is left; replacing a file counts only
 what it grows by, and moving within the same quota'd folder is free. The mounted
-drive answers `507 Insufficient Storage`.
+drive answers `507 Insufficient Storage`. An Immich app is shown the quota over
+its upload folder as its account's storage limit, and an upload past it is
+refused the way Immich refuses one ("Quota has been exceeded!").
 
 Default clouds apply to files stored from then on; files already there stay
 where they are until [moved to other clouds](#changing-an-existing-files-code-or-clouds).

@@ -38,8 +38,10 @@ func (a *api) routes() {
 	on("GET /api/server/version-check", answer(http.StatusOK, map[string]any{"checkedAt": nil, "releaseVersion": nil}))
 	none("GET /api/server/version-history", list)
 	on("GET /api/users/me", a.handleMe)
-	on("GET /api/users", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, []userDTO{a.me(0).userDTO}) })
-	on("GET /api/users/{id}", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, a.me(0).userDTO) })
+	on("GET /api/users", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, []userDTO{a.me(0, nil).userDTO})
+	})
+	on("GET /api/users/{id}", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, a.me(0, nil).userDTO) })
 	on("GET /api/users/me/preferences", a.handlePreferences)
 	on("GET /api/users/me/onboarding", answer(http.StatusOK, map[string]bool{"isOnboarded": true}))
 	// A licence is Immich's way of saying thank you to Immich. There is none
