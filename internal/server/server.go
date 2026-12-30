@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/chinmay28/SandHarbor/internal/davfs"
+	"github.com/chinmay28/SandHarbor/internal/immich"
 	"github.com/chinmay28/SandHarbor/internal/netif"
 	"github.com/chinmay28/SandHarbor/internal/tvaccess"
 	"github.com/chinmay28/SandHarbor/internal/vault"
@@ -111,6 +112,9 @@ type Server struct {
 	immichServed      atomic.Bool
 	immichSums        sumBook
 	immichBackfilling atomic.Bool
+	// immichHandler is that API once built, so that a change made in SAND
+	// Gallery can be announced to Immich's apps. See tellImmich.
+	immichHandler atomic.Pointer[immich.Handler]
 
 	// MovieBaseURL and MovieImageBaseURL point the film lookup somewhere other
 	// than the real database. Empty — which is everything but a test — means

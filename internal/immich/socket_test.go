@@ -163,3 +163,77 @@ func TestASocketClosesWhenItsSessionEnds(t *testing.T) {
 	}
 	t.Error("the socket is still held after its session ended")
 }
+
+// events reads a socket until it has been quiet for a moment and answers
+// with the names of the events that came.
+func events(t *testing.T, ws *websocket.Conn) []string {
+	t.Helper()
+	var names []string
+	for {
+		_ = ws.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+		var packet string
+		if err := websocket.Message.Receive(ws, &packet); err != nil {
+			return names
+		}
+		var event []json.RawMessage
+		if json.Unmarshal([]byte(strings.TrimPrefix(packet, socketEvent)), &event) != nil || len(event) == 0 {
+			t.Fatalf("not an event: %s", packet)
+		}
+		names = append(names, strings.Trim(string(event[0]), `"`))
+	}
+}
+
+func TestAppsAreToldOfEveryChangeToAnAlbum(t *testing.T) {
+	s := newSocketRig(t)
+	ws := s.connect()
+	if got := events(t, ws); len(got) != 1 || got[0] != "on_server_version" {
+		t.Fatalf("on connecting: %v", got)
+	}
+	lake := decode[map[string]string](t, s.upload("lake.jpg", "lake", nil), http.StatusCreated)["id"]
+	events(t, ws) // the upload's own
+
+	told := func(what string, w *httptest.ResponseRecorder, status int, want bool) {
+		t.Helper()
+		if w.Code != status {
+			t.Fatalf("%s: %d %s", what, w.Code, w.Body.String())
+		}
+		got := events(t, ws)
+		if want && (len(got) != 1 || got[0] != "on_album_update") {
+			t.Errorf("%s: the apps were sent %v", what, got)
+		}
+		if !want && len(got) != 0 {
+			t.Errorf("%s changed nothing, and the apps were sent %v", what, got)
+		}
+	}
+
+	w := s.json(http.MethodPost, "/api/albums", `{"albumName":"Tahoe"}`)
+	told("making an album", w, http.StatusCreated, true)
+	id := decode[albumDTO](t, w, http.StatusCreated).ID
+
+	told("renaming it", s.json(http.MethodPatch, "/api/albums/"+id, `{"albumName":"Tahoe 2026"}`), http.StatusOK, true)
+	told("adding a picture", s.json(http.MethodPut, "/api/albums/"+id+"/assets", `{"ids":["`+lake+`"]}`), http.StatusOK, true)
+	told("adding it again", s.json(http.MethodPut, "/api/albums/"+id+"/assets", `{"ids":["`+lake+`"]}`), http.StatusOK, false)
+	told("adding it to several", s.json(http.MethodPut, "/api/albums/assets", `{"albumIds":["`+id+`"],"assetIds":["`+lake+`"]}`), http.StatusOK, false)
+	told("taking it out", s.json(http.MethodDelete, "/api/albums/"+id+"/assets", `{"ids":["`+lake+`"]}`), http.StatusOK, true)
+	told("taking it out again", s.json(http.MethodDelete, "/api/albums/"+id+"/assets", `{"ids":["`+lake+`"]}`), http.StatusOK, false)
+	told("adding it to several", s.json(http.MethodPut, "/api/albums/assets", `{"albumIds":["`+id+`"],"assetIds":["`+lake+`"]}`), http.StatusOK, true)
+	told("a refused change", s.json(http.MethodPatch, "/api/albums/"+id, `{"description":"the lake"}`), http.StatusBadRequest, false)
+	told("deleting it", s.json(http.MethodDelete, "/api/albums/"+id, ""), http.StatusNoContent, true)
+}
+
+func TestAChangeMadeElsewhereIsAnnouncedOnRequest(t *testing.T) {
+	r := newRig(t)
+	h := NewHandler(Options{Library: r.lib, Sessions: r.sessions})
+	h.Changed() // nobody listening: nothing to do, and no harm
+	r.handler = h
+	server := httptest.NewServer(h)
+	t.Cleanup(server.Close)
+	s := &socketRig{rig: r, api: h.api, server: server}
+	ws := s.connect()
+	events(t, ws)
+
+	h.Changed()
+	if got := events(t, ws); len(got) != 1 || got[0] != "on_album_update" {
+		t.Errorf("after Changed the apps were sent %v", got)
+	}
+}

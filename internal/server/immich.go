@@ -1152,5 +1152,17 @@ func (s *Server) ImmichHandler() (http.Handler, error) {
 		}
 		opts.Web = os.DirFS(s.ImmichWeb)
 	}
-	return immich.NewHandler(opts), nil
+	handler := immich.NewHandler(opts)
+	s.immichHandler.Store(handler)
+	return handler, nil
+}
+
+// tellImmich has the signed-in Immich apps ask for the library again after
+// a change that did not come through Immich's API: an album made, renamed,
+// filled or deleted in SAND Gallery. It does nothing when Immich is not
+// served, or the change was to a sub vault, which Immich is not shown.
+func (s *Server) tellImmich(scope vault.Scope) {
+	if h := s.immichHandler.Load(); h != nil && scope == immichScope {
+		h.Changed()
+	}
 }

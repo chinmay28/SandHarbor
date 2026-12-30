@@ -92,6 +92,11 @@ Albums are saved in the vault itself, in
 device that opens the vault sees the same albums, and the file is backed up,
 erasure-coded and encrypted like everything else in the vault.
 
+The list is read again each time SAND Gallery comes back to the front and each
+time Albums is opened, so an album made on another device shows up without a
+restart. Where the server also answers [Immich's API](immich.md), these are
+Immich's albums too: one made in either app is in the other.
+
 ## Uploading
 
 **Upload** sends pictures to the vault and files each one by the year and month

@@ -61,6 +61,7 @@ func (a *api) handleAlbumCreate(w http.ResponseWriter, r *http.Request) {
 		libraryError(w, err)
 		return
 	}
+	a.changed()
 	writeJSON(w, http.StatusCreated, albumOf(album))
 }
 
@@ -99,6 +100,7 @@ func (a *api) handleAlbumUpdate(w http.ResponseWriter, r *http.Request) {
 		libraryError(w, err)
 		return
 	}
+	a.changed()
 	writeJSON(w, http.StatusOK, albumOf(album))
 }
 
@@ -107,6 +109,7 @@ func (a *api) handleAlbumDelete(w http.ResponseWriter, r *http.Request) {
 		libraryError(w, err)
 		return
 	}
+	a.changed()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -126,6 +129,9 @@ func (a *api) handleAlbumAdd(w http.ResponseWriter, r *http.Request) {
 		libraryError(w, err)
 		return
 	}
+	if len(added) > 0 {
+		a.changed()
+	}
 	writeJSON(w, http.StatusOK, bulkOf(req.IDs, added, "duplicate"))
 }
 
@@ -139,6 +145,9 @@ func (a *api) handleAlbumRemove(w http.ResponseWriter, r *http.Request) {
 		libraryError(w, err)
 		return
 	}
+	if len(removed) > 0 {
+		a.changed()
+	}
 	writeJSON(w, http.StatusOK, bulkOf(req.IDs, removed, "not_found"))
 }
 
@@ -151,11 +160,21 @@ func (a *api) handleAlbumsAdd(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
+	added := 0
+	// Told on the way out, whichever way that is: a failure part way
+	// through leaves the albums before it changed.
+	defer func() {
+		if added > 0 {
+			a.changed()
+		}
+	}()
 	for _, id := range req.AlbumIDs {
-		if _, err := a.Library.AddToAlbum(r.Context(), id, req.AssetIDs); err != nil {
+		fresh, err := a.Library.AddToAlbum(r.Context(), id, req.AssetIDs)
+		if err != nil {
 			libraryError(w, err)
 			return
 		}
+		added += len(fresh)
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
 }

@@ -9,6 +9,7 @@ import Settings, { Setup } from './Settings'
 import { uploadFiles } from './uploads'
 import { followRun, outcomeText, startingRun } from './deletes'
 import { DeleteSheet, DeleteStrip } from './Deletes'
+import { sameAlbums } from './albums'
 
 /* Where the app is, read from the address so Back works and a reload stays
    put: #/ is the timeline, #/albums, #/albums/<id>, #/settings. */
@@ -176,6 +177,35 @@ export default function App() {
   }, [guard, loadTimeline, adoptDeletes])
 
   useEffect(() => { start() }, [start])
+
+  /* Albums are changed from elsewhere too — another device, or an Immich app
+     on the same vault — and a page left open would go on showing the list it
+     read when it started. So the list is read again when the page comes back
+     into view and whenever Albums is opened. Only a list that differs is
+     taken, so nothing redraws for nothing. */
+  const shownAlbums = useRef(null)
+  useEffect(() => { shownAlbums.current = gallery }, [gallery])
+  const reloadAlbums = useCallback(async () => {
+    try {
+      const g = await api.gallery()
+      if (sameAlbums(shownAlbums.current, g)) return
+      setGallery(g)
+      setVersion((n) => n + 1)
+    } catch (err) { guard(err) }
+  }, [guard])
+  useEffect(() => {
+    if (phase !== 'ready') return undefined
+    const back = () => { if (document.visibilityState === 'visible') reloadAlbums() }
+    document.addEventListener('visibilitychange', back)
+    window.addEventListener('focus', back)
+    return () => {
+      document.removeEventListener('visibilitychange', back)
+      window.removeEventListener('focus', back)
+    }
+  }, [phase, reloadAlbums])
+  useEffect(() => {
+    if (phase === 'ready' && route.tab === 'albums') reloadAlbums()
+  }, [phase, route.tab, route.album, reloadAlbums])
 
   const albumsChanged = (view) => { setGallery(view); setVersion((n) => n + 1) }
   const toggle = (item) => setSelection((prev) => {
