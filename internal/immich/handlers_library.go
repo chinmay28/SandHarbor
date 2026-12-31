@@ -57,6 +57,9 @@ func (a *api) handleFolders(w http.ResponseWriter, r *http.Request) {
 	seen := map[string]bool{}
 	folders := []string{}
 	for _, asset := range snap.Assets {
+		if asset.Locked {
+			continue // the locked folder is its own view, not a folder of this one
+		}
 		if dir := path.Dir(asset.Path); !seen[dir] {
 			seen[dir] = true
 			folders = append(folders, dir)
@@ -76,7 +79,7 @@ func (a *api) handleFolder(w http.ResponseWriter, r *http.Request) {
 	dir := "/" + strings.Trim(r.URL.Query().Get("path"), "/")
 	out := []assetDTO{}
 	for _, asset := range snap.Assets {
-		if path.Dir(asset.Path) == dir {
+		if !asset.Locked && path.Dir(asset.Path) == dir {
 			out = append(out, assetOf(asset))
 		}
 	}
@@ -129,7 +132,9 @@ func (a *api) handleDownloadInfo(w http.ResponseWriter, r *http.Request) {
 		}
 	case req.UserID == OwnerID:
 		for _, asset := range snap.Assets {
-			ids = append(ids, asset.ID)
+			if !asset.Locked {
+				ids = append(ids, asset.ID)
+			}
 		}
 	default:
 		fail(w, http.StatusBadRequest, "assetIds, albumId, or userId is required")

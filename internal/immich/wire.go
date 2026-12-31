@@ -228,6 +228,20 @@ func shape(a Asset) (w, h *int) {
 	return &a.Width, &a.Height
 }
 
+// The two places an asset can be, as Immich names them. Its archive and its
+// hidden assets are places a library does not have.
+const (
+	visibilityTimeline = "timeline"
+	visibilityLocked   = "locked"
+)
+
+func visibilityOf(a Asset) string {
+	if a.Locked {
+		return visibilityLocked
+	}
+	return visibilityTimeline
+}
+
 func assetOf(a Asset) assetDTO {
 	w, h := shape(a)
 	taken := stamp(a.Taken)
@@ -238,7 +252,7 @@ func assetOf(a Asset) assetDTO {
 		CreatedAt: stamp(a.Added), UpdatedAt: stamp(a.Added),
 		FileCreatedAt: taken, FileModifiedAt: taken, LocalDateTime: localStamp(a.Taken),
 		Width: w, Height: h, Duration: millis(a),
-		Visibility: "timeline", HasMetadata: true,
+		Visibility: visibilityOf(a), HasMetadata: true,
 		People: []string{}, Tags: []string{},
 		ExifInfo: exifDTO{
 			DateTimeOriginal: taken, ModifyDate: taken, FileSizeInByte: a.Size,
@@ -301,7 +315,7 @@ func bucketOf(assets []Asset) bucketDTO {
 		b.FileCreatedAt[i], b.CreatedAt[i] = stamp(a.Taken), stamp(a.Added)
 		b.LocalOffsetHours[i] = offsetHours(a.Taken)
 		b.IsImage[i] = !a.Video
-		b.Visibility[i] = "timeline"
+		b.Visibility[i] = visibilityOf(a)
 		b.Duration[i] = millis(a)
 	}
 	return b

@@ -234,8 +234,12 @@ type ChunkedReader struct {
 	// restricted file that is not one: it asks the gate again on every read,
 	// so closing restricted files stops a reader already open on one. See
 	// restrict.go.
+	//
+	// grant is the reader's own leave to read restricted files (ReadAs), asked
+	// before the vault's gate. Nil is none.
 	internal bool
 	guarded  bool
+	grant    *RestrictedGrant
 }
 
 // ErrNeedsConversion is returned for a file still stored in the pre-chunking
@@ -276,7 +280,7 @@ func (v *Vault) OpenReader(id string, opts ...ReadOption) (*ChunkedReader, error
 	// Before anything else is said about the file: a restricted one is
 	// refused as restricted, not as needing conversion.
 	if !reader.internal {
-		if err := v.admitLocked(scope, entry); err != nil {
+		if err := v.admitLocked(scope, entry, reader.grant); err != nil {
 			return nil, err
 		}
 		m, err := v.manifestForLocked(scope)
@@ -337,7 +341,7 @@ func (r *ChunkedReader) ReadAtContext(ctx context.Context, p []byte, off int64) 
 	// Asked on every read rather than once at the open, so a reader over a
 	// restricted file stops when restricted files close; and each read that
 	// is let through keeps them open, so a film does not close mid-scene.
-	if r.guarded && !r.v.restrict.admit() {
+	if r.guarded && !r.v.admitRestricted(r.grant) {
 		return 0, fmt.Errorf("%s: %w", r.entry.Path(), ErrRestricted)
 	}
 
@@ -592,8 +596,8 @@ func (c ctxReaderAt) ReadAt(p []byte, off int64) (int, error) {
 // somewhere — and only that: a 40 GB folder passes through this machine one
 // chunk at a time. A chunk another reader already has cached is still used;
 // what is never done is putting one there.
-func (v *Vault) OpenSequential(ctx context.Context, id string) (io.ReadSeeker, *Entry, error) {
-	return v.openSequential(ctx, id)
+func (v *Vault) OpenSequential(ctx context.Context, id string, opts ...ReadOption) (io.ReadSeeker, *Entry, error) {
+	return v.openSequential(ctx, id, opts...)
 }
 
 // openSequential is OpenSequential with read options, for the package's own

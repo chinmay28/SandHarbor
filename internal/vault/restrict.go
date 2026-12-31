@@ -45,6 +45,9 @@ import (
 //     with it, so it travels with the backup and between machines.
 //   - restrictGate, on the Vault, is whether restricted files are open and
 //     until when. It is per process and never written down.
+//   - RestrictedGrant (grant.go) is the same leave given to one holder — one
+//     signed-in session of some front end — rather than to everybody at the
+//     vault: its reads pass while the vault's own gate stays shut.
 //   - Every content read that leaves the program asks the gate (admitLocked);
 //     the work the vault does on its own files — re-encryption, checks,
 //     checksums — reads through internalRead and is not asked.
@@ -419,6 +422,7 @@ func (v *Vault) SetRestrictionPassword(current, next string) error {
 		return err
 	}
 	v.restrict.close()
+	v.restrictEpoch.Add(1)
 	return nil
 }
 
@@ -449,17 +453,28 @@ func (v *Vault) RemoveRestrictionPassword(password string) error {
 		return err
 	}
 	v.restrict.close()
+	v.restrictEpoch.Add(1)
 	return nil
+}
+
+// restrictedIdle is an idle time as asked for, made the default when it is
+// zero and refused when it is out of range.
+func restrictedIdle(idle time.Duration) (time.Duration, error) {
+	switch {
+	case idle == 0:
+		return DefaultRestrictedIdle, nil
+	case idle < time.Minute || idle > MaxRestrictedIdle:
+		return 0, fmt.Errorf("restricted files can stay open between a minute and %s unused", MaxRestrictedIdle)
+	}
+	return idle, nil
 }
 
 // OpenRestricted opens restricted files for reading until idle passes with
 // none of them read. Zero idle is DefaultRestrictedIdle.
 func (v *Vault) OpenRestricted(password string, idle time.Duration) (RestrictionStatus, error) {
-	switch {
-	case idle == 0:
-		idle = DefaultRestrictedIdle
-	case idle < time.Minute || idle > MaxRestrictedIdle:
-		return RestrictionStatus{}, fmt.Errorf("restricted files can stay open between a minute and %s unused", MaxRestrictedIdle)
+	idle, err := restrictedIdle(idle)
+	if err != nil {
+		return RestrictionStatus{}, err
 	}
 
 	// The read lock is enough, and lets reads carry on while the password is
@@ -506,6 +521,12 @@ type RestrictMark struct {
 // by a folder above it is refused with ErrRestrictedByFolder, naming the
 // folder to unmark instead.
 func (v *Vault) SetRestricted(scope Scope, target string, on bool) (RestrictMark, error) {
+	return v.setRestricted(scope, target, on, nil)
+}
+
+// setRestricted is SetRestricted for a caller that may hold a grant, which
+// stands for restricted files being open when it is what unmarks.
+func (v *Vault) setRestricted(scope Scope, target string, on bool, grant *RestrictedGrant) (RestrictMark, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.dataKey == nil {
@@ -518,7 +539,7 @@ func (v *Vault) SetRestricted(scope Scope, target string, on bool) (RestrictMark
 	if err != nil {
 		return RestrictMark{}, err
 	}
-	if !on && !v.restrict.admit() {
+	if !on && !v.admitRestricted(grant) {
 		return RestrictMark{}, ErrRestricted
 	}
 
@@ -643,7 +664,7 @@ func (v *Vault) CheckReadable(id string) error {
 	if !ok {
 		return fmt.Errorf("no such file: %s", id)
 	}
-	return v.admitLocked(scope, e)
+	return v.admitLocked(scope, e, nil)
 }
 
 // CheckFolderReadable is CheckReadable for everything at or below a folder,
@@ -675,13 +696,14 @@ func (v *Vault) CheckFolderReadable(scope Scope, dir string) error {
 // admitLocked is the gate every content read passes: nil for a file that is
 // not restricted, and for a restricted one while restricted files are open
 // (which counts as using them); ErrRestricted otherwise. The caller holds at
-// least the read lock.
-func (v *Vault) admitLocked(scope Scope, e *Entry) error {
+// least the read lock. A grant, when the reader has one, is asked before the
+// vault's own gate; nil is no grant.
+func (v *Vault) admitLocked(scope Scope, e *Entry, grant *RestrictedGrant) error {
 	m, err := v.manifestForLocked(scope)
 	if err != nil {
 		return err
 	}
-	if !m.restricted(e) || v.restrict.admit() {
+	if !m.restricted(e) || v.admitRestricted(grant) {
 		return nil
 	}
 	return fmt.Errorf("%s: %w", e.Path(), ErrRestricted)

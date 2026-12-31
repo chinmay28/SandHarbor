@@ -30,7 +30,7 @@ func (a *api) routes() {
 
 	// --- The server and the one user it has -------------------------------
 	on("POST /api/auth/validateToken", answer(http.StatusOK, map[string]bool{"authStatus": true}))
-	on("GET /api/auth/status", answer(http.StatusOK, map[string]bool{"pinCode": false, "password": true, "isElevated": false}))
+	on("GET /api/auth/status", a.handleAuthStatus)
 	on("GET /api/config", a.handleUserConfig)
 	on("GET /api/config/defaults", a.handleUserConfig)
 	on("GET /api/server/about", a.handleAbout)
@@ -73,6 +73,20 @@ func (a *api) routes() {
 	on("GET /api/sync/ack", a.handleSyncAcks)
 	on("POST /api/sync/ack", a.handleSyncAck)
 	on("DELETE /api/sync/ack", a.handleSyncUnack)
+
+	// --- The locked folder -------------------------------------------------
+	on("POST /api/auth/pin-code", a.handlePINSetup)
+	on("PUT /api/auth/pin-code", a.handlePINChange)
+	on("DELETE /api/auth/pin-code", a.handlePINRemove)
+	on("POST /api/auth/session/unlock", a.handleSessionUnlock)
+	on("POST /api/auth/session/lock", a.handleSessionLock)
+	// Moving a picture in or out is an update of where it is seen, which is
+	// the one thing about a picture that can be updated. Immich has asked for
+	// it as a PUT and as a PATCH in turn.
+	on("PATCH /api/assets", a.handleAssetsUpdate)
+	on("PUT /api/assets", a.handleAssetsUpdate)
+	on("PATCH /api/assets/{id}", a.handleAssetUpdate)
+	on("PUT /api/assets/{id}", a.handleAssetUpdate)
 
 	// --- Albums ------------------------------------------------------------
 	on("GET /api/albums", a.handleAlbums)
@@ -131,15 +145,11 @@ func (a *api) routes() {
 	})
 
 	// --- Refused: changes there is nowhere to keep --------------------------
-	on("PATCH /api/assets", unsupported("favourites, archives, ratings or edited dates: a picture is stored as it is"))
-	on("PATCH /api/assets/{id}", unsupported("favourites, descriptions, ratings or edited dates: a picture is stored as it is"))
 	on("PUT /api/assets/{id}/edits", unsupported("edits: a picture is stored as it is"))
 	on("PATCH /api/users/me", unsupported("a profile: the vault has one owner and one password"))
 	on("PATCH /api/users/me/preferences", unsupported("preferences for Immich's page"))
 	on("POST /api/stacks", unsupported("stacks"))
 	on("PUT /api/assets/metadata", unsupported("notes an app makes about a picture"))
-	on("POST /api/auth/pin-code", unsupported("a PIN: there is no locked folder, and the vault has its own lock"))
-	on("POST /api/auth/session/unlock", unsupported("a PIN: there is no locked folder, and the vault has its own lock"))
 	on("POST /api/partners", unsupported("partners: a vault has one owner"))
 	on("POST /api/shared-links", unsupported("sharing links: a vault has one owner"))
 	on("POST /api/tags", unsupported("tags"))

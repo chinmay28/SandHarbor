@@ -25,6 +25,11 @@ var (
 	// ErrQuota is an upload the library has no room for: storing it would
 	// take the folder uploads are filed in past its quota.
 	ErrQuota = errors.New("quota exceeded")
+	// ErrWrongPIN is a PIN that does not open the locked folder.
+	ErrWrongPIN = errors.New("wrong PIN code")
+	// ErrNotElevated is something asked of the locked folder by a session
+	// that has not unlocked it, or whose unlocking has lapsed.
+	ErrNotElevated = errors.New("the locked folder has not been unlocked")
 )
 
 // Asset is one picture or video.
@@ -59,6 +64,10 @@ type Asset struct {
 	Ratio float64
 	// Duration is how long a video runs, if the library has measured it.
 	Duration time.Duration
+	// Locked is an asset in the locked folder: one that is on no timeline but
+	// the locked one and in no album, and whose bytes are given only to a
+	// session that has unlocked the folder.
+	Locked bool
 }
 
 // Month is one month of a timeline and how many assets it holds.
@@ -72,6 +81,9 @@ type Month struct {
 type Query struct {
 	// Album is the ID of the album to read, or empty for the whole library.
 	Album string
+	// Locked reads the locked folder instead: the assets that are in it, and
+	// nothing else. ErrNotElevated unless the session has unlocked it.
+	Locked bool
 }
 
 // Search is what to look for among a library's assets. An empty field is
@@ -108,6 +120,9 @@ func (q *Quota) usage(held int64) (used int64, limit *int64) {
 }
 
 // Timeline is a library read by date. Months and assets come newest first.
+// Locked assets are left out of all of it but a Query that asks for them, and
+// are not found by ID, or searched, except by a session that has unlocked the
+// locked folder.
 type Timeline interface {
 	// Months lists the months that hold anything.
 	Months(ctx context.Context, q Query) ([]Month, error)
@@ -142,7 +157,8 @@ type Upload struct {
 	Body  io.ReadSeeker
 }
 
-// Media is the bytes of a library.
+// Media is the bytes of a library. A locked asset's are given to a session
+// that has unlocked the locked folder and are ErrNotFound to any other.
 type Media interface {
 	// Picture is a JPEG of an asset at about the size asked for. ErrNoPicture
 	// when there is none to give.
@@ -207,7 +223,10 @@ type AlbumItems struct {
 // Snapshot is the whole library at one moment.
 type Snapshot struct {
 	// Assets are the timeline's, newest first, with what is already known of
-	// their shapes: a snapshot measures nothing.
+	// their shapes: a snapshot measures nothing. Locked assets are among
+	// them, marked, whoever asks: a client that keeps its own copy keeps
+	// their names and dates and shows them in its own locked folder, and
+	// asks for their bytes once it has unlocked it. No album lists one.
 	Assets []Asset
 	Albums []AlbumItems
 	// Quota is the limit uploads are held to, nil where there is none.
@@ -220,11 +239,50 @@ type Feed interface {
 	Snapshot(ctx context.Context) (Snapshot, error)
 }
 
+// LockState is the locked folder as one session finds it.
+type LockState struct {
+	// PIN is whether a PIN has been set. Without one nothing can be locked.
+	PIN bool
+	// Unlocked is whether this session has unlocked the folder, and Until
+	// when that lapses unless the folder is used first.
+	Unlocked bool
+	Until    time.Time
+}
+
+// Locks is the locked folder: a PIN, the sessions that have given it, and
+// which assets are behind it.
+//
+// Unlocking is a session's own. The session is the one the context names
+// (SessionOf): what one phone unlocks stays locked on every other, and to
+// whoever else is at the library.
+type Locks interface {
+	// LockState reports on the folder for the session asking. Asking is not
+	// use: it does not keep the folder unlocked.
+	LockState(ctx context.Context) (LockState, error)
+	// SetPIN sets the PIN, or changes it given the current one; current is
+	// empty when there is none yet. ErrWrongPIN when current is not it.
+	SetPIN(ctx context.Context, current, next string) error
+	// RemovePIN takes the PIN away, given it. ErrInvalid while anything is
+	// still locked.
+	RemovePIN(ctx context.Context, pin string) error
+	// Unlock opens the folder to the session asking, or ErrWrongPIN.
+	Unlock(ctx context.Context, pin string) (LockState, error)
+	// Lock closes it to that session again.
+	Lock(ctx context.Context) error
+	// SetLocked moves assets into the locked folder or out of it. Either way
+	// needs the session to have unlocked it: ErrNotElevated otherwise.
+	SetLocked(ctx context.Context, ids []string, locked bool) error
+}
+
 // Library is everything a client is shown: the contract SAND Vault meets for
 // this package to speak for it.
+//
+// Every method is called with a context that names the session asking
+// (SessionOf), which is how a library tells whose locked folder is open.
 type Library interface {
 	Timeline
 	Media
 	Albums
 	Feed
+	Locks
 }

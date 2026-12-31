@@ -107,7 +107,9 @@ ID.
   is encrypted under the vault key like any other. It stops someone at an
   unlocked vault — the browser, the drive, a TV — from opening those files, and
   nothing more: the vault password, the vault file and code of one's own read
-  them. A sub vault is the cryptographic separation.
+  them. A sub vault is the cryptographic separation. Through Immich the same
+  password is the Locked Folder's PIN, six digits long: wrong ones are
+  rate-limited there, and a PIN unlocks for the one session that gave it.
 
 ## Binding and exposure
 

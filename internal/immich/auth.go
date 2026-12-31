@@ -1,6 +1,7 @@
 package immich
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -80,4 +81,22 @@ func clearLoginCookies(w http.ResponseWriter, secure bool) {
 			HttpOnly: name != cookieIsAuthenticated,
 		})
 	}
+}
+
+// sessionKey is where a request's context keeps the token of its session.
+type sessionKey struct{}
+
+// WithSession is ctx naming the session a request is made under. The handler
+// does this for every request it passes to a Library; it is exported for a
+// Library's own tests.
+func WithSession(ctx context.Context, token string) context.Context {
+	return context.WithValue(ctx, sessionKey{}, token)
+}
+
+// SessionOf is the token of the session a context names, or empty. It is the
+// same token Sessions gave out, and is good as a key for what a Library keeps
+// per session — which of them have unlocked the locked folder.
+func SessionOf(ctx context.Context) string {
+	token, _ := ctx.Value(sessionKey{}).(string)
+	return token
 }
