@@ -29,7 +29,7 @@ class ModeSwitchTest {
         assertEquals(ModeChange.NeedsAddress, ModeSwitch.check(AppMode.REMOTE, noServer.copy(serverAddress = "   "), canRunHere = true))
     }
 
-    // --- one tap: the strip and the launcher shortcut ---
+    // --- one tap: the launcher shortcut ---
 
     @Test
     fun aTapGoesToTheOtherMode() {

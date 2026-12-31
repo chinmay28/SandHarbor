@@ -10,6 +10,21 @@ Each section below is the body of the corresponding GitHub release. A heading
 must name the tag exactly — a tag whose commit builds a different version is a
 tag that shouldn't be published.
 
+## v2026.12.304
+
+**Downloads:** `sand-v2026.12.304-linux-arm64` (the server),
+**`sand-vault.apk`** (SAND Vault for Android — on the phone, open
+`https://github.com/chinmay28/SandHarbor/releases/latest/download/sand-vault.apk`;
+it installs over the previous version) and **`sand-tv.apk`** (the SAND TV app
+for Fire TV). All are in `SHA256SUMS`.
+
+### SAND Vault for Android
+
+The line above the vault that named the server and offered **Switch** is gone,
+and the page has the whole screen again. Switching between a server and the
+phone is still one tap: long-press the app's icon, or use the switch at the
+top of **App settings**.
+
 ## v2026.12.303
 
 **Downloads:** `sand-v2026.12.303-linux-arm64` (the server),

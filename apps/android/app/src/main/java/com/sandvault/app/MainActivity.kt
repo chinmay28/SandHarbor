@@ -69,8 +69,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusProgress: ProgressBar
     private lateinit var statusButtons: LinearLayout
     private lateinit var fullscreen: FrameLayout
-    private lateinit var modeHere: TextView
-    private lateinit var modeSwitch: TextView
 
     private var bridge: PageBridge? = null
     private var unobserve: (() -> Unit)? = null
@@ -134,9 +132,6 @@ class MainActivity : AppCompatActivity() {
         fullscreen = findViewById(R.id.fullscreen)
         findViewById<View>(R.id.retry).setOnClickListener { retry() }
         findViewById<View>(R.id.settings).setOnClickListener { openSettings() }
-        modeHere = findViewById(R.id.mode_here)
-        modeSwitch = findViewById(R.id.mode_switch)
-        modeSwitch.setOnClickListener { quickSwitch() }
         showMode()
         if (askAddress) askForServer()
 
@@ -206,7 +201,7 @@ class MainActivity : AppCompatActivity() {
         if (now.origin().getOrNull() != origin || now.mode != before.mode) recreate() else showMode()
     }
 
-    // --- switching modes: the strip, and the launcher shortcut ---
+    // --- switching modes: the launcher shortcut ---
 
     /** One tap to the other mode. Each mode's settings and data stay as they are. */
     private fun quickSwitch() {
@@ -229,13 +224,8 @@ class MainActivity : AppCompatActivity() {
         startActivity(Intent(this, SetupActivity::class.java).putExtra(SetupActivity.EXTRA_SWITCH, true))
     }
 
-    /** The strip's text and button, and the shortcut's label, for the mode now. */
+    /** The shortcut's label, for the mode now. Nothing is drawn over the vault. */
     private fun showMode() {
-        val canRunHere = LocalServer.available(this)
-        modeHere.text = ModeShortcut.hereLabel(this, ModeSwitch.current(config))
-        val target = ModeSwitch.target(config, canRunHere)
-        modeSwitch.visibility = if (target == null) View.GONE else View.VISIBLE
-        modeSwitch.contentDescription = target?.let { ModeShortcut.switchLabel(this, it) }
         ModeShortcut.publish(this, config)
     }
 
