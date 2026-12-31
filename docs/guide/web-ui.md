@@ -214,6 +214,10 @@ sessions already open as well as later ones, and is kept across restarts. It is
 used instead of `--idle-timeout`; **Use the server's** goes back to that. A
 timeout longer than a day can only be given with `--idle-timeout`.
 
+[Immich's apps](immich.md) are not affected by this setting. They stay signed in
+for the server's `--idle-timeout`, and the vault stays unlocked while one of
+them is.
+
 A request that is
 still running, such as an evening-long folder upload, a stream, or a zip
 download, counts as use for as long as it runs. The poll a tab makes every

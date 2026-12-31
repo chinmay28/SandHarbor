@@ -265,6 +265,8 @@ It may be 60 (1 minute) to 86400 (1 day), and is used instead of
 it, means the server's `--idle-timeout` applies. If the file cannot be read or
 its timeout is out of range, the server logs the reason and uses
 `--idle-timeout`. A timeout longer than a day can only be given with the flag.
+Sessions opened by [Immich's apps](../guide/immich.md) always use
+`--idle-timeout`, whatever this file says.
 
 ## Where things live
 

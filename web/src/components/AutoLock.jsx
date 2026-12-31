@@ -20,6 +20,10 @@ import {
    keys in memory more or less for good, which is a decision about the server
    and stays where the server is started.
 
+   Immich's apps are left out of it. A phone that backs up in the background
+   is signed out when its session lapses, so a session opened through
+   Immich's API keeps the server's own timeout whatever is chosen here.
+
    The range arrives with the reading, so the page refuses nothing the server
    would not. */
 export default function AutoLock({ zIndex, onClose, onChanged }) {
@@ -134,6 +138,18 @@ export default function AutoLock({ zIndex, onClose, onChanged }) {
               </Button>
             )}
           </div>
+
+          {/* Only on a server answering Immich's API. Its apps are held to
+              the server's own timeout, never this one, and the vault stays
+              open while one is signed in — worth saying, since otherwise a
+              short timeout here would seem not to work. */}
+          {view.immich_seconds > 0 && (
+            <p style={{ ...muted, marginTop: '12px' }}>
+              Immich&apos;s apps are not affected: they stay signed in for
+              the server&apos;s own {formatAutoLock(view.immich_seconds)}, and
+              the vault stays unlocked while one of them is.
+            </p>
+          )}
         </>
       )}
     </Modal>

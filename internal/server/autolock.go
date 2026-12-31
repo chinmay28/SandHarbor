@@ -17,7 +17,13 @@ import (
 // nothing is said). The settings page can give another, from a minute to a
 // day, kept in autolock.json beside the vault (internal/autolock). A choice
 // made on the page wins over the flag and takes effect at once; removing it
-// goes back to the flag. This file reads the choice when the vault is opened,
+// goes back to the flag.
+//
+// Immich's apps are the exception. A session opened through Immich's API
+// keeps the timeout the server was started with, whatever the page says
+// (immichSessions.Login), so a server set up for a phone that backs up in the
+// background is not signed out of by a change made here. The vault stays
+// unlocked for as long as such a session is live, as it always did. This file reads the choice when the vault is opened,
 // answers the page, and tells the session store when the answer changes.
 
 // autoLockState is the choice in effect and where it is kept.
@@ -80,6 +86,11 @@ type autoLockView struct {
 	ServerSeconds int64 `json:"server_seconds"`
 	MinSeconds    int64 `json:"min_seconds"`
 	MaxSeconds    int64 `json:"max_seconds"`
+	// ImmichSeconds is the timeout Immich's apps are held to — the
+	// server's, always — and is present only when Immich's API is served.
+	// The page says so, since a vault one of them is signed in to stays
+	// open past the timeout chosen here.
+	ImmichSeconds int64 `json:"immich_seconds,omitempty"`
 }
 
 // autoLockViewLocked is called with the state's lock held.
@@ -88,7 +99,12 @@ func (s *Server) autoLockViewLocked(a *autoLockState) autoLockView {
 	if effective <= 0 {
 		effective = s.serverIdleTimeout()
 	}
+	var immichSeconds int64
+	if s.ImmichPort > 0 {
+		immichSeconds = int64(s.serverIdleTimeout() / time.Second)
+	}
 	return autoLockView{
+		ImmichSeconds:      immichSeconds,
 		IdleTimeoutSeconds: int64(effective / time.Second),
 		Custom:             a.chosen > 0,
 		ServerSeconds:      int64(s.serverIdleTimeout() / time.Second),

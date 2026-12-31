@@ -92,6 +92,7 @@ app chooses how to talk by it.
 
 Signing in unlocks the vault if it was locked, and the session is the vault's
 own: it ends when the vault locks, from either page or by `--idle-timeout`.
+The timeout chosen in **Vault settings → Auto-lock** does not apply to it.
 
 ## What works
 
@@ -165,7 +166,9 @@ Three things to know:
   expired sign-in. Sign in again with the vault password. If the app is to
   back up in the background, give the server a long `--idle-timeout`
   (`--idle-timeout 720h`), which is a decision about how long the vault
-  stays open, not about Immich.
+  stays open, not about Immich. The **Auto-lock** setting in Vault settings
+  does not shorten it: the app keeps the server's `--idle-timeout`, and the
+  vault stays unlocked while the app is signed in.
 - **A restart of the server signs every app out**, for the same reason.
 - **Signing in again starts the app's copy afresh.** It is sent the whole
   library once more — descriptions, not pictures.

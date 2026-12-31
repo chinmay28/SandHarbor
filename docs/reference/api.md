@@ -1642,7 +1642,7 @@ How long the vault may go unused before it locks itself. The server starts with
 
 | Endpoint | Request | Response |
 |---|---|---|
-| `GET /api/autolock` | | `{idle_timeout_seconds, custom, server_seconds, min_seconds, max_seconds}` |
+| `GET /api/autolock` | | `{idle_timeout_seconds, custom, server_seconds, min_seconds, max_seconds, immich_seconds?}` |
 | `PUT /api/autolock` | `{idle_timeout_seconds}` | the view; applied at once. `400 OUT_OF_RANGE` |
 | `DELETE /api/autolock` | | the view; back to the server's timeout |
 
@@ -1650,7 +1650,9 @@ How long the vault may go unused before it locks itself. The server starts with
 set here, and `server_seconds` is what `--idle-timeout` gave, which may be
 longer than `max_seconds`. A timeout may be set from `min_seconds` (60) to
 `max_seconds` (86400, one day). Setting one moves the idle deadline of every
-live session to match.
+live session to match, except sessions opened through [Immich's
+API](../guide/immich.md): those keep `--idle-timeout`. `immich_seconds` is that
+timeout, present only with `--immich-port`.
 
 ## SAND TV
 

@@ -36,7 +36,10 @@ activity: `--idle-timeout` (default 30 minutes), or the timeout chosen in
 1 minute to 1 day; longer than that is left to the flag, where the server is
 started. The choice is kept in `autolock.json` beside the vault
 (`internal/autolock`), and a change moves every live session's deadline by the
-difference, so it takes effect at once. Background polling (the health panel, a paused
+difference, so it takes effect at once. Sessions opened through Immich's API are
+the exception: they are pinned to `--idle-timeout`, because the phone app is
+signed out when its session lapses and such servers are started with a long one
+on purpose. Background polling (the health panel, a paused
 checksum job) uses `requireSessionQuietly`, which checks the session without
 renewing it, so a tab left open doesn't keep the vault unlocked forever. Work
 nobody is watching (a mounted share, a stream going out, a detached import, an

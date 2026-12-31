@@ -174,3 +174,86 @@ func TestLengtheningTheTimeoutReachesLiveSessions(t *testing.T) {
 		t.Errorf("idleTimeout = %v", got)
 	}
 }
+
+// A session with a timeout of its own keeps it through a change of the
+// store's, in both directions, and is renewed on that timeout when used.
+func TestAPinnedSessionKeepsItsOwnTimeout(t *testing.T) {
+	store := newSessionStore(time.Hour)
+	pinned, err := store.issuePinned(150 * time.Millisecond)
+	if err != nil {
+		t.Fatalf("issuePinned: %v", err)
+	}
+	follows, err := store.issue()
+	if err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+
+	// Shorter for everybody else: the pinned one is still live after it.
+	store.setIdleTimeout(20 * time.Millisecond)
+	time.Sleep(60 * time.Millisecond)
+	if store.peek(follows) {
+		t.Error("an ordinary session outlived the shortened timeout")
+	}
+	if !store.validate(pinned) {
+		t.Fatal("a pinned session lapsed on the store's shortened timeout")
+	}
+
+	// Longer for everybody else: the pinned one still lapses on its own.
+	store.setIdleTimeout(time.Hour)
+	time.Sleep(250 * time.Millisecond)
+	if store.peek(pinned) {
+		t.Error("a pinned session was lengthened with the store's timeout")
+	}
+}
+
+// Immich's apps are not reached by the setting: a session opened through
+// Immich's API keeps the timeout the server was started with, and the vault
+// stays open under it, however short a timeout the page then chooses.
+func TestAutoLockSettingDoesNotReachImmichSessions(t *testing.T) {
+	c := newTestClientOf(t, &Server{IdleTimeout: 720 * time.Hour, ImmichPort: 8125})
+	c.setup("pw", 0)
+
+	token, err := immichSessions{c.server}.Login("pw")
+	if err != nil {
+		t.Fatalf("Immich login: %v", err)
+	}
+
+	w, body := c.json(http.MethodPut, "/api/autolock", map[string]any{"idle_timeout_seconds": 60})
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /api/autolock: %d %v", w.Code, body)
+	}
+	if body["immich_seconds"] != float64(720*3600) {
+		t.Errorf("the page is told Immich's apps get %v seconds, want the flag's 720h", body["immich_seconds"])
+	}
+
+	store := c.server.sessions
+	store.mu.Lock()
+	sess := store.sessions[token]
+	left := time.Until(sess.expiry)
+	store.mu.Unlock()
+	if left < 719*time.Hour {
+		t.Errorf("Immich's session has %v left after a one-minute auto-lock was chosen, want about 720h", left)
+	}
+
+	// And one opened after the choice is on the server's timeout too.
+	later, err := immichSessions{c.server}.Login("pw")
+	if err != nil {
+		t.Fatalf("Immich login: %v", err)
+	}
+	store.mu.Lock()
+	left = time.Until(store.sessions[later].expiry)
+	store.mu.Unlock()
+	if left < 719*time.Hour {
+		t.Errorf("an Immich session opened after the choice has %v, want about 720h", left)
+	}
+}
+
+// Without Immich's API served, the page is told nothing about it.
+func TestAutoLockViewLeavesImmichOutWhenItIsNotServed(t *testing.T) {
+	c := newTestClient(t)
+	c.setup("pw", 0)
+	_, body := c.json(http.MethodGet, "/api/autolock", nil)
+	if _, present := body["immich_seconds"]; present {
+		t.Errorf("immich_seconds = %v on a server not serving Immich", body["immich_seconds"])
+	}
+}
