@@ -1618,9 +1618,6 @@ function ByType({ survey, mode, vault, onClose, onDone, onSelect }) {
     return (
       <BulkDelete
         items={confirming}
-        /* The kinds rather than the files: the machine finds them again,
-           which is one short request however many there are. */
-        kinds={{ path: survey.path, vault, exts: [...picked], deep }}
         vault={vault}
         onClose={onClose}
         onDone={onDone}

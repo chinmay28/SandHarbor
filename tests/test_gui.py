@@ -2223,6 +2223,35 @@ class TestSelection:
         assert len(batches) == 1, f"expected one delete of the selection, saw {batches}"
         assert singles == [], f"files still deleted one at a time: {singles}"
 
+    def test_delete_by_type_keeps_a_match_uploaded_after_preview(self, app, server, tmp_path):
+        make_folder(app, "by-type")
+        app.get_by_text("by-type", exact=True).first.click()
+        app.wait_for_load_state("networkidle")
+
+        source = tmp_path / "shown.txt"
+        source.write_bytes(b"shown")
+        upload_and_settle(app, source)
+        app.locator('button[aria-label="Organize and automate this folder"]').click()
+        app.get_by_role("button", name=re.compile("Remove files by type")).click()
+        picker = app.get_by_role("dialog", name="Remove files by type")
+        picker.get_by_role("checkbox").filter(has_text=".txt").click()
+        picker.get_by_role("button", name="Delete 1").click()
+        confirm = app.get_by_role("dialog", name="Delete 1 item?")
+        confirm.wait_for(timeout=10000)
+
+        # Another client adds a match while this confirmation is still open.
+        response = app.request.post(f"{server}/api/files", headers={"Origin": server}, multipart={
+            "path": "/by-type",
+            "files[]": {"name": "later.txt", "mimeType": "text/plain", "buffer": b"later"},
+        })
+        assert response.ok, response.text()
+        later = response.json()["results"][0]["file"]["id"]
+
+        confirm.get_by_role("button", name="Delete 1").click()
+        confirm.get_by_role("button", name="Done").click(timeout=60000)
+        expect(app.locator('button[title="Open"]', has_text="shown.txt")).to_have_count(0, timeout=20000)
+        assert app.request.get(f"{server}/api/files/{later}/content").body() == b"later"
+
     def test_select_all_then_delete_empties_the_folder(self, app, tmp_path):
         make_folder(app, "pick-doomed")
         app.get_by_text("pick-doomed").first.click()
