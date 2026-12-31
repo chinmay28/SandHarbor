@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chinmay28/SandHarbor/internal/archive"
 )
@@ -195,25 +196,171 @@ func TestThePrecheckSaysWhyAPolicyCannotBeEnforced(t *testing.T) {
 	}
 }
 
-func TestThePrecheckLeavesReplicasToTheWorker(t *testing.T) {
+// replicaArchiveOf is the archive ID of a file's replica, or "" with none: a
+// replica made again has a new one, so it says whether one was.
+func replicaArchiveOf(t *testing.T, v *Vault, id string) string {
+	t.Helper()
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	e := v.manifest.ByID(id)
+	if e == nil || e.Replica == nil {
+		return ""
+	}
+	return e.Replica.ArchiveID
+}
+
+// replicatedDocs is a vault whose /docs replicates by policy to one cloud,
+// holding files of the sizes given.
+func replicatedDocs(t *testing.T, sizes ...int) (*Vault, []*Entry, ReplicationSettings) {
+	t.Helper()
 	v, _ := newTestVault(t, 4)
 	ids := providerIDs(t, v)
 	policyDirs(t, v, "/docs")
-	mustStore(t, v, "/docs", "one", 4000)
-	if err := v.SetReplication(ReplicationSettings{
-		Accounts: []ReplicaAccount{{ID: ids[3], ReplicaFolder: t.TempDir()}},
-	}); err != nil {
+	settings := ReplicationSettings{Accounts: []ReplicaAccount{{ID: ids[3], ReplicaFolder: t.TempDir()}}}
+	if err := v.SetReplication(settings); err != nil {
 		t.Fatalf("SetReplication: %v", err)
 	}
 	p := newPolicy(t, v, StoragePolicySettings{Name: "Copies", Replicate: on(true)})
 	assign(t, v, "/docs", p.ID)
+	var files []*Entry
+	for i, size := range sizes {
+		files = append(files, mustStore(t, v, "/docs", string(rune('a'+i)), size))
+	}
+	return v, files, settings
+}
+
+func TestEnforcingMakesTheReplicasThatAreMissingAndNoOthers(t *testing.T) {
+	v, files, _ := replicatedDocs(t, 1000, 2000, 3000)
+	ctx := context.Background()
+
+	// The worker gets to the smallest file first. Its replica is in place
+	// and is not to be made again.
+	if step, err := v.ReplicateStep(ctx, time.Now()); err != nil || !step.Done {
+		t.Fatalf("ReplicateStep = %+v, %v", step, err)
+	}
+	had := replicaArchiveOf(t, v, files[0].ID)
+	if had == "" {
+		t.Fatal("the smallest file has no replica to honour")
+	}
 
 	e := precheck(t, v, "/docs")
-	if c := checkOf(t, e, EnforcePartReplication); c.State != EnforceOnItsOwn || !strings.Contains(c.Detail, "1 file is") {
+	if !e.Possible || e.Replicas != 2 || e.ReplicaBytes != 5000 || e.Moving != 0 {
+		t.Fatalf("precheck = %+v", e)
+	}
+	c := checkOf(t, e, EnforcePartReplication)
+	if c.State != EnforceToDo || !strings.Contains(c.Detail, "2 files get a replica") ||
+		!strings.Contains(c.Detail, "The 1 that already has its replica is left as it is") {
 		t.Errorf("replication line = %+v", c)
 	}
-	// Nothing for enforcing to do, and nothing in its way either.
-	if e.Possible || e.Blocked {
+
+	var seen []RelocationProgress
+	report, err := v.EnforceStoragePolicy(ctx, "/docs", func(p RelocationProgress) { seen = append(seen, p) })
+	if err != nil {
+		t.Fatalf("EnforceStoragePolicy: %v", err)
+	}
+	if report.Replicas == nil || report.Replicas.Made != 2 || report.Replicas.Failed != 0 || !report.Done() {
+		t.Errorf("report = %+v, replicas %+v", report, report.Replicas)
+	}
+	if got := replicaArchiveOf(t, v, files[0].ID); got != had {
+		t.Errorf("a replica that was already in place was made again: %s, was %s", got, had)
+	}
+	for _, f := range files[1:] {
+		if replicaArchiveOf(t, v, f.ID) == "" {
+			t.Errorf("%s has no replica after enforcing", f.Name)
+		}
+	}
+	last := seen[len(seen)-1]
+	if !last.Replicating || last.Done != 2 || last.Files != 2 || last.Bytes != 5000 || last.Total != 5000 {
+		t.Errorf("the last progress report = %+v", last)
+	}
+
+	// All in place now: nothing to do, and no operation is started for it.
+	e = precheck(t, v, "/docs")
+	if e.Possible || e.Blocked || !strings.HasPrefix(e.Reason, "Nothing to do") {
+		t.Errorf("precheck after enforcing = %+v", e)
+	}
+	if c := checkOf(t, e, EnforcePartReplication); c.State != EnforceInLine || !strings.Contains(c.Detail, "none is made again") {
+		t.Errorf("replication line after enforcing = %+v", c)
+	}
+}
+
+func TestEnforcingDoesBothHalvesAsOneRun(t *testing.T) {
+	v, _ := newTestVault(t, 7)
+	ids := providerIDs(t, v)
+	policyDirs(t, v, "/photos")
+	if err := v.SetDefaults(ids[:3], archive.Scheme{}); err != nil {
+		t.Fatalf("SetDefaults: %v", err)
+	}
+	if err := v.SetReplication(ReplicationSettings{
+		Accounts: []ReplicaAccount{{ID: ids[6], ReplicaFolder: t.TempDir()}},
+	}); err != nil {
+		t.Fatalf("SetReplication: %v", err)
+	}
+	a := mustStore(t, v, "/photos", "a.jpg", 2000)
+	p := newPolicy(t, v, StoragePolicySettings{Name: "Photos", Accounts: ids[3:6], Replicate: on(true)})
+	assign(t, v, "/photos", p.ID)
+
+	report, err := v.EnforceStoragePolicy(context.Background(), "/photos", nil)
+	if err != nil {
+		t.Fatalf("EnforceStoragePolicy: %v", err)
+	}
+	if report.Relocated != 1 || report.Replicas == nil || report.Replicas.Made != 1 {
+		t.Errorf("report = %+v, replicas %+v", report, report.Replicas)
+	}
+	if got := shardAccounts(t, v, a.ID); !sameIDs(got, ids[3:6]) {
+		t.Errorf("a.jpg is on %v, want the policy's clouds", got)
+	}
+	if replicaArchiveOf(t, v, a.ID) == "" {
+		t.Error("a.jpg has no replica after enforcing")
+	}
+}
+
+func TestAStoppedEnforcementLosesNothingAndIsFinishedByAnother(t *testing.T) {
+	v, files, _ := replicatedDocs(t, 1000, 2000, 3000)
+
+	// Stopped as soon as the first replica is in hand.
+	ctx, cancel := context.WithCancel(context.Background())
+	report, err := v.EnforceStoragePolicy(ctx, "/docs", func(p RelocationProgress) {
+		if p.Done == 1 {
+			cancel()
+		}
+	})
+	if err != nil {
+		t.Fatalf("a stopped enforcement = %v, want its report", err)
+	}
+	if report.Replicas == nil || !report.Replicas.Stopped || report.Replicas.Made != 1 {
+		t.Fatalf("replicas = %+v", report.Replicas)
+	}
+	first := replicaArchiveOf(t, v, files[0].ID)
+	if first == "" {
+		t.Fatal("the replica made before the stop was not kept")
+	}
+
+	// Asked again, only what is left is done.
+	e := precheck(t, v, "/docs")
+	if e.Replicas != 2 {
+		t.Fatalf("after the stop %d replicas are left to make, want 2", e.Replicas)
+	}
+	report, err = v.EnforceStoragePolicy(context.Background(), "/docs", nil)
+	if err != nil || report.Replicas.Made != 2 {
+		t.Fatalf("finishing = %+v, %v", report.Replicas, err)
+	}
+	if got := replicaArchiveOf(t, v, files[0].ID); got != first {
+		t.Error("the replica made by the stopped run was made again")
+	}
+}
+
+func TestEnforcingHonoursAPauseOnReplication(t *testing.T) {
+	v, _, settings := replicatedDocs(t, 1000)
+	settings.Paused = true
+	if err := v.SetReplication(settings); err != nil {
+		t.Fatalf("SetReplication: %v", err)
+	}
+	e := precheck(t, v, "/docs")
+	if e.Possible || !e.Blocked || !strings.Contains(e.Reason, "Replication is paused") {
 		t.Errorf("precheck = %+v", e)
+	}
+	if _, err := v.EnforceStoragePolicy(context.Background(), "/docs", nil); !errors.Is(err, ErrCannotEnforce) {
+		t.Errorf("enforcing while paused = %v, want ErrCannotEnforce", err)
 	}
 }

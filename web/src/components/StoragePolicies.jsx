@@ -8,8 +8,8 @@ import {
   schemeFor, schemeName, usableCut,
 } from './CloudSelect'
 import {
-  QUOTA_UNITS, assignedTo, enforceMark, enforcePartName, enforceVerdict, policySummary, quotaFromInput,
-  quotaToInput,
+  QUOTA_UNITS, assignedTo, enforceMark, enforcePartName, enforceVerdict, enforcingRun, policySummary,
+  quotaFromInput, quotaToInput, runFraction,
 } from '../storagePolicy'
 
 /* Storage policies.
@@ -31,7 +31,12 @@ import {
    What is already in a folder when it is given a policy stays where it was:
    default clouds are for files stored from then on. "Enforce now", beside
    each folder a policy is on, is what brings those files round — after a
-   precheck that says what would move, or why nothing can.
+   precheck that says what would move and which replicas would be made, or
+   why nothing can. What is already in place is left alone.
+
+   Enforcing is a background job on the machine. While one is going its
+   folder's line shows how far it has got and offers to cancel it, whether
+   or not the dialog that started it is still open.
 
    What lives here: the settings dialog with its editor, the precheck-and-
    enforce dialog, and the dialog a folder's menu opens to give it a policy. */
@@ -68,6 +73,36 @@ export function StoragePolicySettings({ providers, zIndex, onClose, onChanged })
 
   const changed = () => { load(); onChanged?.() }
 
+  /* The enforcement jobs going on the machine, so each folder's line can
+     show its own: every second while one is, every five when none is. A job
+     that has just finished changed what the lines say, so they are read
+     again. */
+  const [runs, setRuns] = useState([])
+  const going = runs.some((run) => run.enforcing && !run.done)
+  const wasGoing = useRef(false)
+  useEffect(() => {
+    let live = true
+    const ask = () => api.relocations()
+      .then((resp) => { if (live) setRuns(resp.runs || []) })
+      .catch(() => {}) // a failed poll says nothing about the job
+    ask()
+    const timer = setInterval(ask, going ? 1000 : 5000)
+    return () => { live = false; clearInterval(timer) }
+  }, [going])
+  useEffect(() => {
+    if (wasGoing.current && !going) changed()
+    wasGoing.current = going
+  }, [going]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const cancel = async (run) => {
+    try {
+      const resp = await api.stopRelocation(run.id)
+      setRuns(resp.runs || [])
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
   return (
     <Modal
       title="Storage policies"
@@ -96,7 +131,9 @@ export function StoragePolicySettings({ providers, zIndex, onClose, onChanged })
               key={policy.id}
               policy={policy}
               onClick={() => setEditing(policy)}
+              runs={runs}
               onEnforce={(dir) => setEnforcing({ policy, dir })}
+              onCancel={cancel}
             />
           ))}
         </div>
@@ -126,6 +163,9 @@ export function StoragePolicySettings({ providers, zIndex, onClose, onChanged })
           zIndex={(zIndex || 100) + 10}
           onClose={() => setEnforcing(null)}
           onChanged={changed}
+          // Known here the moment it starts, not at the next slow poll, so
+          // the folder's line has its Cancel as soon as this closes.
+          onStarted={(run) => setRuns((current) => [...current.filter((r) => r.id !== run.id), run])}
         />
       )}
     </Modal>
@@ -136,7 +176,7 @@ export function StoragePolicySettings({ providers, zIndex, onClose, onChanged })
    and under them the folders wearing it — each with how full it is against
    the quota and the button that enforces the policy there. A card rather than
    one big button, because a button cannot hold another. */
-function PolicyLine({ policy, onClick, onEnforce }) {
+function PolicyLine({ policy, runs, onClick, onEnforce, onCancel }) {
   const [hover, setHover] = useState(false)
   const folders = policy.folders || []
 
@@ -176,25 +216,57 @@ function PolicyLine({ policy, onClick, onEnforce }) {
         )}
       </button>
 
-      {folders.map((f) => (
-        <div key={f.dir} style={{
-          display: 'flex', alignItems: 'center', gap: '10px',
-          padding: '8px 12px', borderTop: `1px solid ${COLORS.border}`,
-        }}>
-          <span style={{ flex: 1, minWidth: 0 }}>
-            <FolderUse dir={f.dir} used={f.used} limit={policy.quota_bytes || 0} />
-          </span>
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => onEnforce(f.dir)}
-            aria-label={`Enforce ${policy.name} on ${f.dir} now`}
-            style={{ flexShrink: 0 }}
-          >
-            Enforce now
-          </Button>
-        </div>
-      ))}
+      {folders.map((f) => {
+        const run = enforcingRun(runs, f.dir)
+        const fraction = runFraction(run)
+        return (
+          <div key={f.dir} style={{
+            display: 'flex', alignItems: 'center', gap: '10px',
+            padding: '8px 12px', borderTop: `1px solid ${COLORS.border}`,
+          }}>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <FolderUse dir={f.dir} used={f.used} limit={policy.quota_bytes || 0} />
+              {run && (
+                <button
+                  type="button"
+                  onClick={() => onEnforce(f.dir)}
+                  aria-label={`Show the enforcement running on ${f.dir}`}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px', padding: 0,
+                    background: 'none', border: 'none', cursor: 'pointer',
+                    fontFamily: FONT.mono, fontSize: '10.5px', color: COLORS.accentBright,
+                  }}
+                >
+                  <Spinner size={9} />
+                  Enforcing{fraction === null ? '…' : ` — ${Math.round(fraction * 100)}%`}
+                </button>
+              )}
+            </span>
+            {run ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="danger"
+                onClick={() => onCancel(run)}
+                aria-label={`Cancel enforcing ${policy.name} on ${f.dir}`}
+                style={{ flexShrink: 0 }}
+              >
+                Cancel
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => onEnforce(f.dir)}
+                aria-label={`Enforce ${policy.name} on ${f.dir} now`}
+                style={{ flexShrink: 0 }}
+              >
+                Enforce now
+              </Button>
+            )}
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -207,10 +279,13 @@ function PolicyLine({ policy, onClick, onEnforce }) {
    happens on its own, what is already in line and what cannot be brought
    round — and, where the button is dead, the reason in a sentence.
 
-   The move is a move between clouds like any other: it runs on the machine,
-   so closing this loses nothing, and its bar here is read from the same place
-   the "other clouds" dialog reads its own. */
-function EnforceDialog({ policy, dir, zIndex, onClose, onChanged }) {
+   What is in place already is said to be and left alone: a file on the right
+   clouds is not copied, a replica that is there is not made again.
+
+   The work is a background job on the machine, not this dialog's: closing
+   this loses nothing, opening it again finds the job still going, and Cancel
+   stops it with everything it finished kept. */
+function EnforceDialog({ policy, dir, zIndex, onClose, onChanged, onStarted }) {
   const [precheck, setPrecheck] = useState(null)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -222,7 +297,26 @@ function EnforceDialog({ policy, dir, zIndex, onClose, onChanged }) {
     .catch((err) => setError(err.message))
   useEffect(() => { ask() }, [dir]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* This dialog's own run, read once a second while it goes. */
+  /* A job already enforcing this folder — started here earlier, or from
+     another page — is picked up rather than started twice, and one that has
+     finished since still says what it came to. */
+  useEffect(() => {
+    let live = true
+    api.relocations()
+      .then((resp) => {
+        // Failing one in flight, the last one's outcome, until it is dismissed.
+        const going = enforcingRun(resp.runs, dir)
+          || (resp.runs || []).filter((r) => r.enforcing === dir).pop()
+        if (live && going && !runID.current) {
+          runID.current = going.id
+          setRun(going)
+        }
+      })
+      .catch(() => {})
+    return () => { live = false }
+  }, [dir])
+
+  /* The job, read once a second while it goes. */
   const running = !!run && !run.done
   useEffect(() => {
     if (!running) return undefined
@@ -231,7 +325,14 @@ function EnforceDialog({ policy, dir, zIndex, onClose, onChanged }) {
       try {
         const resp = await api.relocations()
         const mine = (resp.runs || []).find((r) => r.id === runID.current)
-        if (!live || !mine) return
+        if (!live) return
+        if (!mine) {
+          // Dismissed from somewhere else: there is nothing left to show.
+          runID.current = null
+          setRun(null)
+          ask()
+          return
+        }
         setRun(mine)
         if (mine.done) {
           // What is left to do is a new question, usually answered "nothing".
@@ -252,6 +353,7 @@ function EnforceDialog({ policy, dir, zIndex, onClose, onChanged }) {
       const resp = await api.enforceStoragePolicy(dir)
       runID.current = resp.run?.id || null
       setRun(resp.run || null)
+      if (resp.run) onStarted?.(resp.run)
     } catch (err) {
       // Refused: the server's reason, and the precheck as it now stands.
       setError(err.message)
@@ -270,6 +372,7 @@ function EnforceDialog({ policy, dir, zIndex, onClose, onChanged }) {
   }
   const dismiss = () => {
     api.stopRelocation(run.id).catch(() => {})
+    runID.current = null
     setRun(null)
   }
 
@@ -279,7 +382,7 @@ function EnforceDialog({ policy, dir, zIndex, onClose, onChanged }) {
   return (
     <Modal
       title={`Enforce “${policy.name}”`}
-      subtitle={`${dir} — bring the files already in it into line with the policy`}
+      subtitle={`${dir} — bring what is already in it into line with the policy, as a background job`}
       onClose={busy ? undefined : onClose}
       width={520}
       zIndex={zIndex}
@@ -342,9 +445,9 @@ function EnforceDialog({ policy, dir, zIndex, onClose, onChanged }) {
 
           {precheck.possible && !running && (
             <p style={{ ...prose, margin: '12px 0 0' }}>
-              Only the parts that are on the wrong cloud are copied, each file is finished before
-              the next is started, and the move runs on the machine — this can be closed, and
-              stopping it loses nothing.
+              Only what is out of place is touched: parts on the wrong cloud are copied, and
+              replicas that are missing are made. It runs in the background on the machine, one
+              file at a time — this can be closed, and cancelling it keeps everything it finished.
             </p>
           )}
         </>
@@ -359,7 +462,7 @@ function EnforceDialog({ policy, dir, zIndex, onClose, onChanged }) {
           disabled={busy || running || !precheck?.possible}
           title={precheck && !precheck.possible ? precheck.reason : undefined}
         >
-          {busy || running ? <Spinner size={10} /> : null}Enforce now
+          {busy || running ? <Spinner size={10} /> : null}{running ? 'Enforcing…' : 'Enforce now'}
         </Button>
       </div>
     </Modal>

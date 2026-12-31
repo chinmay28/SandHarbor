@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/chinmay28/SandHarbor/internal/archive"
 )
@@ -26,18 +27,31 @@ import (
 // question again and refuses with the same sentence, so a caller that skipped
 // the precheck is told exactly what one that asked was.
 //
+// What is already in place is left alone, and that is most of the point. A
+// part already on one of the policy's clouds is not copied. A file whose
+// replica is the one the policy asks for is not replicated again, and one
+// whose replica is only short of a shard has that shard put on rather than
+// the whole replica remade. A folder where all of it holds has nothing to
+// enforce, and is told so instead of being walked.
+//
 // A policy has three parts and they are enforced differently, which the
 // precheck says part by part:
 //
-//   - clouds: what enforcing does.
-//   - replication: the replication worker's to do, on its own and at the
-//     vault's pace. Enforcing does not jump that queue or its budget; the
-//     precheck says how much is waiting, or why nothing can be made.
+//   - clouds: files are moved onto the policy's default clouds.
+//   - replication: files that should have a replica and do not are given one
+//     now, on the clouds the policy sends replicas to. This is the replication
+//     worker's own work done ahead of its queue, for this folder: charged to
+//     the vault's meter, but not made to wait on it. A pause is honoured — it
+//     is a setting somebody made — and so is a cloud being rested.
 //   - quota: never enforced by removing anything. A folder over its quota is
 //     said to be, and stays so until somebody takes files out.
 //
 // A folder inside with a policy of its own is left out: it follows that
 // policy, not this one, and is enforced from its own line.
+//
+// The run is one background job from start to finish. It stops when its
+// context ends, between files or partway through one, and loses nothing by
+// it: every file moved or replicated is already committed.
 
 // The parts of a policy a precheck speaks about.
 const (
@@ -53,7 +67,8 @@ const (
 	EnforceInLine = "ok"
 	// EnforceToDo: out of line, and enforcing brings it round.
 	EnforceToDo = "todo"
-	// EnforceOnItsOwn: out of line, and brought round without being asked.
+	// EnforceOnItsOwn: out of line, and being brought round already, by the
+	// replication worker.
 	EnforceOnItsOwn = "auto"
 	// EnforceBlocked: out of line, and it cannot be brought round as things
 	// stand. Detail says why.
@@ -92,6 +107,12 @@ type PolicyEnforcement struct {
 	Rebuilt int   `json:"rebuilt"`
 	Bytes   int64 `json:"bytes"`
 
+	// Replicas is how many files get a replica made or topped up, and
+	// ReplicaBytes what that reads and writes. Files whose replica is already
+	// in place are not counted: nothing is done to them.
+	Replicas     int   `json:"replicas"`
+	ReplicaBytes int64 `json:"replica_bytes"`
+
 	// LeftOut is the folders inside that have a policy of their own, and so
 	// are not this one's to move.
 	LeftOut []string `json:"left_out,omitempty"`
@@ -102,6 +123,28 @@ type PolicyEnforcement struct {
 
 	accounts []string
 	scheme   archive.Scheme
+	// move says the clouds part has work, and replicaIDs is the files the
+	// replication part has work for, smallest first.
+	move       bool
+	replicaIDs []string
+}
+
+// ReplicaTally is what an enforcement did about replicas.
+type ReplicaTally struct {
+	// Made is replicas made whole and ToppedUp replicas that only had missing
+	// shards put on. Short counts the ones among both that landed readable
+	// but still a shard down, because a cloud would not take its share.
+	Made     int `json:"made"`
+	ToppedUp int `json:"topped_up"`
+	Short    int `json:"short,omitempty"`
+
+	// InPlace is files that turned out to need nothing by the time they were
+	// reached — the worker got there first — and Failed the ones that were
+	// tried and could not be done. Stopped says the run ended before the
+	// list did.
+	InPlace int  `json:"in_place,omitempty"`
+	Failed  int  `json:"failed,omitempty"`
+	Stopped bool `json:"stopped,omitempty"`
 }
 
 // ErrCannotEnforce is what every refusal to enforce a policy wraps.
@@ -159,11 +202,13 @@ func (v *Vault) PlanStoragePolicyEnforcement(dir string) (*PolicyEnforcement, er
 			missing++
 		}
 	}
-	replication := enforceReplicationCheck(v, m, p, dir, out.LeftOut)
+	replication := v.enforceReplicationCheck(out, m, p, time.Now())
 	quota := enforceQuotaCheck(m, p, dir)
 	v.mu.RUnlock()
 
-	out.Checks = append(out.Checks, v.enforceCloudsCheck(out, p, missing))
+	clouds := v.enforceCloudsCheck(out, p, missing)
+	out.move = clouds.State == EnforceToDo
+	out.Checks = append(out.Checks, clouds)
 	if replication != nil {
 		out.Checks = append(out.Checks, *replication)
 	}
@@ -171,9 +216,14 @@ func (v *Vault) PlanStoragePolicyEnforcement(dir string) (*PolicyEnforcement, er
 		out.Checks = append(out.Checks, *quota)
 	}
 
-	out.Possible = out.Checks[0].State == EnforceToDo
+	out.Possible = out.move || len(out.replicaIDs) > 0
 	if !out.Possible {
-		out.Reason = "Nothing to do: " + lowerFirst(out.Checks[0].Detail)
+		out.Reason = fmt.Sprintf("Nothing to do: everything in %s already follows “%s”.", dir, p.Name)
+		for _, c := range out.Checks {
+			if c.State == EnforceOnItsOwn {
+				out.Reason = "Nothing to do here: " + lowerFirst(c.Detail)
+			}
+		}
 		for _, c := range out.Checks {
 			if c.State == EnforceBlocked {
 				out.Blocked, out.Reason = true, c.Detail
@@ -262,10 +312,15 @@ func (v *Vault) enforceCloudsCheck(out *PolicyEnforcement, p *StoragePolicy, mis
 	return check(EnforceToDo, "%s.", detail)
 }
 
-// enforceReplicationCheck says where the folder's replicas stand. Nil when
-// the policy does not speak about replication. The caller holds the read
-// lock.
-func enforceReplicationCheck(v *Vault, m *Manifest, p *StoragePolicy, dir string, leftOut []string) *EnforcementCheck {
+// enforceReplicationCheck says where the folder's replicas stand, and fills
+// in the files enforcing would make one for. Nil when the policy does not
+// speak about replication. The caller holds the read lock.
+//
+// A file is sorted into exactly one of: in place (a replica on the right
+// clouds, every shard there — nothing is done), in the worker's hands
+// already, work (a replica to make, or a short one to top up), and stuck
+// (work that a rested cloud stands in the way of).
+func (v *Vault) enforceReplicationCheck(out *PolicyEnforcement, m *Manifest, p *StoragePolicy, now time.Time) *EnforcementCheck {
 	if p.Replicate == nil && len(p.ReplicaAccounts) == 0 {
 		return nil
 	}
@@ -273,18 +328,53 @@ func enforceReplicationCheck(v *Vault, m *Manifest, p *StoragePolicy, dir string
 		return &EnforcementCheck{Part: EnforcePartReplication, State: state, Detail: fmt.Sprintf(format, args...)}
 	}
 
-	skip := relocationOptions{except: leftOut}
+	v.replicateMu.Lock()
+	resting := v.replicate.rests.resting(now)
+	inHand := make(map[string]bool, len(v.replicate.active))
+	for id := range v.replicate.active {
+		inHand[id] = true
+	}
+	v.replicateMu.Unlock()
+
+	skip := relocationOptions{except: out.LeftOut}
 	targets := v.replicaTargetsLocked()
-	var wanted, pending int
-	var pendingBytes int64
+	type job struct {
+		id   string
+		size int64
+	}
+	var work []job
+	var wanted, inPlace, busy, topUps, stuck int
+	var workBytes int64
+	rested := map[string]bool{}
 	for _, e := range m.Entries {
-		if !underDir(e.Dir, dir) || skip.leftOut(e.Dir) || !replicatedLocked(m, e) {
+		if !underDir(e.Dir, out.Dir) || skip.leftOut(e.Dir) || !replicatedLocked(m, e) {
 			continue
 		}
 		wanted++
-		if !v.replicaFitsLocked(e, targets.of(e)) {
-			pending++
-			pendingBytes += e.Size
+		target := targets.of(e)
+		switch {
+		case target == nil:
+			// No replication set up: counted, and said below.
+		case v.replicaCurrentLocked(e, target):
+			inPlace++
+		case inHand[e.ID]:
+			busy++
+		default:
+			topUp, cost, ok := v.replicaWorkLocked(e, target, resting, replicaReach(target, resting))
+			if !ok {
+				stuck++
+				for _, id := range target.Accounts {
+					if _, is := resting[id]; is {
+						rested[id] = true
+					}
+				}
+				continue
+			}
+			if topUp {
+				topUps++
+			}
+			work = append(work, job{e.ID, e.Size})
+			workBytes += cost
 		}
 	}
 
@@ -300,25 +390,67 @@ func enforceReplicationCheck(v *Vault, m *Manifest, p *StoragePolicy, dir string
 		return check(EnforceInLine, "No file here is waiting for a replica.")
 	}
 	base := m.Replication
-	switch {
-	case base == nil || len(base.Accounts) == 0:
+	if base == nil || len(base.Accounts) == 0 {
 		return check(EnforceBlocked,
 			"Replication is not set up for this vault, so no replica can be made for the %d %s. "+
 				"Set it up in Vault settings › Replication.",
 			wanted, pluralWord(wanted, "file that wants one", "files that want one"))
-	case base.Paused && pending > 0:
-		return check(EnforceBlocked,
-			"Replication is paused, so the %d %s (%s) waiting for a replica will not get one. "+
-				"Resume it in Vault settings › Replication.",
-			pending, pluralWord(pending, "file", "files"), humanBytes(pendingBytes))
-	case pending == 0:
-		return check(EnforceInLine, "%s a replica on the right clouds.",
-			pluralWord(wanted, "The one replicated file has", fmt.Sprintf("All %d replicated files have", wanted)))
 	}
-	return check(EnforceOnItsOwn,
-		"%d %s (%s) waiting for a replica. The replication worker makes them on its own, at the vault's "+
-			"pace — enforcing does not jump that queue.",
-		pending, pluralWord(pending, "file is", "files are"), humanBytes(pendingBytes))
+	kept := ""
+	if inPlace > 0 {
+		kept = fmt.Sprintf(" The %d that already %s left as %s.", inPlace,
+			pluralWord(inPlace, "has its replica is", "have theirs are"), pluralWord(inPlace, "it is", "they are"))
+	}
+	pending := wanted - inPlace
+	switch {
+	case pending == 0:
+		return check(EnforceInLine, "%s a replica on the right clouds already, so none is made again.",
+			pluralWord(wanted, "The one replicated file has", fmt.Sprintf("All %d replicated files have", wanted)))
+	case base.Paused:
+		return check(EnforceBlocked,
+			"Replication is paused, so the %d %s waiting for a replica will not get one. "+
+				"Resume it in Vault settings › Replication.%s",
+			pending, pluralWord(pending, "file", "files"), kept)
+	case len(work) == 0 && stuck > 0:
+		names := make([]string, 0, len(rested))
+		for id := range rested {
+			if cfg, ok := v.configForLocked(id); ok {
+				names = append(names, cfg.Name)
+			}
+		}
+		sort.Strings(names)
+		return check(EnforceBlocked,
+			"%d %s waiting for a replica, but %s %s being rested after refusing writes. "+
+				"Try again once %s.%s",
+			stuck, pluralWord(stuck, "file is", "files are"), strings.Join(names, ", "),
+			pluralWord(len(names), "is", "are"),
+			pluralWord(len(names), "it answers", "they answer"), kept)
+	case len(work) == 0:
+		return check(EnforceOnItsOwn, "The replication worker is making the replica of the %d %s still waiting.%s",
+			busy, pluralWord(busy, "file", "files"), kept)
+	}
+
+	// Smallest first, as the worker takes them: the most files safe soonest.
+	sort.Slice(work, func(i, j int) bool {
+		if work[i].size != work[j].size {
+			return work[i].size < work[j].size
+		}
+		return work[i].id < work[j].id
+	})
+	for _, w := range work {
+		out.replicaIDs = append(out.replicaIDs, w.id)
+	}
+	out.Replicas, out.ReplicaBytes = len(work), workBytes
+
+	detail := fmt.Sprintf("%d %s a replica — %s to copy", len(work), pluralWord(len(work), "file gets", "files get"), humanBytes(workBytes))
+	if topUps > 0 {
+		detail += fmt.Sprintf(", %d of them only the shards their replica is missing", topUps)
+	}
+	detail += "."
+	if stuck > 0 {
+		detail += fmt.Sprintf(" %d more %s on a cloud that is being rested.", stuck, pluralWord(stuck, "waits", "wait"))
+	}
+	return check(EnforceToDo, "%s%s", detail, kept)
 }
 
 // enforceQuotaCheck says where the folder stands against the policy's quota.
@@ -338,14 +470,16 @@ func enforceQuotaCheck(m *Manifest, p *StoragePolicy, dir string) *EnforcementCh
 		"%s of the %s quota is used.", humanBytes(used), humanBytes(p.QuotaBytes))}
 }
 
-// EnforceStoragePolicy brings the files under dir onto the default clouds of
-// the policy assigned to it. The precheck is run first, and a policy it says
-// cannot be enforced is refused with an *EnforcementError carrying it — and
-// nothing is touched.
+// EnforceStoragePolicy brings what is under dir into line with the policy
+// assigned to it: files onto its default clouds, then a replica for each file
+// that should have one and does not. The precheck is run first, and a policy
+// it says cannot be enforced is refused with an *EnforcementError carrying it
+// — and nothing is touched.
 //
-// What follows is a relocation and has a relocation's guarantees: each file
-// commits on its own, so it is safe to interrupt and safe to run again. watch
-// may be nil.
+// It is meant to be run in the background and stopped by ending ctx. Each
+// file commits on its own, in both halves, so stopping loses nothing and
+// running it again does only what is left. The report is returned even when
+// it was stopped. watch may be nil; it is told about both halves as one run.
 func (v *Vault) EnforceStoragePolicy(ctx context.Context, dir string, watch func(RelocationProgress)) (*RelocationReport, error) {
 	check, err := v.PlanStoragePolicyEnforcement(dir)
 	if err != nil {
@@ -354,8 +488,142 @@ func (v *Vault) EnforceStoragePolicy(ctx context.Context, dir string, watch func
 	if !check.Possible {
 		return nil, &EnforcementError{Check: check}
 	}
-	return v.relocate(ctx, MainScope, check.Dir, check.accounts, check.scheme,
-		relocationOptions{except: check.LeftOut}, nil, watch)
+
+	// One bar over both halves: the move's files and bytes, then the
+	// replicas'.
+	var movedFiles int
+	var movedBytes int64
+	if check.move {
+		movedFiles, movedBytes = check.Files, check.Bytes
+	}
+	files, total := movedFiles+check.Replicas, movedBytes+check.ReplicaBytes
+	say := func(p RelocationProgress) {
+		if watch != nil {
+			p.Files, p.Total = files, total
+			watch(p)
+		}
+	}
+
+	report := &RelocationReport{Path: check.Dir, Folder: true}
+	if check.move {
+		report, err = v.relocate(ctx, MainScope, check.Dir, check.accounts, check.scheme,
+			relocationOptions{except: check.LeftOut}, nil, say)
+		if err != nil {
+			return report, err
+		}
+	}
+	if len(check.replicaIDs) == 0 {
+		return report, nil
+	}
+
+	tally := &ReplicaTally{}
+	report.Replicas = tally
+	var done int64
+	for i, id := range check.replicaIDs {
+		if ctx.Err() != nil {
+			tally.Stopped = true
+			report.Warnings = append(report.Warnings, fmt.Sprintf(
+				"stopped after %d of %d replica(s): %v", i, len(check.replicaIDs), ctx.Err()))
+			break
+		}
+		now := time.Now()
+		job, err := v.claimReplicaOf(now, id)
+		if err != nil {
+			// Locked, or replication paused or taken away since the precheck:
+			// true of every file after this one too.
+			tally.Stopped = true
+			report.Warnings = append(report.Warnings, err.Error())
+			if errors.Is(err, ErrLocked) {
+				return report, err
+			}
+			break
+		}
+		if job == nil {
+			tally.InPlace++
+			continue
+		}
+		at := RelocationProgress{Path: job.path, File: movedFiles + i + 1, Done: movedFiles + i, Bytes: movedBytes + done, Replicating: true}
+		say(at)
+		step, err := v.runReplicate(ctx, job, now)
+		switch {
+		case err != nil && ctx.Err() != nil:
+			// Stopped partway through this file: its replica is as it was.
+			continue
+		case err != nil:
+			return report, err
+		case step.Done && step.ToppedUp:
+			tally.ToppedUp++
+		case step.Done:
+			tally.Made++
+		case step.Warning != "":
+			tally.Failed++
+		default:
+			// Nothing was wrong and nothing was needed: deleted, or brought
+			// round, between the claim and the work.
+			tally.InPlace++
+		}
+		if step.Done && step.Short {
+			tally.Short++
+		}
+		if step.Warning != "" {
+			report.Warnings = append(report.Warnings, step.Warning)
+		}
+		done += job.cost
+		at.Done, at.Bytes = at.Done+1, movedBytes+done
+		say(at)
+	}
+	return report, nil
+}
+
+// claimReplicaOf takes up one named file's replica for an enforcement, the
+// way claimReplicate takes up the worker's next: judged again under the lock,
+// charged to the meter, and entered among the files in hand so the worker
+// leaves it alone. Two things differ, both because a person asked for this
+// file now: the meter is charged but not waited on, and a file being left
+// alone after an earlier failure is tried again.
+//
+// A nil job is a file with nothing to be done: gone, no longer replicated,
+// holding a current replica, in the worker's hands, or behind a rested cloud.
+// The error is the vault locked, or replication no longer running.
+func (v *Vault) claimReplicaOf(now time.Time, id string) (*replicateJob, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.dataKey == nil {
+		return nil, ErrLocked
+	}
+	policy := v.manifest.Replication
+	if !policy.Active() {
+		return nil, fmt.Errorf("replication was paused or taken away, so no more replicas were made")
+	}
+	v.replicateMu.Lock()
+	defer v.replicateMu.Unlock()
+	mem := &v.replicate
+
+	e := v.manifest.ByID(id)
+	if e == nil || !replicatedLocked(v.manifest, e) || mem.active[id] != nil {
+		return nil, nil
+	}
+	target := v.replicaTargetsLocked().of(e)
+	if v.replicaCurrentLocked(e, target) {
+		return nil, nil
+	}
+	resting := mem.rests.resting(now)
+	topUp, cost, ok := v.replicaWorkLocked(e, target, resting, replicaReach(target, resting))
+	if !ok {
+		return nil, nil
+	}
+
+	meter := policy.pacer()
+	meter.Spend(now, cost)
+	policy.adopt(meter)
+
+	mem.seq++
+	job := &replicateJob{id: e.ID, path: e.Path(), seq: mem.seq, size: e.Size, cost: cost, topUp: topUp}
+	if mem.active == nil {
+		mem.active = map[string]*replicateJob{}
+	}
+	mem.active[job.id] = job
+	return job, nil
 }
 
 // lowerFirst puts a sentence after a colon. A sentence that opens with a

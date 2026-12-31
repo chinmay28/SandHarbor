@@ -45,6 +45,11 @@ type relocateRun struct {
 	// Detached says this one outlives the page that started it.
 	Detached bool `json:"detached,omitempty"`
 
+	// Enforcing is the folder whose storage policy this run is enforcing, or
+	// empty for a plain move. It is what lets the policy list say, beside
+	// that folder, that the job is going and offer to cancel it.
+	Enforcing string `json:"enforcing,omitempty"`
+
 	StartedAt  time.Time  `json:"started_at"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 
@@ -98,11 +103,37 @@ func (errTooManyRelocations) Error() string {
 	return "too many moves are already running in the background; wait for one to finish or stop it"
 }
 
+type errEnforcing struct{ dir string }
+
+func (e errEnforcing) Error() string {
+	return "the storage policy on " + e.dir + " is already being enforced; wait for that to finish, or cancel it"
+}
+
 // start registers a relocation and hands back the handle to report it with.
 func (w *relocateWatch) start(label string, detached bool, cancel func()) (*relocateTicket, error) {
+	return w.startRun(relocateRun{Label: label, Detached: detached}, cancel)
+}
+
+// startEnforcement registers the background job that enforces the storage
+// policy on dir. One at a time for a folder: a second would do the same work
+// against the first.
+func (w *relocateWatch) startEnforcement(label, dir string, cancel func()) (*relocateTicket, error) {
+	return w.startRun(relocateRun{Label: label, Detached: true, Enforcing: dir}, cancel)
+}
+
+func (w *relocateWatch) startRun(run relocateRun, cancel func()) (*relocateTicket, error) {
+	detached := run.Detached
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.sweepLocked()
+
+	if run.Enforcing != "" {
+		for _, entry := range w.runs {
+			if entry.run.Enforcing == run.Enforcing && !entry.run.Done {
+				return nil, errEnforcing{run.Enforcing}
+			}
+		}
+	}
 
 	if detached {
 		running := 0
@@ -117,10 +148,8 @@ func (w *relocateWatch) start(label string, detached bool, cancel func()) (*relo
 	}
 
 	id := uuid.NewString()
-	w.runs[id] = &watchedRelocation{
-		run:    relocateRun{ID: id, Label: label, Detached: detached, StartedAt: w.now()},
-		cancel: cancel,
-	}
+	run.ID, run.StartedAt = id, w.now()
+	w.runs[id] = &watchedRelocation{run: run, cancel: cancel}
 	return &relocateTicket{watch: w, id: id}, nil
 }
 

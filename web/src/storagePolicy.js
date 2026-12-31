@@ -151,3 +151,45 @@ export function enforceVerdict(precheck) {
     text: precheck.reason || 'There is nothing to enforce.',
   }
 }
+
+/* The background job enforcing the policy on a folder, if one is going: the
+   run among the machine's moves that names this folder and is not done. */
+export function enforcingRun(runs, dir) {
+  return (runs || []).find((run) => run.enforcing === dir && !run.done) || null
+}
+
+/* How far a run has got, 0 to 1, by the bytes it said it would copy. Null
+   before it has said. */
+export function runFraction(run) {
+  const total = run?.at?.total || 0
+  if (total <= 0) return null
+  return Math.min(1, (run.at.bytes || 0) / total)
+}
+
+/* What an enforcement came to, in a sentence and a tone: what was moved,
+   what replicas were made, and what could not be done. Cancelled is an
+   outcome, not a failure — everything it finished is kept. */
+export function enforcementOutcome(run) {
+  if (run.error) {
+    return { tone: 'error', text: `Enforcing stopped: ${run.error} Everything that finished is kept; enforce again to do the rest.` }
+  }
+  const report = run.report || {}
+  const replicas = report.replicas || {}
+  const done = []
+  const moved = (report.relocated || 0)
+  if (moved > 0) {
+    done.push(`moved ${moved} file${moved === 1 ? '' : 's'} onto the policy's clouds${report.bytes ? ` (${sizeLabel(report.bytes)})` : ''}`)
+  }
+  if (replicas.made > 0) done.push(`made ${replicas.made} replica${replicas.made === 1 ? '' : 's'}`)
+  if (replicas.topped_up > 0) done.push(`topped up ${replicas.topped_up} replica${replicas.topped_up === 1 ? '' : 's'}`)
+
+  const stuck = (report.partial || 0) + (report.failed || 0) + (report.deferred || 0) + (replicas.failed || 0)
+  let text = done.length ? `${done.join(', ')}.` : 'Nothing was changed.'
+  text = text[0].toUpperCase() + text.slice(1)
+  if (run.cancelled) text = `Cancelled. ${text} Enforce again to do the rest.`
+  if (stuck > 0) text += ` ${stuck} file${stuck === 1 ? '' : 's'} could not be finished — nothing was lost, try again.`
+  if (replicas.short > 0) {
+    text += ` ${replicas.short} replica${replicas.short === 1 ? ' is' : 's are'} a shard short and will be topped up when the cloud takes it.`
+  }
+  return { tone: stuck > 0 || run.cancelled ? 'warn' : 'success', text }
+}

@@ -125,6 +125,7 @@ status each is sent with:
 | `PARSE_ERROR` | 400 | A multipart body could not be read |
 | `QUOTA_EXCEEDED` | 507 | An upload, copy or move would take a folder past a storage policy's quota |
 | `ENFORCE_BLOCKED` | 409 | A storage policy cannot be enforced on the folder, or has nothing to enforce; the message says why |
+| `ENFORCE_BUSY` | 409 | The folder's storage policy is already being enforced; cancel that run or wait |
 | `TOO_LARGE` | 413 | An upload request over the 2 GiB ceiling |
 | `MISSING_FILE` | 400 | A multipart upload with no file in it |
 | `BAD_PATH` | 400 | An upload's folder path is not a plain name, or climbs out of its folder |
@@ -1443,17 +1444,27 @@ accounts?, scheme?, quotas?: [{dir, policy, limit, used}], free?}`. `source` is
 the folder the policy is assigned to; `quotas` is every quota at or above the
 folder, nearest first, and `free` the room under the tightest.
 
-Enforcing moves the files already under the folder onto the policy's default
-clouds. The precheck reads the index only: `{dir, policy_id, policy, possible,
-blocked, reason?, checks: [{part, state, detail}], files, moving, rebuilt,
-bytes, left_out?, warnings?}`. `part` is `clouds`, `replication` or `quota`;
-`state` is `todo` (enforcing does it), `auto` (the replication worker does it,
-at the vault's pace), `ok` or `blocked`, with the reason in `detail`. `possible`
-is true only when there are files to move and nothing stops them; otherwise
+Enforcing brings what is already under the folder into line: files are moved
+onto the policy's default clouds, then a replica is made for each file that
+should have one and does not. What is in place is left alone — a part on the
+right cloud is not copied, a current replica is not made again, a short one is
+only topped up. The precheck reads the index only: `{dir, policy_id, policy,
+possible, blocked, reason?, checks: [{part, state, detail}], files, moving,
+rebuilt, bytes, replicas, replica_bytes, left_out?, warnings?}`. `part` is
+`clouds`, `replication` or `quota`; `state` is `todo` (enforcing does it),
+`auto` (the replication worker has it in hand), `ok` or `blocked`, with the
+reason in `detail`. `possible` is true when some part is `todo`; otherwise
 `reason` says why, and `blocked` tells a refusal from "nothing to do".
-`left_out` lists folders inside that have a policy of their own. The run is a
-[move between clouds](#post-apirelocate): follow it with `GET /api/relocate/runs`
-and stop it with `DELETE /api/relocate/runs/{run}`.
+`left_out` lists folders inside that have a policy of their own.
+
+The run is a background job, listed with the
+[moves between clouds](#get-apirelocateruns--delete-apirelocaterunsrun): its
+entry in `GET /api/relocate/runs` has `enforcing: <folder>`, `at.replicating`
+is true while a replica is being made, and its `report` adds `replicas: {made,
+topped_up, short?, in_place?, failed?, stopped?}`. `DELETE
+/api/relocate/runs/{run}` cancels it; everything it finished is kept and
+enforcing again does the rest. A second job for a folder that has one running
+is `409 ENFORCE_BUSY`.
 
 A quota may not be larger than one enclosing it: an assignment or a change that
 would make it so is `400`. Anything that would take a folder past a quota is

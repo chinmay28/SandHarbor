@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { COLORS, FONT, KIND_ICONS, accountColor, formatBytes } from '../theme'
 import { api } from '../api'
-import { quotaShortfall } from '../storagePolicy'
+import { enforcementOutcome, quotaShortfall } from '../storagePolicy'
 import { Banner, Button, Modal, Spinner } from './ui'
 import { SPACE_QUOTA, spaceLabel, spaceOf, spaceTitle, tightClouds } from '../space'
 import { archivePicks, describeExtract, describePicks, totalBytes } from '../upload'
@@ -1347,9 +1347,11 @@ export function RelocationRunCard({ run, onStop }) {
           fontFamily: FONT.mono, fontSize: '10.5px', color: COLORS.textMuted, marginBottom: '8px',
         }}>
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {at.recoding
-              ? 'rebuilding — the whole file comes down and goes back up…'
-              : 'copying shards between clouds…'}
+            {at.replicating
+              ? 'making its replica…'
+              : at.recoding
+                ? 'rebuilding — the whole file comes down and goes back up…'
+                : 'copying shards between clouds…'}
           </span>
           {total > 0 && (
             <span style={{ flexShrink: 0 }}>
@@ -1385,7 +1387,7 @@ export function RelocationRunCard({ run, onStop }) {
           <span style={{ fontFamily: FONT.sans, fontSize: '11px', color: COLORS.textMuted }}>
             {run.label} — running on the machine, you can close this page.
           </span>
-          {onStop && <Button size="sm" variant="ghost" onClick={onStop}>Stop</Button>}
+          {onStop && <Button size="sm" variant="ghost" onClick={onStop}>{run.enforcing ? 'Cancel' : 'Stop'}</Button>}
         </div>
       )}
     </div>
@@ -1406,6 +1408,21 @@ export function FinishedRelocation({ run, onDismiss }) {
           Every file that finished is already on the chosen clouds. Running the same move
           again picks up the rest.
         </div>
+      </Banner>
+    )
+  }
+
+  /* An enforcement moves files and makes replicas, so it has its own
+     sentence — the same one its own dialog gives. */
+  if (run.enforcing) {
+    const outcome = enforcementOutcome(run)
+    return (
+      <Banner tone={outcome.tone} onDismiss={onDismiss}>
+        <div>{run.label}</div>
+        <div style={{ marginTop: '4px' }}>{outcome.text}</div>
+        {(run.report?.warnings || []).slice(0, 3).map((w, i) => (
+          <div key={i} style={{ marginTop: '4px', fontSize: '11px' }}>{w}</div>
+        ))}
       </Banner>
     )
   }

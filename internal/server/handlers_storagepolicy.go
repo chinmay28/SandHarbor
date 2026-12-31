@@ -159,15 +159,20 @@ type storagePolicyEnforceRequest struct {
 	Path string `json:"path"`
 }
 
-// handleStoragePolicyEnforce brings the files under a folder onto its
-// policy's default clouds. The precheck is asked first, and a policy that
-// cannot be enforced is refused with 409 and the precheck's own reason, the
-// precheck riding along — nothing starts.
+// handleStoragePolicyEnforce brings what is under a folder into line with
+// its policy: files onto the policy's default clouds, and a replica for each
+// file that should have one and does not. The precheck is asked first, and a
+// policy that cannot be enforced — or has nothing left to enforce — is
+// refused with 409 and the precheck's own reason, the precheck riding along.
+// Nothing starts.
 //
-// What does start is a move between clouds like any other, so it runs the way
-// the browser's moves do: detached, on the machine, reported by
-// GET /api/relocate/runs and stopped by DELETE /api/relocate/runs/{run}. The
-// answer is 202 and the run.
+// What does start is a background job on the machine, never tied to the
+// request: the answer is 202 and the run, which carries the folder in
+// `enforcing`. It is reported by GET /api/relocate/runs beside the moves
+// between clouds and cancelled the way they are, DELETE
+// /api/relocate/runs/{run}. Cancelling loses nothing — every file moved or
+// replicated is committed — and enforcing again does only what is left. One
+// job at a time for a folder: a second is 409 ENFORCE_BUSY.
 func (s *Server) handleStoragePolicyEnforce(w http.ResponseWriter, r *http.Request) {
 	var req storagePolicyEnforceRequest
 	if err := decodeJSON(r, &req); err != nil {
@@ -192,10 +197,14 @@ func (s *Server) handleStoragePolicyEnforce(w http.ResponseWriter, r *http.Reque
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), relocateTimeout)
-	ticket, err := s.relocations.start("Storage policy “"+check.Policy+"” — "+check.Dir, true, cancel)
+	ticket, err := s.relocations.startEnforcement("Storage policy “"+check.Policy+"” — "+check.Dir, check.Dir, cancel)
 	if err != nil {
 		cancel()
-		writeError(w, http.StatusConflict, err.Error(), "RELOCATE_BUSY")
+		code := "RELOCATE_BUSY"
+		if errors.As(err, &errEnforcing{}) {
+			code = "ENFORCE_BUSY"
+		}
+		writeError(w, http.StatusConflict, err.Error(), code)
 		return
 	}
 	go func() {
@@ -205,13 +214,13 @@ func (s *Server) handleStoragePolicyEnforce(w http.ResponseWriter, r *http.Reque
 			// As for any move: work with nobody watching is still use.
 			s.noteExternalActivity()
 		})
-		// Stopped is not failed: every file that finished is committed, and
+		// Cancelled is not failed: every file that finished is committed, and
 		// enforcing again picks up the rest.
 		cancelled := ctx.Err() != nil
 		if err != nil && (cancelled || errors.Is(err, vault.ErrCannotEnforce)) {
 			// The second is the folder brought into line between the precheck
-			// and the run — by a move somebody else made — which is the
-			// outcome asked for, not a failure.
+			// and the run — by a move somebody else made, or the replication
+			// worker — which is the outcome asked for, not a failure.
 			err = nil
 		}
 		ticket.finish(report, err, cancelled)

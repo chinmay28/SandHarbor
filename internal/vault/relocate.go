@@ -165,6 +165,12 @@ type RelocationProgress struct {
 	// when it finishes, because the rebuild reuses the migration machinery and
 	// that reports nothing until it commits.
 	Recoding bool `json:"recoding,omitempty"`
+
+	// Replicating marks a file whose replica is being made or topped up
+	// rather than its parts moved: the second half of enforcing a storage
+	// policy (policyenforce.go), and never set by a plain relocation. Its
+	// bytes land when the file is done.
+	Replicating bool `json:"replicating,omitempty"`
 }
 
 // PartMove is one copy of one part of one file changing accounts.
@@ -350,12 +356,18 @@ type RelocationReport struct {
 	// Bytes is how much was actually copied between accounts.
 	Bytes int64 `json:"bytes"`
 
+	// Replicas is what enforcing a storage policy did about replicas, after
+	// the move. Nil on a plain relocation, and on an enforcement that had
+	// none to make.
+	Replicas *ReplicaTally `json:"replicas,omitempty"`
+
 	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Done reports whether every file in scope ended up on the chosen accounts.
 func (r *RelocationReport) Done() bool {
-	return r != nil && r.Partial == 0 && r.Failed == 0 && r.Deferred == 0
+	return r != nil && r.Partial == 0 && r.Failed == 0 && r.Deferred == 0 &&
+		(r.Replicas == nil || r.Replicas.Failed == 0)
 }
 
 // PlanRelocation answers what Relocate would do to a file or a folder, without
