@@ -874,12 +874,7 @@ func (v *Vault) nextReplicateLocked(now time.Time) replicatePick {
 	reachableOf := func(p *ReplicationPolicy) int {
 		n, ok := reach[p]
 		if !ok {
-			n = p.TotalShards
-			for _, id := range p.Accounts {
-				if _, rested := resting[id]; rested {
-					n--
-				}
-			}
+			n = replicaReach(p, resting)
 			reach[p] = n
 		}
 		return n
@@ -908,22 +903,9 @@ func (v *Vault) nextReplicateLocked(now time.Time) replicatePick {
 			continue
 		}
 
-		topUp, cost := false, e.Size
-		if v.replicaFitsLocked(e, p) {
-			gaps := awakeGaps(replicaGaps(e.Replica, p.Accounts), resting)
-			if len(gaps) == 0 {
-				continue
-			}
-			// One shard is a k-th of the file, and a whole replica — n of
-			// them — is charged as the file's size.
-			topUp, cost = true, e.Size*int64(len(gaps))/int64(p.TotalShards)
-		} else {
-			if reachable < p.DataShards {
-				continue
-			}
-			if r := e.Replica; r != nil && r.Recoverable() && r.Redundancy() > reachable {
-				continue
-			}
+		topUp, cost, ok := v.replicaWorkLocked(e, p, resting, reachable)
+		if !ok {
+			continue
 		}
 
 		switch {
@@ -949,6 +931,43 @@ func (v *Vault) nextReplicateLocked(now time.Time) replicatePick {
 		wait = until.Sub(now)
 	}
 	return replicatePick{wait: wait}
+}
+
+// replicaReach is how many of a policy's clouds are taking writes: all of
+// them, less the ones being rested.
+func replicaReach(p *ReplicationPolicy, resting map[string]string) int {
+	n := p.TotalShards
+	for _, id := range p.Accounts {
+		if _, rested := resting[id]; rested {
+			n--
+		}
+	}
+	return n
+}
+
+// replicaWorkLocked judges what a file without a current replica needs, and
+// whether it can be started now. A replica that fits is honoured: only the
+// shards it is missing are put on, and it is never made again. One that does
+// not fit is made whole. ok is false when a rested cloud stands in the way —
+// see nextReplicateLocked for the three cases. reachable is replicaReach of
+// the policy. The caller must hold mu.
+func (v *Vault) replicaWorkLocked(e *Entry, p *ReplicationPolicy, resting map[string]string, reachable int) (topUp bool, cost int64, ok bool) {
+	if v.replicaFitsLocked(e, p) {
+		gaps := awakeGaps(replicaGaps(e.Replica, p.Accounts), resting)
+		if len(gaps) == 0 {
+			return false, 0, false
+		}
+		// One shard is a k-th of the file, and a whole replica — n of
+		// them — is charged as the file's size.
+		return true, e.Size * int64(len(gaps)) / int64(p.TotalShards), true
+	}
+	if reachable < p.DataShards {
+		return false, 0, false
+	}
+	if r := e.Replica; r != nil && r.Recoverable() && r.Redundancy() > reachable {
+		return false, 0, false
+	}
+	return false, e.Size, true
 }
 
 // claimReplicate takes up the next file, if there is one, the window has

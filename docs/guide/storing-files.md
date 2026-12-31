@@ -316,7 +316,36 @@ its upload folder as its account's storage limit, and an upload past it is
 refused the way Immich refuses one ("Quota has been exceeded!").
 
 Default clouds apply to files stored from then on; files already there stay
-where they are until [moved to other clouds](#changing-an-existing-files-code-or-clouds).
+where they are until the policy is **enforced**. In **Vault settings › Storage
+policies**, each folder a policy is on has an **Enforce now** button. It opens
+a precheck, worked out from the index without contacting a cloud, with one line
+for each part of the policy:
+
+- **Default clouds** — how many files would move onto the policy's clouds and
+  how much would be copied. It is a
+  [move to other clouds](#changing-an-existing-files-code-or-clouds): only the
+  parts on the wrong cloud are copied.
+- **Replication** — how many files get a replica. A file that already has its
+  replica on the right clouds is left as it is, and one whose replica is only
+  short of a shard gets that shard rather than a new replica. The replicas are
+  made straight away instead of waiting their turn at the vault's pace; they
+  are still counted against the replication meter.
+- **Quota** — how full the folder is. A folder over its quota stays over:
+  nothing is ever removed to enforce one.
+
+Enforcing does only what is out of place, and when nothing is, it says so and
+starts nothing. It runs as a background job on the server, one file at a time,
+so the page can be closed. While it runs, the folder's line shows how far it
+has got and a **Cancel** button. Cancelling keeps every file already moved or
+replicated, and enforcing again does the rest. One job runs per folder.
+
+When the policy cannot be enforced the button is disabled and the precheck says
+why: one of the policy's clouds is not connected on this machine, the placement
+policy does not allow the move, parts sit on a cloud that is gone, replication
+is not set up or is paused, a replication cloud is being rested after refusing
+writes, or the folder is over its quota. A folder inside with a policy of its
+own is left out and enforced from its own line.
+
 A policy travels with its folder when the folder is moved or renamed and goes
 when the folder is deleted. Disconnecting a cloud takes it out of every
 policy's default clouds, and a policy that replicated to it goes back to the

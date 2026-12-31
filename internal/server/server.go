@@ -614,7 +614,11 @@ func (s *Server) Handler() (http.Handler, error) {
 		"PUT /api/storage-policies/{id}":    s.handleStoragePolicySet,
 		"DELETE /api/storage-policies/{id}": s.handleStoragePolicyDelete,
 		"POST /api/storage-policies/assign": s.handleStoragePolicyAssign,
-		"POST /api/vault/backup":            s.handleVaultBackup,
+		// Enforcing one on the folder it is assigned to: the precheck, which
+		// says what would move or why nothing can, and the move itself.
+		"GET /api/storage-policies/enforce":  s.handleStoragePolicyPrecheck,
+		"POST /api/storage-policies/enforce": s.handleStoragePolicyEnforce,
+		"POST /api/vault/backup":             s.handleVaultBackup,
 		// Files and folders kept on this machine's disk, as sealed parts,
 		// until a date. See handlers_cache.go and vault/localcache.go.
 		"GET /api/cache":         s.handleCacheStatus,

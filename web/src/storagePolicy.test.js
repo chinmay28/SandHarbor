@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  assignedTo, policiesStatusLine, policySummary, quotaFromInput, quotaOverParent, quotaShortfall,
+  assignedTo, enforceMark, enforcePartName, enforceVerdict, enforcementOutcome, enforcingRun, policiesStatusLine,
+  runFraction, policySummary, quotaFromInput, quotaOverParent, quotaShortfall,
   quotaToInput, replicaSchemeName, tightestQuota,
 } from './storagePolicy.js'
 
@@ -77,4 +78,55 @@ test('a quota larger than one enclosing it is caught before the save', () => {
   assert.equal(quotaOverParent(above, 0), null)
   assert.match(quotaOverParent(above, 2000), /cannot be allowed more/)
   assert.equal(quotaOverParent(null, 2000), null)
+})
+
+test('an enforcement precheck is summed up by whether it can go ahead', () => {
+  assert.equal(enforceVerdict(null), null)
+  assert.equal(enforceVerdict({ possible: true, checks: [{ part: 'clouds', state: 'todo', detail: 'x' }] }), null)
+
+  const quota = { part: 'quota', state: 'blocked', detail: '/a is over its quota.' }
+  assert.deepEqual(
+    enforceVerdict({ possible: true, checks: [{ part: 'clouds', state: 'todo' }, quota] }),
+    { tone: 'warn', text: 'This can go ahead, but not everything will be in line after: /a is over its quota.' })
+
+  assert.deepEqual(
+    enforceVerdict({ possible: false, blocked: true, reason: 'Two clouds are not connected.', checks: [] }),
+    { tone: 'error', text: 'Two clouds are not connected.' })
+  assert.deepEqual(
+    enforceVerdict({ possible: false, blocked: false, reason: 'Nothing to do: all 3 files are in place.', checks: [] }),
+    { tone: 'success', text: 'Nothing to do: all 3 files are in place.' })
+})
+
+test('each line of a precheck has a mark and a heading', () => {
+  assert.equal(enforceMark('blocked').tone, 'error')
+  assert.equal(enforceMark('todo').glyph, '→')
+  assert.equal(enforceMark('something new').tone, 'info')
+  assert.equal(enforcePartName('clouds'), 'Default clouds')
+  assert.equal(enforcePartName('other'), 'other')
+})
+
+test('a folder finds the job enforcing its policy among the running moves', () => {
+  const runs = [
+    { id: '1', label: '/x' },
+    { id: '2', enforcing: '/photos', done: true },
+    { id: '3', enforcing: '/photos', at: { bytes: 25, total: 100 } },
+  ]
+  assert.equal(enforcingRun(runs, '/photos').id, '3')
+  assert.equal(enforcingRun(runs, '/docs'), null)
+  assert.equal(enforcingRun(null, '/photos'), null)
+  assert.equal(runFraction(runs[2]), 0.25)
+  assert.equal(runFraction(runs[0]), null)
+})
+
+test('an enforcement is summed up by what it did', () => {
+  assert.deepEqual(
+    enforcementOutcome({ report: { relocated: 4, bytes: 2048, replicas: { made: 2, topped_up: 1 } } }),
+    { tone: 'success', text: "Moved 4 files onto the policy's clouds (2 KB), made 2 replicas, topped up 1 replica." })
+  assert.deepEqual(
+    enforcementOutcome({ cancelled: true, report: { replicas: { made: 1, stopped: true } } }),
+    { tone: 'warn', text: 'Cancelled. Made 1 replica. Enforce again to do the rest.' })
+  assert.equal(
+    enforcementOutcome({ report: { relocated: 1, failed: 1, replicas: { failed: 1 } } }).text,
+    "Moved 1 file onto the policy's clouds. 2 files could not be finished — nothing was lost, try again.")
+  assert.equal(enforcementOutcome({ error: 'the vault was locked.' }).tone, 'error')
 })

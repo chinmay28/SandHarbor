@@ -112,3 +112,84 @@ export function quotaOverParent(standingAbove, quotaBytes) {
   }
   return null
 }
+
+/* How one line of an enforcement precheck is drawn: its mark and its tone.
+   "todo" is what enforcing will do, "auto" what happens without it, and
+   "blocked" what cannot happen as things stand. */
+export function enforceMark(state) {
+  return {
+    ok: { glyph: '✓', tone: 'success' },
+    todo: { glyph: '→', tone: 'accent' },
+    auto: { glyph: '↻', tone: 'info' },
+    blocked: { glyph: '✗', tone: 'error' },
+  }[state] || { glyph: '·', tone: 'info' }
+}
+
+const ENFORCE_PARTS = { clouds: 'Default clouds', replication: 'Replication', quota: 'Quota' }
+
+/* A part of a policy, as a heading. */
+export function enforcePartName(part) {
+  return ENFORCE_PARTS[part] || part
+}
+
+/* The precheck's verdict in one banner: whether the button is live, and when
+   it is not, why — as a refusal when something stands in the way and as plain
+   news when everything is already in line. Null while there is something to
+   do and nothing to say about it. */
+export function enforceVerdict(precheck) {
+  if (!precheck) return null
+  const blocked = (precheck.checks || []).filter((c) => c.state === 'blocked')
+  if (precheck.possible) {
+    /* It can go ahead, but a part of the policy will still not hold after:
+       said, so "enforced" is not read as more than it is. */
+    return blocked.length > 0
+      ? { tone: 'warn', text: `This can go ahead, but not everything will be in line after: ${blocked[0].detail}` }
+      : null
+  }
+  return {
+    tone: precheck.blocked ? 'error' : 'success',
+    text: precheck.reason || 'There is nothing to enforce.',
+  }
+}
+
+/* The background job enforcing the policy on a folder, if one is going: the
+   run among the machine's moves that names this folder and is not done. */
+export function enforcingRun(runs, dir) {
+  return (runs || []).find((run) => run.enforcing === dir && !run.done) || null
+}
+
+/* How far a run has got, 0 to 1, by the bytes it said it would copy. Null
+   before it has said. */
+export function runFraction(run) {
+  const total = run?.at?.total || 0
+  if (total <= 0) return null
+  return Math.min(1, (run.at.bytes || 0) / total)
+}
+
+/* What an enforcement came to, in a sentence and a tone: what was moved,
+   what replicas were made, and what could not be done. Cancelled is an
+   outcome, not a failure — everything it finished is kept. */
+export function enforcementOutcome(run) {
+  if (run.error) {
+    return { tone: 'error', text: `Enforcing stopped: ${run.error} Everything that finished is kept; enforce again to do the rest.` }
+  }
+  const report = run.report || {}
+  const replicas = report.replicas || {}
+  const done = []
+  const moved = (report.relocated || 0)
+  if (moved > 0) {
+    done.push(`moved ${moved} file${moved === 1 ? '' : 's'} onto the policy's clouds${report.bytes ? ` (${sizeLabel(report.bytes)})` : ''}`)
+  }
+  if (replicas.made > 0) done.push(`made ${replicas.made} replica${replicas.made === 1 ? '' : 's'}`)
+  if (replicas.topped_up > 0) done.push(`topped up ${replicas.topped_up} replica${replicas.topped_up === 1 ? '' : 's'}`)
+
+  const stuck = (report.partial || 0) + (report.failed || 0) + (report.deferred || 0) + (replicas.failed || 0)
+  let text = done.length ? `${done.join(', ')}.` : 'Nothing was changed.'
+  text = text[0].toUpperCase() + text.slice(1)
+  if (run.cancelled) text = `Cancelled. ${text} Enforce again to do the rest.`
+  if (stuck > 0) text += ` ${stuck} file${stuck === 1 ? '' : 's'} could not be finished — nothing was lost, try again.`
+  if (replicas.short > 0) {
+    text += ` ${replicas.short} replica${replicas.short === 1 ? ' is' : 's are'} a shard short and will be topped up when the cloud takes it.`
+  }
+  return { tone: stuck > 0 || run.cancelled ? 'warn' : 'success', text }
+}
