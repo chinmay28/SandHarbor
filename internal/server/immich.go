@@ -116,7 +116,12 @@ func (a immichSessions) Login(password string) (string, error) {
 		return "", err
 	}
 	a.s.syncAfterUnlock(v)
-	return a.s.sessions.issue()
+	// On the server's own timeout, not the one chosen in Vault settings:
+	// Immich's phone app is signed out when its session lapses, and a
+	// server set up for it was started with a long --idle-timeout for that
+	// reason. A shorter Auto-lock chosen on the page is about a browser
+	// somebody walked away from, and does not reach here. See autolock.go.
+	return a.s.sessions.issuePinned(a.s.serverIdleTimeout())
 }
 
 func (a immichSessions) unlocked() bool {

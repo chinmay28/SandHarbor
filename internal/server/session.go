@@ -21,6 +21,10 @@ const DefaultIdleTimeout = 30 * time.Minute
 type session struct {
 	expiry time.Time
 
+	// timeout is this session's own idle timeout, for one that does not
+	// follow the store's; zero follows the store's. See issuePinned.
+	timeout time.Duration
+
 	// inFlight counts the requests under this token that have begun and not
 	// yet returned. A session with one is in use whatever its expiry says: a
 	// folder of films takes longer to arrive than the idle timeout, and a
@@ -39,10 +43,9 @@ type session struct {
 // use — when it begins, and again when it ends, so a request that outlasts
 // the timeout is followed by a full timeout's grace rather than none.
 type sessionStore struct {
+	mu          sync.Mutex
 	idleTimeout time.Duration
-
-	mu       sync.Mutex
-	sessions map[string]*session // token -> session
+	sessions    map[string]*session // token -> session
 }
 
 func newSessionStore(idleTimeout time.Duration) *sessionStore {
@@ -52,8 +55,51 @@ func newSessionStore(idleTimeout time.Duration) *sessionStore {
 	return &sessionStore{idleTimeout: idleTimeout, sessions: map[string]*session{}}
 }
 
-// issue mints a new session token.
+// setIdleTimeout changes how long a session lasts unused, for the sessions
+// already live as well as the ones to come. Each live session's deadline
+// moves by the difference, so it still stands one timeout after that session
+// was last used: a shorter timeout is not put off until the old one has run
+// out, and a longer one does not wait for the next request to take effect.
+func (s *sessionStore) setIdleTimeout(idleTimeout time.Duration) {
+	if idleTimeout <= 0 {
+		idleTimeout = DefaultIdleTimeout
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delta := idleTimeout - s.idleTimeout
+	s.idleTimeout = idleTimeout
+	for _, sess := range s.sessions {
+		// A session with a timeout of its own keeps it.
+		if sess.timeout == 0 {
+			sess.expiry = sess.expiry.Add(delta)
+		}
+	}
+}
+
+// timeoutOf is how long a session lasts unused: its own timeout if it has
+// one, the store's otherwise. Called with the lock held.
+func (s *sessionStore) timeoutOf(sess *session) time.Duration {
+	if sess.timeout > 0 {
+		return sess.timeout
+	}
+	return s.idleTimeout
+}
+
+// issue mints a new session token, for a session that follows the store's
+// idle timeout — including any later change to it.
 func (s *sessionStore) issue() (string, error) {
+	return s.issuePinned(0)
+}
+
+// issuePinned mints a token for a session with an idle timeout of its own,
+// which setIdleTimeout leaves alone. For a client that was promised the
+// timeout the server was started with, whatever is chosen afterwards. Zero
+// or less pins nothing: the session follows the store's.
+func (s *sessionStore) issuePinned(timeout time.Duration) (string, error) {
+	if timeout < 0 {
+		timeout = 0
+	}
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
@@ -62,7 +108,9 @@ func (s *sessionStore) issue() (string, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sessions[token] = &session{expiry: time.Now().Add(s.idleTimeout)}
+	sess := &session{timeout: timeout}
+	sess.expiry = time.Now().Add(s.timeoutOf(sess))
+	s.sessions[token] = sess
 	return token, nil
 }
 
@@ -104,7 +152,7 @@ func (s *sessionStore) validate(token string) bool {
 	if sess == nil {
 		return false
 	}
-	sess.expiry = now.Add(s.idleTimeout)
+	sess.expiry = now.Add(s.timeoutOf(sess))
 	return true
 }
 
@@ -141,7 +189,7 @@ func (s *sessionStore) acquire(token string) (release func(), ok bool) {
 	if sess == nil {
 		return nil, false
 	}
-	sess.expiry = now.Add(s.idleTimeout)
+	sess.expiry = now.Add(s.timeoutOf(sess))
 	sess.inFlight++
 
 	var once sync.Once
@@ -153,7 +201,7 @@ func (s *sessionStore) acquire(token string) (release func(), ok bool) {
 			// meanwhile must stay revoked.
 			if current, held := s.sessions[token]; held && current == sess {
 				sess.inFlight--
-				sess.expiry = time.Now().Add(s.idleTimeout)
+				sess.expiry = time.Now().Add(s.timeoutOf(sess))
 			}
 		})
 	}, true

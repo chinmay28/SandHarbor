@@ -570,10 +570,23 @@ func TestOpenKitRejections(t *testing.T) {
 	}
 
 	t.Run("a typo is caught before the KDF runs", func(t *testing.T) {
+		// The check symbol is five bits, so one slip in 32 gets past it and is
+		// then a wrong code like any other. Which slips those are depends on
+		// the code, and the code is random — so find a transposition this
+		// code's check does catch, rather than assume the first one is.
 		bare := strings.ReplaceAll(fingerprint.Code, "-", "")
-		swapped := bare[:3] + string(bare[4]) + string(bare[3]) + bare[5:]
-		if swapped == bare {
-			t.Skip("this code has no distinct adjacent pair in the first group")
+		swapped := ""
+		for i := 0; i+1 < len(bare)-1 && swapped == ""; i++ {
+			if bare[i] == bare[i+1] {
+				continue
+			}
+			try := bare[:i] + string(bare[i+1]) + string(bare[i]) + bare[i+2:]
+			if _, err := NormalizeKitCode(try); errors.Is(err, ErrKitCodeTypo) {
+				swapped = try
+			}
+		}
+		if swapped == "" {
+			t.Skip("no adjacent transposition of this code is caught by its check symbol")
 		}
 		if _, err := OpenKit(sealedKit, swapped); !errors.Is(err, ErrKitCodeTypo) {
 			t.Fatalf("got %v, want ErrKitCodeTypo", err)
@@ -1336,5 +1349,42 @@ func TestKitImportAsASecondInstanceSharesTheVault(t *testing.T) {
 	pi.Lock()
 	if err := pi.Unlock(testPassword); err != nil {
 		t.Errorf("the second instance does not unlock under the vault's password: %v", err)
+	}
+}
+
+// The check symbol is five bits: it catches 31 slips in 32, not all of them.
+// This pins that rate, so that nobody reads the check as a guarantee and
+// writes a test (or a message) that holds only most of the time.
+func TestKitCodeCheckCatchesMostTyposNotAll(t *testing.T) {
+	caught, total := 0, 0
+	for n := 0; n < 40; n++ {
+		code, err := NewKitCode()
+		if err != nil {
+			t.Fatalf("NewKitCode: %v", err)
+		}
+		bare := strings.ReplaceAll(code, "-", "")
+		if _, err := NormalizeKitCode(bare); err != nil {
+			t.Fatalf("a code as minted is refused: %v", err)
+		}
+		// Every adjacent transposition within the 24 symbols of entropy.
+		for i := 0; i+1 < len(bare)-1; i++ {
+			if bare[i] == bare[i+1] {
+				continue
+			}
+			swapped := bare[:i] + string(bare[i+1]) + string(bare[i]) + bare[i+2:]
+			total++
+			if _, err := NormalizeKitCode(swapped); errors.Is(err, ErrKitCodeTypo) {
+				caught++
+			}
+		}
+	}
+	// 31/32 is 96.9%. Some 880 trials put the count within a few percent of
+	// that; the bounds are wide enough that chance does not fail this.
+	rate := float64(caught) / float64(total)
+	if rate < 0.90 {
+		t.Errorf("the check caught %d of %d transpositions (%.1f%%), want about 97%%", caught, total, 100*rate)
+	}
+	if caught == total {
+		t.Errorf("the check caught all %d transpositions; a five-bit check cannot, so something else is refusing them", total)
 	}
 }

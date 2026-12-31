@@ -63,7 +63,7 @@ Two tiles sit under the cards:
   account or a folder. Its rows are Default clouds, Replication, Storage policies,
   Cloud health,
   Index backup, Machines, Password, Recovery kit, Sub vaults, Film key, Sandy,
-  This machine, Mount as a drive (only when the share is on), Stray parts and
+  This machine, Auto-lock, Mount as a drive (only when the share is on), Stray parts and
   Lost parts. The pages that cover them:
   [Storing files](storing-files.md), [Maintenance](maintenance.md),
   [Vault management](vault-management.md), [Recovery](recovery.md),
@@ -206,7 +206,19 @@ all at once from `🗂` → **Make missing thumbnails**; see
 
 ## Auto-lock
 
-The vault re-locks after the idle timeout (`--idle-timeout`). A request that is
+The vault re-locks after the idle timeout: 30 minutes, unless the server was
+started with another (`--idle-timeout`). **Vault settings → Auto-lock** changes
+it from the page, to anything from 1 minute to 1 day: pick one of the lengths
+offered or type one in minutes or hours. The new timeout applies at once, to the
+sessions already open as well as later ones, and is kept across restarts. It is
+used instead of `--idle-timeout`; **Use the server's** goes back to that. A
+timeout longer than a day can only be given with `--idle-timeout`.
+
+[Immich's apps](immich.md) are not affected by this setting. They stay signed in
+for the server's `--idle-timeout`, and the vault stays unlocked while one of
+them is.
+
+A request that is
 still running, such as an evening-long folder upload, a stream, or a zip
 download, counts as use for as long as it runs. The poll a tab makes every
 minute does not, so a tab left open does not keep the vault unlocked. While an

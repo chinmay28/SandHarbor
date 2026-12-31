@@ -22,7 +22,7 @@ Every `sand` command takes these.
 |---|---|---|
 | `--port` | `8123` | TCP port |
 | `--bind` | `0.0.0.0` | Address to listen on. Any non-loopback bind is logged as a warning: put TLS in front ([Deployment](../guide/deployment.md#reverse-proxy-nginx--tls)) |
-| `--idle-timeout` | `30m` | Lock the vault after this much inactivity. Health pings and folder schedules run only while it is unlocked |
+| `--idle-timeout` | `30m` | Lock the vault after this much inactivity. Health pings and folder schedules run only while it is unlocked. A timeout chosen in **Vault settings → Auto-lock** ([`autolock.json`](#autolockjson)) is used instead |
 | `--webdav` | off | Also serve the vault as a WebDAV share |
 | `--webdav-path` | `/dav` | Where the vault's share is mounted |
 | `--webdav-sub-path` | `/sub` | Where sub vault shares sit, one per sub vault at `<path>/<name>/`, each behind its own password |
@@ -32,6 +32,7 @@ Every `sand` command takes these.
 | `--checksums-every` | `2m` | How often `checksums.gz` is brought up to date after the index changes. `0` writes it only on request |
 | `--tv-discovery-port` | `8124` | UDP port SAND TV broadcasts to when looking for the server. `0` turns discovery off |
 | `--profile` | `$SAND_PROFILE`, else `machine.json` | Pin the [sizing profile](#sizing-to-the-machine): `auto`, `pi5`, `workstation` or `custom` |
+| `--phone` | off | Mark this machine as a phone: no background work (replication, folder policies, re-encryption, pruning), and never the primary. Set by the Android app for the server it carries |
 | `--index-on-every-file` | off | Write the vault file on every upload, new folder and rename, not a few seconds behind them. Slower on a large vault; see below |
 
 **The vault file is written a few seconds behind uploads.** Writing it is
@@ -251,6 +252,23 @@ Two things are deliberately not here. The password stretching (Argon2id,
 not grow with the machine: a workstation compresses, encrypts and overlaps
 round trips faster, but no cloud lets it make requests any faster.
 
+### `autolock.json`
+
+The auto-lock timeout chosen in **Vault settings → Auto-lock** is stored as
+`autolock.json` in the vault's directory, in whole seconds:
+
+```json
+{ "idle_timeout_seconds": 14400 }
+```
+
+It may be 60 (1 minute) to 86400 (1 day), and is used instead of
+`--idle-timeout` while it is there. A missing file, or one with no timeout in
+it, means the server's `--idle-timeout` applies. If the file cannot be read or
+its timeout is out of range, the server logs the reason and uses
+`--idle-timeout`. A timeout longer than a day can only be given with the flag.
+Sessions opened by [Immich's apps](../guide/immich.md) always use
+`--idle-timeout`, whatever this file says.
+
 ## Where things live
 
 **Beside the vault file** (`~/.sand/` by default; `/var/lib/sand/` under
@@ -261,6 +279,7 @@ systemd):
 | `vault.sand` | The encrypted index and every account's credentials, plus vault settings such as the film database key and the assistant's address. Back this up |
 | `vault.sand.reads` | Read-speed history per cloud, by day for 400 days plus an all-time total. Encrypted under a key derived from the vault's, so it opens only with the vault. Safe to delete; counting starts again |
 | `machine.json` | The [sizing choice](#machinejson). Written the first time it is changed |
+| `autolock.json` | The [auto-lock timeout](#autolockjson) chosen on the settings page. Written the first time it is changed |
 | `.sand-vault-*` | A vault write in progress, renamed over `vault.sand` when complete |
 | `.sand-upload-*` | An upload being spooled before it is scattered. The vault's disk needs room for the largest file in flight |
 | `.sand-convert-*`, `.sand-git-*` | Working files for a format conversion and a git mirror. Cleared afterwards |

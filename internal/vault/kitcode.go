@@ -78,8 +78,9 @@ func NewKitCode() (string, error) {
 //
 // Its only job is to tell "you have mistyped this" from "this is the wrong
 // kit". It is not integrity — GCM is integrity — and it cannot say *where* the
-// typo is: five bits over the whole code catch essentially every single-symbol
-// slip and every adjacent transposition, and localise none of them.
+// typo is: five bits over the whole code catch 31 of every 32 slips, whether a
+// single wrong symbol or two swapped, and localise none of them. The one in 32
+// that gets past is a wrong code like any other, refused after the KDF.
 func kitCodeCheck(raw []byte) byte {
 	sum := sha256.Sum256(raw)
 	return kitCodeAlphabet[sum[0]>>3]

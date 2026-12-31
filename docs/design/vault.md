@@ -99,7 +99,8 @@ rebuild) take a key hold (`holdKeys`); a `Lock` that arrives meanwhile is
 remembered and applied when the hold is released.
 
 The server locks the vault once every browser session has been idle past the
-timeout (default 30 minutes, `sand serve --idle-timeout`). Background work that
+timeout (default 30 minutes; `sand serve --idle-timeout`, or **Vault settings →
+Auto-lock**). Background work that
 must not be cut off (a paced re-encryption step, an automation sweep) counts as
 activity for that timer while it runs. See [server](server.md).
 
