@@ -17,7 +17,7 @@ sealed interface ModeChange {
 }
 
 /**
- * What one tap on **Switch** (the strip above the vault, or the launcher
+ * What one tap on **Switch** (the launcher
  * shortcut) does. Unlike the switch in Settings, nothing is saved until the
  * other mode can actually open: a switch that needs an address asks for one
  * first, and backing out of that leaves the app exactly where it was.
@@ -33,7 +33,7 @@ sealed interface QuickSwitch {
     data object Unavailable : QuickSwitch
 }
 
-/** A mode as the strip and the launcher shortcut name it. */
+/** A mode as the launcher shortcut names it. */
 sealed interface ModeLabel {
     /** "On this phone" / "Switch to this phone". */
     data object Phone : ModeLabel
@@ -47,7 +47,7 @@ sealed interface ModeLabel {
 
 /**
  * The decisions behind switching modes, kept here so they are the same
- * wherever a switch is offered — Settings, the strip, the launcher — and
+ * wherever a switch is offered — Settings, the launcher — and
  * can be tested without Android.
  */
 object ModeSwitch {
@@ -74,7 +74,7 @@ object ModeSwitch {
     fun offered(config: AppConfig, canRunHere: Boolean): Boolean =
         toggle(config, canRunHere) != QuickSwitch.Unavailable
 
-    /** The mode the app is in, as the strip shows it. */
+    /** The mode the app is in, as it is named to its owner. */
     fun current(config: AppConfig): ModeLabel = label(config.mode ?: AppMode.REMOTE, config)
 
     /** The mode a switch would go to, as the shortcut names it; null when there is none. */

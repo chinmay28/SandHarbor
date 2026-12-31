@@ -30,10 +30,7 @@
     <string name="retry">Retry</string>
     <string name="open_settings">App settings</string>
 
-    <!-- Switching modes: the strip above the vault, and the launcher shortcut -->
-    <string name="mode_here_phone">On this phone</string>
-    <string name="mode_here_no_server">No server chosen</string>
-    <string name="mode_switch">Switch</string>
+    <!-- Switching modes: the launcher shortcut -->
     <string name="switch_to_phone">Switch to this phone</string>
     <string name="switch_to_server">Switch to %1$s</string>
     <string name="switch_to_any_server">Switch to a server</string>

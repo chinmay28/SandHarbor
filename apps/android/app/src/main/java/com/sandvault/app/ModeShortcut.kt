@@ -46,11 +46,4 @@ object ModeShortcut {
         is ModeLabel.Server -> context.getString(R.string.switch_to_server, target.name)
         ModeLabel.AnyServer -> context.getString(R.string.switch_to_any_server)
     }
-
-    /** "On this phone" / "pi.local": where the app is now. */
-    fun hereLabel(context: Context, here: ModeLabel): String = when (here) {
-        ModeLabel.Phone -> context.getString(R.string.mode_here_phone)
-        is ModeLabel.Server -> here.name
-        ModeLabel.AnyServer -> context.getString(R.string.mode_here_no_server)
-    }
 }

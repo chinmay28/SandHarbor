@@ -59,19 +59,18 @@ The app asks where your vault is.
 
 ## Switching between them
 
-A slim line above the vault always says where the app is — **On this phone**,
-or the server's name (`pi.local`, `vault.example.com`) — with **Switch** at its
-right. Tap it to go to the other mode; long-pressing the app's icon offers the
-same, as **Switch to this phone** or **Switch to pi.local**.
+Long-press the app's icon and tap **Switch to this phone** or **Switch to
+pi.local** to go to the other mode, or use the switch at the top of **App
+settings**. Nothing is drawn above the vault itself.
 
 - Nothing is lost either way. Leaving the phone stops its vault, as turning
   the mode off in settings does, but keeps it; switching back starts it
   again. The server's address is remembered while you are on the phone.
-- If no server has been chosen yet, Switch opens the address screen (type it,
+- If no server has been chosen yet, the shortcut opens the address screen (type it,
   or **Find on this network**). **Continue** opens that server; **Back**
   leaves you on the phone's vault, unchanged.
 - On a phone that cannot run the vault (see above), there is nothing to
-  switch to, so the line shows the server and no Switch.
+  switch to, and the icon offers no shortcut.
 
 ## Settings
 
@@ -82,7 +81,7 @@ no ⚙ button.
 
 | Setting | Mode | What it does |
 |---|---|---|
-| Run the vault on this phone | both | The same switch as the line above the vault, at the top of the settings. On: full stack. Off: thin client, opening a server on another machine — if no address is set yet, the app asks for one as you switch. Each mode keeps its own settings, so switching back finds them as you left them. |
+| Run the vault on this phone | both | At the top of the settings. On: full stack. Off: thin client, opening a server on another machine — if no address is set yet, the app asks for one as you switch. Each mode keeps its own settings, so switching back finds them as you left them. |
 | Server address, Find servers | thin client | Which server the app opens. |
 | Serve other devices on this network | full stack | Off: only this phone can reach its vault. On: a laptop's browser, SAND TV or another phone on the same Wi-Fi can open it at `http://<phone's address>:8123`, with the vault password. The connection is not encrypted, as with any SAND server on plain HTTP. |
 | Keep running when the app is closed | full stack | Off: the vault stops when you leave the app. On: uploads carry on, and other devices can still reach it; a notification says it is running and has a **Stop** button. |

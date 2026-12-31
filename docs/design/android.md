@@ -39,16 +39,18 @@ bridge, downloads, the share sheet, navigation rules — is the same code keyed 
 that origin. Each origin has its own cookies and storage in the web view, so
 switching mode never mixes the two vaults' sessions.
 
-**Switching.** Three places switch mode — the switch in Settings, the one-line
-strip above the web view (`mode_strip`: where the app is, and **Switch**), and
-a dynamic launcher shortcut (`ModeShortcut`, action `SWITCH_MODE`, labelled for
-the mode a tap goes to) — and `core/ModeSwitch` decides for all three:
+**Switching.** Two places switch mode — the switch in Settings and a dynamic
+launcher shortcut (`ModeShortcut`, action `SWITCH_MODE`, labelled for the mode
+a tap goes to) — and `core/ModeSwitch` decides for both. Nothing sits above
+the web view: a strip there took a line from every page to say what the
+page's own header already could.
+
 `toggle` says what a tap does (apply, ask for an address first, or nothing on a
 phone with no server), `current`/`target` name the modes. A switch writes the
 mode and nothing else, and `MainActivity.pickUpSettings` applies it exactly as
 it applies a change made in Settings: the phone's server stopped or started,
 the web view reopened on the other origin. With no address remembered, the
-strip and the shortcut open `SetupActivity` with the server card picked and save
+shortcut opens `SetupActivity` with the server card picked and saves
 nothing until **Continue**, so Back returns to the phone's vault as it was.
 
 ## The server on the phone
@@ -158,7 +160,7 @@ apps/android/
 │                Origin, NavigationPolicy, AppConfig, ServerLaunch (+ DnsList,
 │                MachineName), ServerSupervisor (+ RestartPolicy, StaleServers),
 │                Health, Bridge, Transfers, FileNames, DiscoveryProtocol,
-│                ModeSwitch (what Settings, the strip and the shortcut do)
+│                ModeSwitch (what Settings and the shortcut do)
 └── app/         the Android shell around it:
                  MainActivity (web view), PageBridge + assets/sand-bridge.js,
                  ServerService + LocalServer + DnsWatcher, Downloads, Sharing,
