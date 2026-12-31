@@ -198,7 +198,7 @@ class TestVaultLifecycle:
         assert {"local", "s3", "webdav", "gdrive", "dropbox",
                 "onedrive", "box", "icloud", "proton", "mega", "jottacloud",
                 "synccom", "tresorit", "icedrive", "drime", "filen", "internxt",
-                "zoho"} <= kinds
+                "zoho", "terabox"} <= kinds
         for spec in specs:
             assert spec["label"] and spec["description"]
             assert isinstance(spec["fields"], list)
@@ -233,7 +233,8 @@ class TestVaultLifecycle:
 
         assert by_kind["local"].get("oauth") is None
         for kind in ("proton", "icloud", "mega", "jottacloud", "synccom",
-                     "tresorit", "icedrive", "drime", "filen", "internxt"):
+                     "tresorit", "icedrive", "drime", "filen", "internxt",
+                     "terabox"):
             assert by_kind[kind].get("oauth") is None, kind
 
         # The token endpoints and app credentials stay on the server.
@@ -1129,7 +1130,7 @@ class TestCLI:
         for kind in ("local", "s3", "webdav", "gdrive", "dropbox",
                      "onedrive", "box", "icloud", "proton", "mega",
                      "jottacloud", "synccom", "tresorit", "icedrive", "drime",
-                     "filen", "internxt", "zoho"):
+                     "filen", "internxt", "zoho", "terabox"):
             assert kind in result.stdout
 
 

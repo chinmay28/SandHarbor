@@ -733,7 +733,7 @@ func TestBoxNamesRoundTripThroughAFlatFolder(t *testing.T) {
 // --- Registry ---------------------------------------------------------------
 
 func TestNewProviderKindsAreRegistered(t *testing.T) {
-	for _, kind := range []Kind{KindOneDrive, KindBox, KindProton, KindZoho} {
+	for _, kind := range []Kind{KindOneDrive, KindBox, KindProton, KindZoho, KindTeraBox} {
 		spec, ok := SpecFor(kind)
 		if !ok {
 			t.Fatalf("no spec registered for %s", kind)

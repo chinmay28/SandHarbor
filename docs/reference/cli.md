@@ -647,8 +647,8 @@ sand remote kinds
 
 Lists every backend and the `--set` keys it takes, with which are required or
 secret. The kinds are `gdrive`, `onedrive`, `dropbox`, `box`, `protoncli`,
-`zoho`, `s3`, `webdav`, `drime`, `filen`, `internxt`, `sftp`, `proton`, `mega`,
-`jottacloud`, `synccom`, `tresorit`, `icedrive` and `local`. For the
+`zoho`, `s3`, `webdav`, `drime`, `terabox`, `filen`, `internxt`, `sftp`,
+`proton`, `mega`, `jottacloud`, `synccom`, `tresorit`, `icedrive` and `local`. For the
 sign-in backends it notes the `SAND_*_CLIENT_ID` variable that saves
 registering an app.
 

@@ -37,6 +37,7 @@ const (
 	KindFilen    Kind = "filen"
 	KindInternxt Kind = "internxt"
 	KindZoho     Kind = "zoho"
+	KindTeraBox  Kind = "terabox"
 
 	// Proton Drive again, reached through Proton's own code — its
 	// command-line client on a computer, or its Drive SDK inside the Android

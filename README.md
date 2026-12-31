@@ -100,9 +100,9 @@ make build
 ./sand serve --port 8123                             # web UI on http://127.0.0.1:8123
 ```
 
-`./sand remote kinds` lists all 19 backends: Google Drive, OneDrive, Dropbox, Box,
+`./sand remote kinds` lists all 20 backends: Google Drive, OneDrive, Dropbox, Box,
 Proton Drive, Zoho WorkDrive, S3-compatible, WebDAV/Nextcloud, SFTP, MEGA,
-Filen, Internxt, Drime, Jottacloud, Sync.com, Tresorit, Icedrive and local
+Filen, Internxt, Drime, TeraBox, Jottacloud, Sync.com, Tresorit, Icedrive and local
 folders. The OAuth ones are quickest from the browser, via **Connect a cloud**.
 Then [connect your accounts](docs/guide/accounts.md).
 
@@ -134,7 +134,7 @@ internal/
   vault/           control plane: encrypted index, accounts, placement, repair, recovery
   archive/ compress/ splitter/ crypto/ sandfile/
                    the pipeline: zstd → erasure code → AES-256-GCM → part files
-  provider/        the 19 storage backends, plus OAuth sign-in
+  provider/        the 20 storage backends, plus OAuth sign-in
   server/          HTTP API, sessions and the embedded web UI (server/dist)
   davfs/           WebDAV view of an unlocked vault
   tvaccess/ tvdiscover/   SAND TV pairing codes and LAN discovery

@@ -33,7 +33,7 @@ Optional capabilities, which the layers above check for rather than assume:
 
 | Interface | For backends that | Examples |
 |---|---|---|
-| `UsageReporter` | can report quota cheaply. It is called on every ping | most backends: Drive, OneDrive, Dropbox, Box, Drime, Filen, Internxt, SFTP (`statvfs@openssh.com`), local folders (the drive they sit on). S3, Zoho and the Proton CLI answer it with their last count |
+| `UsageReporter` | can report quota cheaply. It is called on every ping | most backends: Drive, OneDrive, Dropbox, Box, Drime, TeraBox, Filen, Internxt, SFTP (`statvfs@openssh.com`), local folders (the drive they sit on). S3, Zoho and the Proton CLI answer it with their last count |
 | `UsageMeasurer` | can only be counted, by listing | S3, the Proton CLI, Zoho WorkDrive |
 | `Versioner` | keep every version of an object, so erasing needs a version ID | S3 buckets with versioning, B2's "keep all versions" (`sand vault prune`) |
 | `PingBudgeter` | need longer than the 20-second default to answer a ping | the Proton CLI (2 minutes) |
@@ -68,6 +68,7 @@ Each account can be opened in one of two roles (`provider/replica.go`):
 | `box` | Box | API 2.0, OAuth with rotating refresh tokens |
 | `zoho` | Zoho WorkDrive | WorkDrive API v1, OAuth sent to the account's region |
 | `drime` | Drime | REST API v1 with a pasted token, S3-style multipart past 5 MiB |
+| `terabox` | TeraBox | The web page's own JSON API with a pasted session cookie: unofficial, 4 MiB upload pieces, no overwrite |
 | `filen` | Filen | Its end-to-end encrypted client protocol, reimplemented on the standard library |
 | `internxt` | Internxt Drive | Same: BIP-39 seed from the recovery phrase, per-file AES-CTR keys |
 | `protoncli` | Proton Drive, via Proton's own `proton-drive` CLI | One process per operation. Session held in the vault |

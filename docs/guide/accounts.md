@@ -22,6 +22,7 @@ a new one is in [Adding cloud backends](../design/cloud-backends.md).
 | `s3` | Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO, any S3 API | Bucket, keys, and an endpoint for non-AWS |
 | `webdav` | Nextcloud, ownCloud, pCloud, Koofr, Fastmail Files, anything behind `rclone serve webdav` | URL, username, app password |
 | `drime` | Drime, through its API | An access token from the Drime web app |
+| `terabox` | TeraBox, through the unofficial API its web page uses | The `ndus` cookie of a signed-in browser |
 | `filen` | Filen, through its end-to-end encrypted API | Email and password |
 | `internxt` | Internxt Drive, through its end-to-end encrypted API | Email and password |
 | `sftp` | Any machine with an SSH login: a VPS, a NAS, rsync.net, a Hetzner Storage Box | Host, username, and a key SAND Vault generates or your own |
@@ -252,6 +253,41 @@ clients do before it leaves. The password is used once. What the vault keeps
 is the signed-in session and the derived keys, so the account works headless
 with no slow derivation on each start. An account with two-factor
 authentication needs its current code for that first sign-in only.
+
+### TeraBox
+
+TeraBox has no API for ordinary accounts. SAND Vault speaks the one TeraBox's
+own web page uses, signed in with that page's cookie, so this backend is
+**unofficial**: TeraBox can change it without notice, and the account then
+stops answering until SAND Vault is updated. Connect it as one account among
+several, in a scheme that can lose it — the third of 2-of-3, say — and never
+as an account a file cannot be rebuilt without.
+
+To connect it:
+
+1. Sign in at `terabox.com` in a browser.
+2. Open the developer tools (F12) → **Application** (**Storage** in Firefox) →
+   **Cookies**, and copy the value of the cookie named `ndus`.
+3. In **+ Connect a cloud → TeraBox**, paste it into **Cookie (ndus)**. A whole
+   cookie string works too; only `ndus` is kept.
+
+```bash
+sand remote add terabox --set cookie=<the ndus value> --set folder=sand
+```
+
+- **The cookie is the sign-in.** Signing out in that browser ends it here as
+  well. The account then reports that the
+  cookie is refused; paste a new one into its settings.
+- If the browser lands on another address once signed in, such as
+  `www.1024terabox.com`, put that address in **TeraBox address** under the
+  advanced settings. A cookie from one address does not sign in at another.
+- TeraBox is not offered in every country, and the account says so if this
+  machine connects from one where it is not.
+- A part SAND Vault deletes goes to TeraBox's **recycle bin**, which TeraBox
+  empties on its own schedule. Empty it in the web app to have the room back
+  sooner.
+- Uploads go up in 4 MiB pieces. TeraBox's free plan limits the size of a
+  single file; parts are far below it.
 
 ## Moving your own files to a machine
 

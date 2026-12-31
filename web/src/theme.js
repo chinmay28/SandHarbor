@@ -180,6 +180,7 @@ export const KIND_ICONS = {
   onedrive: '⬡',
   box: '▣',
   drime: '◍',
+  terabox: '⬓',
   filen: '⬢',
   internxt: '◭',
   zoho: '◫',

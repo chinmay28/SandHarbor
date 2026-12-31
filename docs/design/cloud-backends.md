@@ -153,7 +153,53 @@ client: browsing a machine and moving files between it and a vault folder.
 |---|---|---|
 | **Azure Blob Storage** | The biggest real gap — the third hyperscaler, and the only one with no S3 face | SharedKey signing, same exercise as the SigV4 code in `s3.go` |
 | **Drime** — **done** | A European service with a token API and no OAuth | `drime.go`. Settings → Developer mints the token; parts land in one folder by ID, so the key-to-ID cache is Box's. Anything past 5 MiB goes through Drime's S3-style multipart flow — create, signed URL per part, complete, then an `/s3/entries` call to make it a file. Deletes are permanent, since a trash full of encrypted parts is quota spent on nothing |
+| **TeraBox** — **done**, and unofficial | Reach: a large free tier that a great many people already have | `terabox.go` on `terabox_api.go`. See the note below for why it is here at all and what it may not assume |
 | **Backblaze B2 native** | — | Low value: the S3 preset already covers B2, and B2's own API reports no bucket size either — usage there is counted by listing and measured against a declared capacity (`UsageMeasurer`, `Config.Capacity`). B2's "keep all versions" default is handled through the S3 face too: `Versioner` lists and erases the versions a bucket keeps beneath what it shows (`sand vault prune`) |
+
+**Done: TeraBox** — the one backend here that speaks an API nobody
+published. TeraBox's open platform is for approved partners, and there is no
+desktop sync folder or command-line client to stand behind instead, so the
+choice was this or nothing: `terabox_api.go` speaks what the web page speaks —
+JSON under `/api/`, the browser's `ndus` cookie, a page token scraped from the
+home page and renewed when an answer says it is stale. The connect form says
+plainly that it can stop working, and the guide says to use it only as an
+account a scheme can lose.
+
+It could not be tested against the service from where it was written, only
+against a stub built from what the open-source clients do. So it is written
+to assume as little as possible about answers it has not seen, and to turn
+every assumption that fails into an error rather than a wrong answer:
+
+- *Absent means a listing said so.* What a lookup of a missing path answers
+  is not known well enough to act on, and `ErrNotFound` is a claim the vault
+  repairs on. `lookup` uses the by-path call (`/api/filemetas`) only to find
+  things; a miss, or any error from it, falls through to a full listing of the
+  folder, and only that can say a part is not there. `Delete` works the same
+  way round: a refused delete is "already gone" only if the listing agrees.
+- *A listing is complete or an error.* Pages are read until an empty one, at
+  the web page's own page size, since a larger one quietly capped would look
+  like the last page. A page that adds nothing new — a service ignoring the
+  page number — is an error, not the end.
+- *No overwrite.* A second file under a name is filed as `name(1)`, and the
+  answer to the upload says where it went. `Put` uploads first; if the part
+  landed under another name it deletes the old copy, renames the new one into
+  place, and checks. An answer that does not name the path fails the `Put`,
+  because the two cases could not then be told apart. A new key costs none of
+  this, so there is no `FreshPutter`: there is no look to skip.
+- *Every piece is checked.* An upload is 4 MiB pieces, each acknowledged with
+  its MD5, and a mismatch fails the upload before a file is made of it.
+- *Two ways to the bytes.* The signed download the page uses, then the address
+  the lookup carried; each has a history of breaking while the other works. A
+  download host can answer a failure with a page and a 200, so the length is
+  held to the size the folder reports.
+- *The cookie stays home.* It is the whole account. It goes over https only,
+  to the site and hosts of the same deployment; a region move the service asks
+  for is followed only to a plain host label under the same domain, and a
+  download address elsewhere is fetched without it.
+
+Deletes go to TeraBox's recycle bin; emptying it by API is one more unverified
+call and was left out. The first thing to do when a real account is at hand is
+run a round trip against it and tighten or correct the above.
 
 ---
 
