@@ -692,9 +692,8 @@ export const api = {
      detaches.
 
      `kinds` is the other way to name a selection: `{ path, vault, exts, deep }`,
-     every file of those extensions under a folder, found on the machine. A
-     delete by type sends that rather than every ID it came to, which for a
-     camera roll is tens of thousands of them. */
+     every matching file at the time of the request. After a preview, send
+     the confirmed IDs instead so a later upload cannot join the selection. */
   erase: ({ targets, kinds, detach = true } = {}) =>
     request('/api/delete', { method: 'POST', body: { targets, kinds, detach } }),
   /* The deletes waiting, running or lately finished — the same second, short
