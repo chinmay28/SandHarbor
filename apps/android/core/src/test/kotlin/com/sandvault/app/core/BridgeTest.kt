@@ -26,12 +26,16 @@ class BridgeTest {
             BridgeRequest.parse("""{"t":"share","re":6,"ids":["t1","t2"],"title":"a"}""").getOrThrow(),
         )
         assertEquals(BridgeRequest.Fetch(7, "http://h/z", "z.zip"), BridgeRequest.parse("""{"t":"fetch","re":7,"url":"http://h/z","name":"z.zip"}""").getOrThrow())
+        assertEquals(BridgeRequest.Incoming(8), BridgeRequest.parse("""{"t":"incoming","re":8}""").getOrThrow())
+        assertEquals(BridgeRequest.TakeShared(9, "s1"), BridgeRequest.parse("""{"t":"take","re":9,"id":"s1"}""").getOrThrow())
+        assertEquals(BridgeRequest.DropShared(10, "s1"), BridgeRequest.parse("""{"t":"drop","re":10,"id":"s1"}""").getOrThrow())
     }
 
     @Test
     fun refusesWhatItCannotRead() {
         for (bad in listOf("", "nope", """{"t":"explode"}""", """{"re":1}""", """{"t":"begin","action":"save"}""",
-            """{"t":"begin","size":1,"action":"burn"}""", """{"t":"chunk","id":"t1"}""")) {
+            """{"t":"begin","size":1,"action":"burn"}""", """{"t":"chunk","id":"t1"}""",
+            """{"t":"take"}""", """{"t":"drop"}""")) {
             assertTrue("accepted $bad", BridgeRequest.parse(bad).isFailure)
         }
         assertEquals(9, BridgeRequest.reOf("""{"t":"explode","re":9}"""))
@@ -45,6 +49,16 @@ class BridgeTest {
         assertTrue(ok.getBoolean("ok"))
         assertEquals("t1", ok.getString("id"))
         assertEquals("a", ok.getJSONArray("ids").getString(0))
+        val waiting = JSONObject(BridgeReply.incoming(5, "s2", listOf(SharedItem("a.jpg", 12, "image/jpeg"), SharedItem("b", -1, ""))))
+        assertTrue(waiting.getBoolean("ok"))
+        assertEquals("s2", waiting.getString("id"))
+        assertEquals(2, waiting.getJSONArray("items").length())
+        assertEquals("a.jpg", waiting.getJSONArray("items").getJSONObject(0).getString("name"))
+        assertEquals(12L, waiting.getJSONArray("items").getJSONObject(0).getLong("size"))
+        assertEquals(-1L, waiting.getJSONArray("items").getJSONObject(1).getLong("size"))
+        val nothing = JSONObject(BridgeReply.incoming(6, null, emptyList()))
+        assertEquals("", nothing.getString("id"))
+        assertEquals(0, nothing.getJSONArray("items").length())
         val err = JSONObject(BridgeReply.error(4, "no", cancelled = true))
         assertEquals(false, err.getBoolean("ok"))
         assertEquals("no", err.getString("error"))

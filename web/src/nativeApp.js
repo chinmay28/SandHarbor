@@ -5,6 +5,8 @@
    window.sandApp before the page loads (assets/sand-bridge.js). Its own
    settings — which of those two it is, the server's address — live in the
    app, not in the vault, so the page offers a way to them and nothing more.
+   The app is also where other apps' shares to the vault arrive; that side of
+   it is sharedIn.js.
 
    In a browser there is no window.sandApp, and nothing here shows. */
 export function nativeApp() {

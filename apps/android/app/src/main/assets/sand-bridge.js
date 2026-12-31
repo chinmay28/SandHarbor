@@ -12,6 +12,11 @@
    - navigator.share(), which a web view lacks: the files go across the same
      way, then the app opens the phone's share sheet.
 
+   And one way in: files another app sends to "SAND Vault" from its share
+   sheet wait in the app (Inbox.kt) until the page, having asked which folder
+   they go in, opens a file picker for them — which the app answers with those
+   files, so they upload exactly as picked ones do.
+
    It also says the page is inside the app, as window.sandApp, so the page can
    offer the app's own settings. Nothing here runs on any other site. */
 (function () {
@@ -139,6 +144,10 @@
   // says whether it did; when it says no, or never gave one, the app leaves.
   var backHandler = null
 
+  // Files sent to the vault from another app's share sheet. The app says
+  // when some arrive (shared, below); a page that was not listening yet asks.
+  var sharedHandler = null
+
   window.sandApp = Object.freeze({
     platform: 'android',
     // "remote": the vault is on another machine; "on_phone": it is this phone.
@@ -153,6 +162,28 @@
     back: function () {
       if (!backHandler) return false
       try { return backHandler() === true } catch (e) { warn(e); return false }
+    },
+    // What another app shared and is waiting to be uploaded:
+    // { id, items: [{ name, size, mime }] } (size -1 when unknown), or null.
+    incoming: function () {
+      return call({ t: 'incoming' }).then(function (r) {
+        return r.id ? { id: r.id, items: r.items || [] } : null
+      })
+    },
+    // Call, then click a file input within a few seconds: the app answers
+    // that picker with the share's files instead of showing one.
+    takeShared: function (id) { return call({ t: 'take', id: id }) },
+    // The person backed out: the app forgets the share.
+    dropShared: function (id) { return call({ t: 'drop', id: id }) },
+    // Calls fn whenever a share arrives, until the returned function is called.
+    onShared: function (fn) {
+      sharedHandler = typeof fn === 'function' ? fn : null
+      return function () { if (sharedHandler === fn) sharedHandler = null }
+    },
+    // Called by the app when a share arrives.
+    shared: function () {
+      if (!sharedHandler) return
+      try { sharedHandler() } catch (e) { warn(e) }
     },
   })
 })()

@@ -255,7 +255,7 @@ function MoveRun({ batch, dest, vault, onBusy, onFinished, onClose }) {
 
 /* The destination as a row of steps, each one a way back up it. The root is a
    step of its own, so the top of the vault is always one click away. */
-function Crumbs({ path, onNavigate }) {
+export function Crumbs({ path, onNavigate }) {
   const steps = [{ label: '/', path: '/' }]
   let built = ''
   for (const segment of path.split('/').filter(Boolean)) {
@@ -292,11 +292,15 @@ function Crumbs({ path, onNavigate }) {
   )
 }
 
-/* The folders inside the one being looked at, drawn from the flat list of every
+/* The three below — the trail, the folders, the new-folder field — are also
+   how a share from another app picks where it lands (SaveShared.jsx): it is
+   the same walk through the same tree, with nothing being moved.
+
+   The folders inside the one being looked at, drawn from the flat list of every
    folder in the vault. A folder being moved is still shown — leaving it out
    would make this tree disagree with the browser behind the dialog — but it
    cannot be walked into, because nothing can be moved inside itself. */
-function FolderList({ folders, dest, items, mobile, onNavigate }) {
+export function FolderList({ folders, dest, items = [], mobile, onNavigate, emptyText = 'No folders in here. Move into it as it is, or make one below.' }) {
   const moving = useMemo(
     () => new Set(items.filter((i) => i.kind === 'folder').map((i) => i.path)), [items])
 
@@ -348,7 +352,7 @@ function FolderList({ folders, dest, items, mobile, onNavigate }) {
               padding: '26px 16px', textAlign: 'center',
               fontFamily: FONT.sans, fontSize: '12px', color: COLORS.textMuted, lineHeight: 1.5,
             }}>
-              No folders in here. Move into it as it is, or make one below.
+              {emptyText}
             </div>
           )}
         </>
@@ -398,7 +402,7 @@ function FolderChoice({ glyph, name, label, hint, dim, onSelect }) {
 /* Making the folder to move into, from inside the dialog that wanted it.
    Without this, moving three files somewhere new means closing this, making the
    folder, finding the three files again and picking them again. */
-function NewFolder({ dest, vault, onCancel, onCreated }) {
+export function NewFolder({ dest, vault, onCancel, onCreated }) {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)

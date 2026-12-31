@@ -74,6 +74,8 @@ object Sharing {
         }
 
         val chooser = Intent.createChooser(send, title.ifBlank { activity.getString(R.string.share_with) })
+        // The vault takes shares too (see Inbox), but not its own files back.
+        chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(activity, MainActivity::class.java)))
         if (uris.isNotEmpty()) {
             val save = Intent(send).setComponent(ComponentName(activity, SaveToDownloadsActivity::class.java))
             chooser.putExtra(
