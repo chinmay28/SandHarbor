@@ -252,14 +252,21 @@ TV's Downloader app.
 
 **`CHANGELOG.md` conventions:** newest first; one `## vYEAR.MONTH.PATCH`
 section per release, which is the release body verbatim; a **Downloads** line
-naming the assets; then `###` subsections per change. Releases before
+naming the assets; then `###` subsections per change; and last a `### Test
+coverage` subsection. That one gives the Go statement coverage of the release
+(`make test-cover`, the `total:` line of `go tool cover -func=coverage.out`),
+the packages under 70%, how many web tests there are (`cd web && npm test`),
+and what the release added tests for. It also names any test that fails on the
+release commit, so a red test is written down rather than discovered. Releases before
 `v2026.8` used `vMAJOR.MINOR.PATCH` and keep their original numbers.
 
 **Building for every platform yourself:** `make release` (or
 `./scripts/build-release.sh [version]`) builds the web client and
 cross-compiles `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`
 and `windows/amd64` into `dist/`, plus `SHA256SUMS`. It warns when the patch is
-0. The published release carries only the linux-arm64 binary and the APK.
+0. The published release carries the `linux/arm64`, `linux/amd64`,
+`darwin/arm64` and `darwin/amd64` binaries, `sand-tv.apk`, `sand-vault.apk`
+and `SHA256SUMS`.
 
 Installing the result is covered in [guide/installation.md](guide/installation.md)
 and [guide/deployment.md](guide/deployment.md).

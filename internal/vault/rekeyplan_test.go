@@ -258,7 +258,10 @@ func TestRekeyStepWaitsForTheMeter(t *testing.T) {
 	if _, err := v.ChangePasswordWithPlan(ctx, testPassword, "slow", &RekeySettings{BytesPerDay: 24}); err != nil {
 		t.Fatalf("ChangePasswordWithPlan: %v", err)
 	}
-	now := time.Date(2026, 10, 17, 9, 0, 0, 0, time.UTC)
+	// The clock on the wall, not a date written here: RekeyStatus below reads
+	// the real one, and a fixed date is a debt that is paid off by the calendar
+	// — this test began failing 41 days after the date it used to name.
+	now := time.Now().UTC()
 
 	first, err := v.RekeyStep(ctx, now)
 	if err != nil || !first.Moved {

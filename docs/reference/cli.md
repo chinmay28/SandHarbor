@@ -1327,7 +1327,7 @@ Stops following the upstream. The bundle stays and is still cloneable.
 sand serve [--port 8123] [--bind 0.0.0.0] [--idle-timeout 30m] [--profile auto|pi5|workstation|custom]
            [--webdav] [--webdav-path /dav] [--webdav-sub-path /sub]
            [--immich-port 8125] [--immich-web DIR] [--immich-backfill]
-           [--tv-discovery-port 8124] [--checksums-every 2m] [--index-on-every-file]
+           [--tv-discovery-port 8124] [--checksums-every 2m] [--index-on-every-file] [--phone]
 ```
 
 Starts the web server and file browser. The vault starts locked and is unlocked
@@ -1350,6 +1350,7 @@ sync.
 | `--immich-backfill` | off | With `--immich-port`: learn, in the background, the SHA-1 of every picture that lacks one, by reading it from the vault once |
 | `--tv-discovery-port` | `8124` | UDP port SAND TV broadcasts to when looking for the server; `0` turns discovery off. Never served on a loopback bind |
 | `--checksums-every` | `2m` | How often `/checksums.gz` is brought up to date when the index has changed; `0` writes it only when asked |
+| `--phone` | off | This machine is a phone: it never runs the vault's background work (replication, folder policies, re-encryption, pruning) and is never the primary. The Android app starts its own server with it; see [Android](../design/android.md) |
 | `--index-on-every-file` | off | Write the vault file as each upload, new folder and rename lands, instead of a few seconds behind them. Slower on a large vault (the whole index is written each time); nothing stored is left unrecorded if the machine loses power. See [the index is written behind](../design/data-pipeline.md#the-index-is-written-behind) |
 
 At start the server reads the memory limit it runs under (a systemd

@@ -32,6 +32,7 @@ Every `sand` command takes these.
 | `--checksums-every` | `2m` | How often `checksums.gz` is brought up to date after the index changes. `0` writes it only on request |
 | `--tv-discovery-port` | `8124` | UDP port SAND TV broadcasts to when looking for the server. `0` turns discovery off |
 | `--profile` | `$SAND_PROFILE`, else `machine.json` | Pin the [sizing profile](#sizing-to-the-machine): `auto`, `pi5`, `workstation` or `custom` |
+| `--phone` | off | Mark this machine as a phone: no background work (replication, folder policies, re-encryption, pruning), and never the primary. Set by the Android app for the server it carries |
 | `--index-on-every-file` | off | Write the vault file on every upload, new folder and rename, not a few seconds behind them. Slower on a large vault; see below |
 
 **The vault file is written a few seconds behind uploads.** Writing it is

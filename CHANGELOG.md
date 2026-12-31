@@ -10,6 +10,96 @@ Each section below is the body of the corresponding GitHub release. A heading
 must name the tag exactly — a tag whose commit builds a different version is a
 tag that shouldn't be published.
 
+## v2026.12.308
+
+**Downloads:** `sand-v2026.12.308-linux-arm64` (the server; also built for
+`linux-amd64`, `darwin-arm64` and `darwin-amd64`), **`sand-vault.apk`** (SAND
+Vault for Android — on the phone, open
+`https://github.com/chinmay28/SandHarbor/releases/latest/download/sand-vault.apk`;
+it installs over the previous version) and **`sand-tv.apk`** (the SAND TV app
+for Fire TV). All are in `SHA256SUMS`.
+
+### Auto-lock is a setting
+
+How long the vault stays unlocked with nobody using it could only be set where
+the server is started (`--idle-timeout`). **Vault settings › Auto-lock** now
+sets it from the page: one of the lengths offered, or any length typed in
+minutes or hours, from 1 minute to 1 day.
+
+- It applies at once, to the sessions already open as well as later ones, and
+  is kept across restarts in `autolock.json` beside the vault.
+- It is used instead of `--idle-timeout`. **Use the server's** removes the
+  choice and goes back to the flag.
+- A timeout longer than a day can still only be given with `--idle-timeout`.
+- **Immich's apps are not affected.** A session opened through Immich's API
+  keeps the server's `--idle-timeout`, so a phone that backs up in the
+  background is not signed out by a shorter choice here. The vault stays
+  unlocked while such a session is live, as before.
+
+`GET`, `PUT` and `DELETE /api/autolock` are the same thing for a script. See
+[the web UI guide](docs/guide/web-ui.md#auto-lock).
+
+### Storage policies: Enforce now
+
+A policy's default clouds apply to files stored from then on, so a policy put
+on a folder that already held files left them where they were. Each folder a
+policy is on now has **Enforce now** in **Vault settings › Storage policies**.
+
+It opens a precheck, worked out from the index without contacting a cloud: how
+many files would move onto the policy's clouds and how much is copied, how
+many are waiting for a replica, and how full the folder is against its quota.
+Where the policy cannot be enforced the button is disabled and the precheck
+says why. Enforcing moves only the parts on the wrong cloud, then makes the
+replicas that are missing, as one job that can be stopped.
+
+### SAND Vault for Android: share into the vault
+
+SAND Vault is in other apps' share sheets (**Share** and **Send to**). Photos,
+files or text sent to it open the app, which asks which folder they go in and
+then offers the usual choice of clouds. Text shared on its own is kept as a
+`.txt` file. See [the Android guide](docs/guide/android.md).
+
+### Fixes
+
+- **Box:** deleting a part now purges it from Box's trash as well. Before,
+  every part SAND moved, replaced or removed stayed in the trash and went on
+  counting against the account, which could report itself full with almost
+  nothing in its folder.
+
+### Documentation
+
+- The [API reference](docs/reference/api.md) now covers SAND Gallery's 17
+  routes, the activity log (`/api/activity`) and the import probe
+  (`GET /api/remote/{id}/grind`), none of which it had; its contents list
+  gained the three sections it left out.
+- `sand serve --phone` is in the CLI and configuration references.
+- The developer guide lists what a release actually carries.
+
+### Test coverage
+
+Measured on this release: **76.7% of Go statements** across 39 packages
+(`make test-cover`), and 166 tests of the web client (`cd web && npm test`).
+From this release on, every release says so here.
+
+- Under 70%: `cmd/sand` (13%, the command line, which the end-to-end suite in
+  `tests/` drives instead) and `cmd/sand-icons` (69%).
+- Added this release: `internal/autolock` and the server's auto-lock API,
+  including that Immich's sessions keep their own timeout; the erasure part
+  format (`internal/sandfile`, 66% to 81%), in-place decryption
+  (`internal/crypto`, 64% to 83%) and streaming decompression
+  (`internal/compress`, 65% to 87%), three things every stored file passes
+  through that had no tests of their own.
+- Two tests that could fail without anything being wrong are fixed. One
+  compared a date written in the test with the clock and had failed since late
+  November. The other assumed a recovery code's check symbol catches every
+  typo; it is five bits and catches 31 in 32, which the test now pins.
+- Two tests that measure peak memory
+  (`TestReEncryptingDoesNotHoldTheWholeFile`,
+  `TestServingARangeDoesNotScaleWithTheFile`) fail intermittently where this
+  release was measured, on unchanged code as well. They are unchanged.
+- Not measured here: the Android, Fire TV and Gallery apps' unit tests, which
+  their own workflows run, and the end-to-end suite.
+
 ## v2026.12.304
 
 **Downloads:** `sand-v2026.12.304-linux-arm64` (the server),

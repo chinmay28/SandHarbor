@@ -20,13 +20,15 @@ standalone mode): [server design](../design/server.md). SAND TV's side:
 - Areas: [vault](#vault) · [password change and re-key](#password-change-and-re-key) ·
   [recovery](#recovery) · [recovery kit](#recovery-kit) · [housekeeping](#housekeeping) ·
   [accounts](#accounts) · [sign-in flows](#sign-in-flows) · [sub vaults](#sub-vaults) ·
+  [restricted files](#restricted-files) ·
   [files](#files) · [reading and streaming](#reading-and-streaming) · [folders](#folders) ·
   [moving and deleting](#moving-and-deleting) · [checks and checksums](#checks-and-checksums) ·
-  [snapshots](#snapshots) · [replication](#replication) ·
+  [snapshots](#snapshots) · [replication](#replication) · [storage policies](#storage-policies) ·
   [kept on this machine](#kept-on-this-machine) · [automation](#automation) ·
   [repositories](#repositories) · [film details](#film-details) · [assistant](#assistant) ·
   [machines (SFTP sources)](#machines-sftp-sources) · [statistics](#statistics) ·
-  [this machine](#this-machine) · [SAND TV](#sand-tv) · [WebDAV](#webdav) ·
+  [activity log](#activity-log) · [this machine](#this-machine) · [auto-lock](#auto-lock) ·
+  [gallery](#gallery) · [SAND TV](#sand-tv) · [WebDAV](#webdav) ·
   [standalone mode](#standalone-mode) · [frontend](#frontend)
 
 ## Conventions
@@ -400,6 +402,7 @@ unlocked vault; **quiet** is a session check that does not count as use;
 | GET · POST | `/api/remote` | session | Machines · connect one |
 | PATCH · DELETE | `/api/remote/{id}` | session | Edit · remove |
 | GET | `/api/remote/{id}/files` | session | Browse a machine |
+| GET | `/api/remote/{id}/grind` | session | Whether the machine can make an import's parts itself |
 | POST · GET | `/api/remote/{id}/import` | session | Import from it · progress |
 | DELETE | `/api/remote/{id}/import/{run}` | session | Stop or dismiss |
 | POST · GET | `/api/remote/{id}/export` | session | Export to it · progress |
@@ -407,8 +410,22 @@ unlocked vault; **quiet** is a session check that does not count as use;
 | GET | `/api/reads` · `/api/transfers` · `/api/throughput` | session | Per-account statistics |
 | POST | `/api/reads/forget` | session | Erase read history |
 | GET | `/api/reads/watch/{token}` | session | Progress of one read |
+| GET · DELETE | `/api/activity` | session | Activity log, a page at a time · forget it |
 | GET · PUT · DELETE | `/api/machine` | session | Machine sizing |
 | GET · PUT · DELETE | `/api/autolock` | session | Auto-lock timeout |
+| GET | `/api/gallery` | session | Gallery: set up? settings, albums |
+| PUT | `/api/gallery/settings` | session | Set the gallery up, or change its settings |
+| PUT | `/api/gallery/root` | session | Choose the folder new pictures are filed under |
+| GET | `/api/gallery/timeline` | session | Months that hold pictures, with counts |
+| GET | `/api/gallery/timeline/{month}` | session | One month's pictures |
+| GET · DELETE | `/api/gallery/files/{id}` | session | The albums a picture is in · delete it and its preview |
+| GET · PUT | `/api/gallery/files/{id}/preview` | session | A picture's larger preview |
+| POST | `/api/gallery/uploads` | session | Upload, filed by year and month |
+| POST | `/api/gallery/uploads/check` | session | Before a backup: which files are already here |
+| POST | `/api/gallery/delete` | session | Delete a selection of pictures as a run |
+| POST | `/api/gallery/albums` | session | Make an album |
+| PATCH · DELETE | `/api/gallery/albums/{id}` | session | Rename or set the cover · remove |
+| GET · POST | `/api/gallery/albums/{id}/items` | session | An album's pictures · add and remove |
 | GET · POST | `/api/tv/codes` | session | TV codes · mint one |
 | DELETE | `/api/tv/codes/{code}` | session | Revoke a code |
 | POST | `/api/tv/pair` | public | Trade a code for a token |
@@ -1589,6 +1606,7 @@ to, and keep snapshots on. Not accounts: they never hold shards.
 | `PATCH /api/remote/{id}` | same | `{source}` |
 | `DELETE /api/remote/{id}` | | `{removed: true}` |
 | `GET /api/remote/{id}/files` | `?path=` | `{path, parent, at_root?, entries: [{name, size, dir?, modified, symlink?, unreachable?, reason?}], truncated?}` |
+| `GET /api/remote/{id}/grind` | | `{available, reason?, version?, os?, arch?, cpus?, memory: {available, limit?, used?}, path?, copies?, copy_bytes?, installed?, free_disk, budget?: {window, per_chunk, total, floor}}`: whether an import may set `grind`. A machine that cannot is still `200`, with `available: false` and `reason` |
 | `POST /api/remote/{id}/import` | `{vault?, paths, dest, accounts?, scheme?, overwrite?, grind?, extract?, detach?}` | `202 {run}` with `detach`; else `201` (something imported or extracted) or `200` `{results: [{path, dest, ok?, skipped?, retimed?, reason?, error?, warnings?, unpacked?}], imported, skipped, failed, retimed?, extracted?, extracted_files?, omitted?}` |
 | `GET /api/remote/{id}/import` | | `{imports: [run]}` |
 | `DELETE /api/remote/{id}/import/{run}` | | `{imports}` |
@@ -1608,6 +1626,17 @@ gives (`extracted`, `present`, `failed`, `failures`, `skipped`, `skips`,
 `409 TRANSFER_BUSY` when a transfer cannot start. Exports write files in the
 clear on the machine.
 
+`grind` has the machine make each file's parts itself, with the `sand`
+installed there, so only sealed parts cross to this one. `GET
+/api/remote/{id}/grind` asks beforehand. In its answer `version` is the `sand`
+that would run there (absent for one installed by hand, which `installed`
+marks), `path` where it is or will be, and `copies` that the first import
+copies it there (`copy_bytes` its size, when known). `memory` and `free_disk`
+are bytes, `free_disk` -1 when unknown. `budget` is what one file would be
+given at the vault's chunk size and default scheme: `window` chunks at once,
+`per_chunk` and `total` bytes. An import that sets `grind` on a machine that
+cannot is refused with `409 GRIND_UNAVAILABLE`.
+
 ## Statistics
 
 | Endpoint | Request | Response |
@@ -1616,6 +1645,29 @@ clear on the machine.
 | `POST /api/reads/forget` | `?window=` | `{reads}` after erasing the history |
 | `GET /api/transfers` | `?window=` | `{transfers}`: per-account up/down speeds |
 | `GET /api/throughput` | `?window=` | `{throughput}`: per-kind open/store speeds |
+
+## Activity log
+
+What was done to the vault and how it came out: deletes, and the erases a
+delete left running. Kept encrypted beside the vault, in `<vault>.activity`,
+for 30 days and at most 5000 entries. Guide:
+[gallery](../guide/gallery.md).
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `GET /api/activity` | `?offset=&limit=` (limit default 25, at most 200; 0 is 200) | `{entries: [entry], total, offset, limit, keep_days}`, newest first; `400 BAD_REQUEST` for a value that is not a whole number, zero or more |
+| `DELETE /api/activity` | | Forgets the log; answers the empty page |
+
+An entry is `{id, kind, what, outcome, started_at, took_ms, files, folders?,
+of?, error?, notes?, notes_left_out?, accounts?: [{name, parts, failed?,
+total_ms, slowest_ms}]}`. `kind` is `delete` or `erase`; `outcome` is `done`,
+`stopped` or `failed`, with `error` saying why it failed. `what` names what it
+was done to. `files` and `folders` count what left the index and `of` how many
+files it set out to do; for an `erase` they count parts. `notes` is the
+warnings it ended with, 20 at most, and `notes_left_out` how many more there
+were. `accounts` is how long each account took to answer: `total_ms` is added
+up across parts asked for at once, so it can exceed `took_ms`. A delete in a
+sub vault is logged as `items in a sub vault`, with no `notes`.
 
 ## This machine
 
@@ -1653,6 +1705,78 @@ longer than `max_seconds`. A timeout may be set from `min_seconds` (60) to
 live session to match, except sessions opened through [Immich's
 API](../guide/immich.md): those keep `--idle-timeout`. `immich_seconds` is that
 timeout, present only with `--immich-port`.
+
+## Gallery
+
+SAND Gallery: the vault read as a photo library. Nothing is stored
+differently; the gallery keeps only its Library (settings and albums) as
+`<home>/.sand-gallery/gallery.json` in the vault, and larger previews beside
+it. Guide: [gallery](../guide/gallery.md); design:
+[gallery](../design/gallery.md).
+
+Every route here takes the sub vault as `?vault=<id>` in the query, whatever
+its method. Except where noted, a route answers `409 NOT_SET_UP` until the
+gallery has been set up in that vault. Thumbnails are the vault's own (`GET
+/api/files/{id}/thumb`).
+
+The **view**, which `GET /api/gallery` and every change to the Library
+answer: `{configured, root, home?, settings?: {folders, upload_root,
+large_thumbs}, albums: [{id, name, created, updated, count, cover?}]}`.
+`root` is the folder new pictures are filed under; before the gallery is set
+up, `configured` is false, `root` is `/Photos` and `albums` is empty. Albums
+are listed most recently changed first; `cover` is the chosen picture, or the
+newest in the album.
+
+An **item**: `{id, dir, name, size, taken, video?, thumb?, preview?}`. `taken`
+is the file's modified time; `thumb` and `preview` say the vault holds a
+thumbnail and the gallery a larger preview.
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `GET /api/gallery` | | the view; never `NOT_SET_UP` |
+| `PUT /api/gallery/settings` | `{home?, folders, upload_root, large_thumbs}` | the view. Sets the gallery up when there is none: `home` is then required and is where the Library is kept, and `folders` and `upload_root` default to it. Afterwards `home` is ignored and the three settings are replaced whole: `folders` (shown in the timeline, at least one) and `upload_root` are required. `400 BAD_REQUEST` |
+| `PUT /api/gallery/root` | `{root}` | the view. Moves the upload root and shows that folder in the timeline; sets the gallery up there when there is none. Nothing stored is moved. `400 BAD_REQUEST` |
+| `GET /api/gallery/timeline` | `?tz=` | `{total, months: [{key: "2026-12", count}]}`, newest first |
+| `GET /api/gallery/timeline/{month}` | `?tz=`; `{month}` is a `key` | `{items: [item]}`, newest first; empty for a month that holds none |
+| `GET /api/gallery/files/{id}` | | `{albums: [album ids]}`; empty, not `NOT_SET_UP`, when there is no gallery |
+| `DELETE /api/gallery/files/{id}` | | as [`DELETE /api/files/{id}`](#delete-apifilesid), then erases the picture's preview; works with no gallery |
+| `GET /api/gallery/files/{id}/preview` | | `image/jpeg`; `404 NO_PREVIEW`, `403 RESTRICTED` |
+| `PUT /api/gallery/files/{id}/preview` | the image as the body, 2 MiB at most | `{status: "stored", size}`; `409 PREVIEWS_OFF`, `404 NOT_FOUND`, `400 BAD_REQUEST` (not a picture, or the body could not be read), `403 RESTRICTED`, `400 BAD_IMAGE` |
+| `POST /api/gallery/uploads` | *multipart*, below | as [`POST /api/files`](#post-apifiles) |
+| `POST /api/gallery/uploads/check` | `{tz, files: [{name, size, mod}]}`, 2000 files at most | `{held: [bool]}`, one per file in the order asked |
+| `POST /api/gallery/delete` | `{ids: [file ids]}` (body up to 32 MiB) | `202 {run}`, a [delete run](#get-apideleteruns--delete-apideleterunsrun); `200 {status: "deleted", deleted: 0, folders, missing, warnings}` when none of them is there any more; `409 DELETE_BUSY`. Works with no gallery |
+| `POST /api/gallery/albums` | `{name, items?: [file ids]}` | `201` the view; `409 ALBUM_EXISTS`, `400 BAD_REQUEST` |
+| `PATCH /api/gallery/albums/{id}` | `{name?, cover?}`: `cover` a file ID in the album, `""` for the newest | the view; `404 NO_ALBUM`, `409 ALBUM_EXISTS`, `400 BAD_REQUEST` |
+| `DELETE /api/gallery/albums/{id}` | | the view; the pictures stay. `404 NO_ALBUM` |
+| `GET /api/gallery/albums/{id}/items` | | `{album, items: [item]}`, newest first; `404 NO_ALBUM`, also when there is no gallery |
+| `POST /api/gallery/albums/{id}/items` | `{add?: [file ids], remove?: [file ids]}` | the view; `404 NO_ALBUM`, `400 BAD_REQUEST` |
+
+`tz` is the viewer's time zone in minutes east of UTC, which decides the month
+a picture falls in; absent, or beyond 14 hours either way, it is UTC. A month
+`key` is `YYYY-MM`. Files inside a `.sand-gallery` folder are never listed.
+
+An album holds pictures and videos only: a file ID that names no file, or a
+file that is neither, is `400 BAD_REQUEST`, as is an empty name. An album
+keeps a picture whose file has gone, in case it comes back, but does not list
+or count it.
+
+**Upload** takes the form of `POST /api/files`: `files[]`, `mod-N`, `thumb-N`
+and the rest, plus `tz`. `path` and `rel-N` are set by the server: each file
+goes to `<upload_root>/<year>/<month name>`, as in `/Photos/2026/December`,
+by its `mod-N` read in `tz`, or by today's date when it has none.
+
+**Upload check** reads the index only. A file is `held` when one of that name
+and size is where an upload of it would be filed (`mod` in ms since the epoch,
+read in `tz`), or anywhere on the timeline. A file with no `name` or no `mod`
+is not held.
+
+A **preview** is drawn by the client and re-encoded as a JPEG of at most 1600
+pixels on its longest side. One is stored only while `large_thumbs` is on
+(`409 PREVIEWS_OFF`), only for a picture, and never for a restricted file. It
+is served only where the file itself would be (`403 RESTRICTED`), with
+`Cache-Control: private, no-store`. A picture deleted through the two delete
+routes here takes its preview with it; one deleted through `/api/files` or
+`/api/delete` leaves its preview behind.
 
 ## SAND TV
 
