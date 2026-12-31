@@ -513,7 +513,32 @@ func (p *boxProvider) Delete(ctx context.Context, key string) error {
 	if !isSuccess(resp.StatusCode) {
 		return httpError("box delete", resp)
 	}
-	return nil
+	return p.purge(ctx, id)
+}
+
+// purge takes a deleted file out of Box's trash. Box's delete only moves a
+// file there, where it goes on counting against the account for a month or
+// more — and nobody is going to recognise an encrypted part in a trash and
+// restore it, so every part SAND moved or replaced was quota spent on nothing
+// until the account read as full with next to nothing in its folder.
+//
+// A 404 is the file already gone for good, which is what an account with its
+// trash switched off answers, and is the outcome wanted either way.
+func (p *boxProvider) purge(ctx context.Context, id string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,
+		boxAPI+"/files/"+url.PathEscape(id)+"/trash", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := p.do(ctx, req)
+	if err != nil {
+		return fmt.Errorf("box purge: %w", err)
+	}
+	defer drainAndClose(resp)
+	if resp.StatusCode == http.StatusNotFound || isSuccess(resp.StatusCode) {
+		return nil
+	}
+	return httpError("box purge", resp)
 }
 
 func (p *boxProvider) List(ctx context.Context, prefix string) ([]ObjectInfo, error) {

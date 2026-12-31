@@ -361,6 +361,14 @@ type boxStub struct {
 	names   map[string]string // file id -> name
 	files   map[string][]byte // file id -> content
 
+	// trash is what a delete leaves behind, as Box leaves it: out of the
+	// folder, still on the account, until it is purged by ID.
+	trash map[string][]byte // file id -> content
+
+	// noTrash makes a delete permanent, the way an account with its trash
+	// switched off behaves: there is then nothing to purge and Box says 404.
+	noTrash bool
+
 	// pageSize is how many items a listing answers with before handing out
 	// a next_marker. Small values exercise the paging in the backend.
 	pageSize int
@@ -377,6 +385,7 @@ func newBoxStub(t *testing.T) *boxStub {
 		folders:  map[string]string{},
 		names:    map[string]string{},
 		files:    map[string][]byte{},
+		trash:    map[string][]byte{},
 		pageSize: 1000,
 	}
 }
@@ -527,12 +536,25 @@ func (b *boxStub) serveFile(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/2.0/files/")
 	id := strings.TrimSuffix(rest, "/content")
 
+	if trashed, ok := strings.CutSuffix(rest, "/trash"); ok {
+		if _, there := b.trash[trashed]; !there || r.Method != http.MethodDelete {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		delete(b.trash, trashed)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
 	if _, ok := b.files[id]; !ok {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 	switch {
 	case r.Method == http.MethodDelete:
+		if !b.noTrash {
+			b.trash[id] = b.files[id]
+		}
 		delete(b.files, id)
 		delete(b.names, id)
 		w.WriteHeader(http.StatusNoContent)
@@ -618,6 +640,44 @@ func TestBoxRoundTrip(t *testing.T) {
 	}
 	if err := p.Delete(ctx, "abc-p3.sand"); err != nil {
 		t.Errorf("second Delete: %v", err)
+	}
+}
+
+// Box's delete moves a file to the trash, where it still counts against the
+// account. A part deleted by SAND has to be gone from there too, or an account
+// SAND has been moving parts around on fills up with nothing in its folder.
+func TestBoxDeleteLeavesNothingInTheTrash(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		noTrash bool
+	}{
+		{"trash on", false},
+		{"trash switched off", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := newBoxStub(t)
+			stub.noTrash = tc.noTrash
+			server := httptest.NewServer(stub)
+			defer server.Close()
+
+			restoreAPI, restoreUpload := boxAPI, boxUpload
+			boxAPI, boxUpload = server.URL+"/2.0", server.URL+"/api/2.0"
+			defer func() { boxAPI, boxUpload = restoreAPI, restoreUpload }()
+
+			p := newTestBox()
+			ctx := context.Background()
+
+			if err := p.Put(ctx, "abc-p1.sand", []byte("shard")); err != nil {
+				t.Fatalf("Put: %v", err)
+			}
+			if err := p.Delete(ctx, "abc-p1.sand"); err != nil {
+				t.Fatalf("Delete: %v", err)
+			}
+			if len(stub.files) != 0 || len(stub.trash) != 0 {
+				t.Errorf("after Delete: %d files, %d in the trash; want neither",
+					len(stub.files), len(stub.trash))
+			}
+		})
 	}
 }
 
