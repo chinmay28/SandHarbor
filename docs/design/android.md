@@ -120,6 +120,9 @@ into messages on an object the web view injects, `SandAndroid`:
 | clicks `<a download href="/…">` on the origin (folder zip) | `fetch` | downloads it with the web view's cookies |
 | `navigator.share({ files })` (which a web view lacks) | each file as `stage`, then `share` | opens the share sheet, *Save to Downloads* first |
 | ⚙ App settings | `settings` | opens the settings screen |
+| asks what another app shared | `incoming` | answers with the waiting share's id and its files' names and sizes |
+| **Upload here**, then opens a file picker | `take` | answers that picker with the share's files |
+| **Cancel** | `drop` | forgets the share |
 
 It also defines `window.sandApp`, which is how the page knows to show the ⚙
 buttons (`web/src/nativeApp.js`).
@@ -129,6 +132,46 @@ read, so neither side holds more than a chunk in flight. `core/Transfers.kt`
 holds the page to what it announced — chunks in order, never more bytes than
 the size it gave, exactly that many by the end — and discards a transfer that
 breaks any of those, so a half file never lands in Downloads.
+
+**Shares from other apps.** `MainActivity` takes `ACTION_SEND` and
+`ACTION_SEND_MULTIPLE` of any type, which is what puts "SAND Vault" in other
+apps' share sheets. The app uploads nothing itself. An upload is the page's:
+it asks which clouds, skips what the folder already holds, sends a large file
+in pieces, and a second uploader in Kotlin would have to keep up with all of
+it. So a share only waits in the app (`Inbox`, around `core/IncomingShares`)
+while the page asks the one thing a share adds, which folder
+(`web/src/components/SaveShared.jsx`), and is then handed to the page as real
+files.
+
+A web view gives a page real files in exactly one way: as the answer to a file
+picker. So on **Upload here** the page sends `take`, clicks a file input inside
+that same press, and `onShowFileChooser` answers with the share's content
+addresses instead of opening a picker. The files the page gets are read from
+the sending app as they upload, the same as picked ones; nothing is copied
+into the page's memory first, which carrying them over the bridge in chunks
+would have done to every shared video. The arming lasts fifteen seconds and is
+spent by the first picker, so a picker opened for anything else is still the
+person's to choose in.
+
+```
+other app ─ share sheet ─▶ MainActivity ─▶ Inbox.accept ─▶ IncomingShares.offer
+                                                               │ nudge
+page: incoming ─▶ SaveShared (which folder?) ─▶ take ─▶ <input type=file>.click()
+                                                               │
+                     onShowFileChooser ◀─ IncomingShares.claim ┘
+                               │ content: addresses
+                               ▼
+page: walks to the folder ─▶ the upload it always does
+```
+
+The page asks for `incoming` whenever the vault's files come on screen, which
+covers a share that started the app or arrived while the vault was locked,
+and the app runs `IncomingShares.NUDGE` in the page when one arrives later. A
+newer share replaces one still waiting. Only `content:` addresses are taken (a
+`file:` address would be read with the app's own rights, not the sender's),
+and text shared with no file is written to the app's cache as a `.txt` and
+served by its own `FileProvider`. The vault leaves itself out of the share
+sheet it opens for its own files.
 
 **Trust.** The script and the `SandAndroid` object are both given to the
 configured origin alone (`addDocumentStartJavaScript` and
@@ -160,11 +203,12 @@ apps/android/
 │                Origin, NavigationPolicy, AppConfig, ServerLaunch (+ DnsList,
 │                MachineName), ServerSupervisor (+ RestartPolicy, StaleServers),
 │                Health, Bridge, Transfers, FileNames, DiscoveryProtocol,
-│                ModeSwitch (what Settings and the shortcut do)
+│                ModeSwitch (what Settings and the shortcut do),
+│                IncomingShares (what other apps shared, until the page takes it)
 └── app/         the Android shell around it:
                  MainActivity (web view), PageBridge + assets/sand-bridge.js,
                  ServerService + LocalServer + DnsWatcher, Downloads, Sharing,
-                 SaveToDownloadsActivity, SetupActivity, SettingsActivity,
+                 SaveToDownloadsActivity, Inbox, SetupActivity, SettingsActivity,
                  LanDiscovery, ConfigStore, ModeShortcut
 ```
 

@@ -53,6 +53,15 @@ sealed class BridgeRequest {
     /** Download an address on the vault's origin straight to Downloads. */
     data class Fetch(override val re: Int, val url: String, val name: String) : BridgeRequest()
 
+    /** What another app shared with the vault and is waiting to be uploaded; see [IncomingShares]. */
+    data class Incoming(override val re: Int) : BridgeRequest()
+
+    /** The page is about to open its file picker, to be answered with share [id]'s files. */
+    data class TakeShared(override val re: Int, val id: String) : BridgeRequest()
+
+    /** The person backed out of share [id]. */
+    data class DropShared(override val re: Int, val id: String) : BridgeRequest()
+
     companion object {
         fun parse(message: String): Result<BridgeRequest> = runCatching {
             val m = JSONObject(message)
@@ -78,6 +87,9 @@ sealed class BridgeRequest {
                     url = m.optString("url"),
                 )
                 "fetch" -> Fetch(re, m.getString("url"), m.optString("name"))
+                "incoming" -> Incoming(re)
+                "take" -> TakeShared(re, m.getString("id"))
+                "drop" -> DropShared(re, m.getString("id"))
                 else -> throw IllegalArgumentException("unknown message ${if (t.isEmpty()) "(no type)" else t}")
             }
         }
@@ -105,6 +117,15 @@ enum class TransferAction {
 
 /** An answer to a [BridgeRequest]. */
 object BridgeReply {
+    /** What is waiting to be uploaded, for [BridgeRequest.Incoming]: an empty id when nothing is. */
+    fun incoming(re: Int, id: String?, items: List<SharedItem>): String = ok(
+        re,
+        "id" to id.orEmpty(),
+        "items" to JSONArray().also { a ->
+            for (i in items) a.put(JSONObject().put("name", i.name).put("size", i.size).put("mime", i.mime))
+        },
+    )
+
     fun ok(re: Int, vararg extra: Pair<String, Any?>): String {
         val o = JSONObject().put("re", re).put("ok", true)
         for ((k, v) in extra) o.put(k, if (v is List<*>) JSONArray(v) else v)

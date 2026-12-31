@@ -39,12 +39,14 @@ import com.sandvault.app.core.AcceptTypes
 import com.sandvault.app.core.AppConfig
 import com.sandvault.app.core.AppMode
 import com.sandvault.app.core.BackPress
+import com.sandvault.app.core.IncomingShares
 import com.sandvault.app.core.ModeSwitch
 import com.sandvault.app.core.Navigation
 import com.sandvault.app.core.NavigationPolicy
 import com.sandvault.app.core.Origin
 import com.sandvault.app.core.QuickSwitch
 import com.sandvault.app.core.ServerState
+import kotlin.concurrent.thread
 
 /**
  * The app: the vault's own web interface, in a web view, from whichever
@@ -54,8 +56,9 @@ import com.sandvault.app.core.ServerState
  * same page: creating a vault, importing a recovery kit (as a new vault, or
  * as a second machine on a vault that runs elsewhere), connecting clouds,
  * uploading, previews, films. The app supplies what a browser would have
- * and a web view does not: a file picker, Downloads, the share sheet, full
- * screen video, and a real browser for cloud sign-ins.
+ * and a web view does not: a file picker, Downloads, the share sheet (out of
+ * the vault, and into it from other apps), full screen video, and a real
+ * browser for cloud sign-ins.
  */
 class MainActivity : AppCompatActivity() {
     private lateinit var store: ConfigStore
@@ -98,6 +101,10 @@ class MainActivity : AppCompatActivity() {
         store = ConfigStore(this)
         config = store.load()
         if (!config.configured) {
+            // Shared to an app that has no vault to put it in yet.
+            if (savedInstanceState == null && Inbox.isShare(intent)) {
+                Toast.makeText(this, R.string.share_needs_setup, Toast.LENGTH_LONG).show()
+            }
             startActivity(Intent(this, SetupActivity::class.java))
             finish()
             return
@@ -165,6 +172,11 @@ class MainActivity : AppCompatActivity() {
         origin = o
         setUpWebView(o)
 
+        // Another app's share sheet, starting the app: held for the page,
+        // which asks for it once the vault is open. Only once — a recreate()
+        // comes back with the same intent.
+        if (savedInstanceState == null && Inbox.isShare(intent)) takeShare(intent)
+
         when (config.mode) {
             AppMode.ON_PHONE -> startOnPhone()
             else -> load()
@@ -176,6 +188,32 @@ class MainActivity : AppCompatActivity() {
         setIntent(intent)
         // The launcher's "Switch to …" shortcut with the app already open.
         if (intent.action == ModeShortcut.ACTION_SWITCH && ::config.isInitialized && config.configured) quickSwitch()
+        // Another app's share sheet, with the app already open.
+        if (Inbox.isShare(intent) && ::web.isInitialized) takeShare(intent)
+    }
+
+    // --- shared from another app ---
+
+    /**
+     * Files or text sent to "SAND Vault" from another app's share sheet.
+     * The page asks which folder they go in and uploads them itself; they
+     * reach it as the answer to its file picker (see onShowFileChooser).
+     */
+    private fun takeShare(intent: Intent) {
+        val app = applicationContext
+        thread(name = "incoming-share") {
+            val count = Inbox.accept(app, intent)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (count == 0) {
+                    Toast.makeText(this, R.string.share_nothing, Toast.LENGTH_LONG).show()
+                } else {
+                    // Heard only by a page with the vault open. One still
+                    // loading, or locked, asks by itself once it is.
+                    web.evaluateJavascript(IncomingShares.NUDGE, null)
+                }
+            }
+        }
     }
 
     override fun onResume() {
@@ -338,6 +376,12 @@ class MainActivity : AppCompatActivity() {
 
         web.webChromeClient = object : WebChromeClient() {
             override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                // The page opening its picker for what another app shared:
+                // those files are the answer, with nothing for the person to pick.
+                Inbox.shares.claim()?.let { shared ->
+                    callback.onReceiveValue(shared.toTypedArray())
+                    return true
+                }
                 pendingFiles?.onReceiveValue(null)
                 pendingFiles = callback
                 val types = AcceptTypes.mimeTypes(params.acceptTypes.orEmpty().toList()) {
