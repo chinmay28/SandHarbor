@@ -19,6 +19,8 @@ import {
 import { Breadcrumbs, FolderHeader, NavCluster, SearchField, SelectionBar, ViewControls } from './Toolbar'
 import { BulkAssign, BulkDelete, BulkDownload } from './BulkActions'
 import MoveToFolder from './MoveToFolder'
+import SaveShared from './SaveShared'
+import { useSharedIn } from '../sharedIn'
 import { FilmButton, FilmLookupSettings } from './FilmDetails'
 import { OrganizerButton, OrganizerMenu, OrganizerTool } from './Organizer'
 import { MachineTransfer } from './MachineTransfer'
@@ -87,6 +89,12 @@ export default function FileBrowser({
      for itself in the meantime. */
   const [reading, setReading] = useState(false)
   const dragDepth = useRef(0)
+  /* What another app sent to the vault through the phone's share sheet, while
+     the folder it goes in is being asked (SaveShared) — and then, once the
+     files are in hand, the folder they are bound for until it is the one on
+     screen. Only inside the phone app; see sharedIn.js. */
+  const [shared, dismissShared] = useSharedIn()
+  const [arriving, setArriving] = useState(null)
   /* For as long as anything is going up, the screen is asked to stay on. A
      folder takes an evening, a screen times out in minutes, and on a laptop
      the timeout is followed by sleep — which stops the batch in flight dead
@@ -458,6 +466,20 @@ export default function FileBrowser({
 
     setPending({ ...picks, files })
   }, [canUpload, onError, onRefresh, path, vault])
+
+  /* Files shared from another app, now in hand and bound for a folder. They
+     are uploaded from that folder and not merely into it: the page walks
+     there first, so what an upload reads off the folder on screen — the
+     clouds its storage policy names, what it already holds — is read off the
+     right one, and the person is left watching the files arrive where they
+     sent them. Held until that folder's own listing is the one drawn. */
+  useEffect(() => {
+    if (!arriving) return
+    if (arriving.vault !== vault || arriving.dest !== path) return
+    if (loading || (listing && listing.path !== path)) return
+    setArriving(null)
+    choosePicks(arriving.picks)
+  }, [arriving, vault, path, loading, listing, choosePicks])
 
   /* Sends a choice, in as many requests as it takes.
 
@@ -1037,6 +1059,23 @@ export default function FileBrowser({
           onClose={() => setPending(null)}
           onChanged={onRefresh}
           onUpload={(accounts, scheme, extract) => { setPending(null); uploadFiles(pending, accounts, scheme, extract) }}
+        />
+      )}
+
+      {shared && (
+        <SaveShared
+          key={shared.id}
+          share={shared}
+          path={path}
+          vault={vault}
+          vaultLabel={vaultLabel}
+          canUpload={canUpload}
+          onClose={dismissShared}
+          onPicked={(dest, picks) => {
+            dismissShared()
+            setArriving({ vault, dest, picks })
+            nav.navigate(dest)
+          }}
         />
       )}
 

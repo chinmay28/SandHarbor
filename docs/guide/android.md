@@ -99,6 +99,17 @@ switching back opens it again.
   reaches the phone's storage and any cloud app that offers files (Drive,
   Dropbox, a USB stick). Pick several at once. Picking a whole folder is not
   something Android's picker offers; upload its files instead.
+- **Sharing to the vault.** **SAND Vault** is in every other app's share
+  sheet: pick photos in your gallery, a PDF in a mail, a file in a file
+  manager, tap **Share** (or **Send to**), then **SAND Vault**. The app opens
+  and asks which folder they go in, starting from the folder the vault was
+  last open on — walk to another, or make a new one there — and **Upload
+  here** goes on to the usual choice of clouds. Several files can be sent at
+  once. Text or a link shared on its own is kept as a `.txt` file, named after
+  its subject. If the vault is locked, unlock it and the question follows;
+  **Cancel** forgets what was shared and stores nothing. When the app is
+  connected to a server on another machine, that server has to be on a
+  release that knows about sharing too; an older one shows nothing.
 - **Downloading.** A file's Download button opens the share sheet, as it does in
   a phone's browser, because on a phone a file is usually on its way to another
   app. **Save to Downloads** is first in the sheet. Files saved there, and

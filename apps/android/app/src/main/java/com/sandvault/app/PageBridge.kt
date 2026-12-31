@@ -106,6 +106,17 @@ class PageBridge(
                 reply(BridgeReply.ok(request.re))
             }
             is BridgeRequest.Share -> share(request, reply)
+            is BridgeRequest.Incoming -> {
+                val waiting = Inbox.shares.pending()
+                reply(BridgeReply.incoming(request.re, waiting?.id, waiting?.items.orEmpty()))
+            }
+            is BridgeRequest.TakeShared ->
+                if (Inbox.shares.arm(request.id)) reply(BridgeReply.ok(request.re))
+                else reply(BridgeReply.error(request.re, "those files are no longer waiting to be uploaded"))
+            is BridgeRequest.DropShared -> {
+                Inbox.shares.drop(request.id)
+                reply(BridgeReply.ok(request.re))
+            }
             else -> io.execute { transfer(request, reply) }
         }
     }
