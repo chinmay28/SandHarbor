@@ -124,6 +124,7 @@ status each is sent with:
 | `NO_CHECK` | 409 | A repair was asked for with no finished deep check to repair from |
 | `PARSE_ERROR` | 400 | A multipart body could not be read |
 | `QUOTA_EXCEEDED` | 507 | An upload, copy or move would take a folder past a storage policy's quota |
+| `ENFORCE_BLOCKED` | 409 | A storage policy cannot be enforced on the folder, or has nothing to enforce; the message says why |
 | `TOO_LARGE` | 413 | An upload request over the 2 GiB ceiling |
 | `MISSING_FILE` | 400 | A multipart upload with no file in it |
 | `BAD_PATH` | 400 | An upload's folder path is not a plain name, or climbs out of its folder |
@@ -377,6 +378,7 @@ unlocked vault; **quiet** is a session check that does not count as use;
 | GET · POST | `/api/storage-policies` | session | Storage policies · make one |
 | PUT · DELETE | `/api/storage-policies/{id}` | session | Change · delete one |
 | POST | `/api/storage-policies/assign` | session | Put a policy on a folder, or take it off |
+| GET · POST | `/api/storage-policies/enforce` | session | Precheck · enforce a folder's policy on the files already in it |
 | GET · POST | `/api/cache` | session | Kept on this machine · keep a path |
 | DELETE | `/api/cache/{id}` | session | Stop keeping it |
 | PUT | `/api/cache/limits` | session | The cache's limit and reserve |
@@ -1425,6 +1427,8 @@ quota. Main vault only. See [Storing files](../guide/storing-files.md#storage-po
 | `PUT /api/storage-policies/{id}` | settings | the policy; `404 NOT_FOUND` |
 | `DELETE /api/storage-policies/{id}` | | `204`; its folders go back to following their parents |
 | `POST /api/storage-policies/assign` | `{path, policy}` (`policy: ""` takes it off) | `{storage_policy}` |
+| `GET /api/storage-policies/enforce?path=` | | the precheck; `404 NOT_FOUND` when the folder has no policy of its own |
+| `POST /api/storage-policies/enforce` | `{path}` | `202 {run, precheck}`; `409 ENFORCE_BLOCKED` with `{error, code, precheck}` |
 
 Settings: `{name, accounts?, scheme?, replicate?: true|false|null,
 replica_accounts?: [{id, replica_folder}], replica_scheme?, quota_bytes?}`.
@@ -1438,6 +1442,18 @@ folders: [{dir, used}]}`.
 accounts?, scheme?, quotas?: [{dir, policy, limit, used}], free?}`. `source` is
 the folder the policy is assigned to; `quotas` is every quota at or above the
 folder, nearest first, and `free` the room under the tightest.
+
+Enforcing moves the files already under the folder onto the policy's default
+clouds. The precheck reads the index only: `{dir, policy_id, policy, possible,
+blocked, reason?, checks: [{part, state, detail}], files, moving, rebuilt,
+bytes, left_out?, warnings?}`. `part` is `clouds`, `replication` or `quota`;
+`state` is `todo` (enforcing does it), `auto` (the replication worker does it,
+at the vault's pace), `ok` or `blocked`, with the reason in `detail`. `possible`
+is true only when there are files to move and nothing stops them; otherwise
+`reason` says why, and `blocked` tells a refusal from "nothing to do".
+`left_out` lists folders inside that have a policy of their own. The run is a
+[move between clouds](#post-apirelocate): follow it with `GET /api/relocate/runs`
+and stop it with `DELETE /api/relocate/runs/{run}`.
 
 A quota may not be larger than one enclosing it: an assignment or a change that
 would make it so is `400`. Anything that would take a folder past a quota is

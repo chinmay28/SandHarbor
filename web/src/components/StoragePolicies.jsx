@@ -1,13 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { COLORS, FONT, KIND_ICONS, accountColor, formatBytes } from '../theme'
 import { api } from '../api'
 import { useIsMobile } from '../hooks'
 import { Banner, Button, ConfirmDialog, Input, Modal, Spinner } from './ui'
 import {
-  CloudChoice, MIN_DATA, ThresholdChoice, defaultSchemeFor, parseScheme, schemeFor, schemeName, usableCut,
+  CloudChoice, FinishedRelocation, MIN_DATA, RelocationRunCard, ThresholdChoice, defaultSchemeFor, parseScheme,
+  schemeFor, schemeName, usableCut,
 } from './CloudSelect'
 import {
-  QUOTA_UNITS, assignedTo, policySummary, quotaFromInput, quotaToInput,
+  QUOTA_UNITS, assignedTo, enforceMark, enforcePartName, enforceVerdict, policySummary, quotaFromInput,
+  quotaToInput,
 } from '../storagePolicy'
 
 /* Storage policies.
@@ -26,8 +28,13 @@ import {
    exception — every quota up the tree holds, the tightest one binding — and
    a folder's quota may not be larger than one that encloses it.
 
-   What lives here: the settings dialog with its editor, and the dialog a
-   folder's menu opens to give it a policy. */
+   What is already in a folder when it is given a policy stays where it was:
+   default clouds are for files stored from then on. "Enforce now", beside
+   each folder a policy is on, is what brings those files round — after a
+   precheck that says what would move, or why nothing can.
+
+   What lives here: the settings dialog with its editor, the precheck-and-
+   enforce dialog, and the dialog a folder's menu opens to give it a policy. */
 
 const label = {
   fontFamily: FONT.mono, fontSize: '10px', fontWeight: 600, letterSpacing: '1.5px',
@@ -51,6 +58,8 @@ export function StoragePolicySettings({ providers, zIndex, onClose, onChanged })
   const [error, setError] = useState(null)
   // null, 'new', or the policy being edited.
   const [editing, setEditing] = useState(null)
+  // null, or { policy, dir }: the folder whose policy is being enforced.
+  const [enforcing, setEnforcing] = useState(null)
 
   const load = () => api.storagePolicies()
     .then((resp) => setPolicies(resp.policies || []))
@@ -83,7 +92,12 @@ export function StoragePolicySettings({ providers, zIndex, onClose, onChanged })
       {policies && policies.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '14px' }}>
           {policies.map((policy) => (
-            <PolicyLine key={policy.id} policy={policy} onClick={() => setEditing(policy)} />
+            <PolicyLine
+              key={policy.id}
+              policy={policy}
+              onClick={() => setEditing(policy)}
+              onEnforce={(dir) => setEnforcing({ policy, dir })}
+            />
           ))}
         </div>
       )}
@@ -104,49 +118,251 @@ export function StoragePolicySettings({ providers, zIndex, onClose, onChanged })
           onChanged={changed}
         />
       )}
+
+      {enforcing && (
+        <EnforceDialog
+          policy={enforcing.policy}
+          dir={enforcing.dir}
+          zIndex={(zIndex || 100) + 10}
+          onClose={() => setEnforcing(null)}
+          onChanged={changed}
+        />
+      )}
     </Modal>
   )
 }
 
-/* One policy in the list: its name, what it sets, and the folders wearing
-   it with how full each is against the quota. */
-function PolicyLine({ policy, onClick }) {
+/* One policy in the list: its name and what it sets, which open the editor,
+   and under them the folders wearing it — each with how full it is against
+   the quota and the button that enforces the policy there. A card rather than
+   one big button, because a button cannot hold another. */
+function PolicyLine({ policy, onClick, onEnforce }) {
   const [hover, setHover] = useState(false)
   const folders = policy.folders || []
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      onPointerEnter={(e) => { if (e.pointerType === 'mouse') setHover(true) }}
-      onPointerLeave={() => setHover(false)}
-      style={{
-        display: 'block', width: '100%', textAlign: 'left', cursor: 'pointer',
-        padding: '10px 12px', borderRadius: '8px', minHeight: '56px',
-        background: hover ? COLORS.surfaceHover : COLORS.surfaceRaised,
-        border: `1px solid ${hover ? COLORS.borderBright : COLORS.border}`,
-      }}
-    >
-      <span style={{ display: 'flex', alignItems: 'baseline', gap: '10px' }}>
-        <span style={{
-          fontFamily: FONT.mono, fontSize: '12px', fontWeight: 600, color: COLORS.text,
-          flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-        }}>{policy.name}</span>
-        <span aria-hidden="true" style={{ color: COLORS.textMuted, fontFamily: FONT.mono, fontSize: '10.5px' }}>›</span>
-      </span>
-      <span style={{
-        display: 'block', marginTop: '3px', fontFamily: FONT.sans, fontSize: '11px',
-        lineHeight: 1.45, color: COLORS.textMuted,
-      }}>{policySummary(policy)}</span>
-
-      {folders.length === 0 ? (
-        <span style={{ display: 'block', marginTop: '6px', fontFamily: FONT.mono, fontSize: '10.5px', color: COLORS.textMuted }}>
-          On no folder yet
+    <div style={{
+      borderRadius: '8px',
+      background: hover ? COLORS.surfaceHover : COLORS.surfaceRaised,
+      border: `1px solid ${hover ? COLORS.borderBright : COLORS.border}`,
+    }}>
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={`Edit ${policy.name}`}
+        onPointerEnter={(e) => { if (e.pointerType === 'mouse') setHover(true) }}
+        onPointerLeave={() => setHover(false)}
+        style={{
+          display: 'block', width: '100%', textAlign: 'left', cursor: 'pointer',
+          padding: '10px 12px', minHeight: '56px', background: 'transparent', border: 'none',
+        }}
+      >
+        <span style={{ display: 'flex', alignItems: 'baseline', gap: '10px' }}>
+          <span style={{
+            fontFamily: FONT.mono, fontSize: '12px', fontWeight: 600, color: COLORS.text,
+            flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+          }}>{policy.name}</span>
+          <span aria-hidden="true" style={{ color: COLORS.textMuted, fontFamily: FONT.mono, fontSize: '10.5px' }}>›</span>
         </span>
-      ) : folders.map((f) => (
-        <FolderUse key={f.dir} dir={f.dir} used={f.used} limit={policy.quota_bytes || 0} />
+        <span style={{
+          display: 'block', marginTop: '3px', fontFamily: FONT.sans, fontSize: '11px',
+          lineHeight: 1.45, color: COLORS.textMuted,
+        }}>{policySummary(policy)}</span>
+
+        {folders.length === 0 && (
+          <span style={{ display: 'block', marginTop: '6px', fontFamily: FONT.mono, fontSize: '10.5px', color: COLORS.textMuted }}>
+            On no folder yet
+          </span>
+        )}
+      </button>
+
+      {folders.map((f) => (
+        <div key={f.dir} style={{
+          display: 'flex', alignItems: 'center', gap: '10px',
+          padding: '8px 12px', borderTop: `1px solid ${COLORS.border}`,
+        }}>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <FolderUse dir={f.dir} used={f.used} limit={policy.quota_bytes || 0} />
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => onEnforce(f.dir)}
+            aria-label={`Enforce ${policy.name} on ${f.dir} now`}
+            style={{ flexShrink: 0 }}
+          >
+            Enforce now
+          </Button>
+        </div>
       ))}
-    </button>
+    </div>
+  )
+}
+
+/* "Enforce now": the precheck, then the move.
+
+   The precheck is asked the moment the dialog opens and answers from the
+   index alone, so what is on screen before anything is pressed is the whole
+   story: one line for each part of the policy — what enforcing will do, what
+   happens on its own, what is already in line and what cannot be brought
+   round — and, where the button is dead, the reason in a sentence.
+
+   The move is a move between clouds like any other: it runs on the machine,
+   so closing this loses nothing, and its bar here is read from the same place
+   the "other clouds" dialog reads its own. */
+function EnforceDialog({ policy, dir, zIndex, onClose, onChanged }) {
+  const [precheck, setPrecheck] = useState(null)
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [run, setRun] = useState(null)
+  const runID = useRef(null)
+
+  const ask = () => api.storagePolicyPrecheck(dir)
+    .then((resp) => { setPrecheck(resp); setError(null) })
+    .catch((err) => setError(err.message))
+  useEffect(() => { ask() }, [dir]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* This dialog's own run, read once a second while it goes. */
+  const running = !!run && !run.done
+  useEffect(() => {
+    if (!running) return undefined
+    let live = true
+    const timer = setInterval(async () => {
+      try {
+        const resp = await api.relocations()
+        const mine = (resp.runs || []).find((r) => r.id === runID.current)
+        if (!live || !mine) return
+        setRun(mine)
+        if (mine.done) {
+          // What is left to do is a new question, usually answered "nothing".
+          ask()
+          onChanged?.()
+        }
+      } catch {
+        // A poll that failed says nothing about the move. Leave the bar up.
+      }
+    }, 1000)
+    return () => { live = false; clearInterval(timer) }
+  }, [running]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const enforce = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      const resp = await api.enforceStoragePolicy(dir)
+      runID.current = resp.run?.id || null
+      setRun(resp.run || null)
+    } catch (err) {
+      // Refused: the server's reason, and the precheck as it now stands.
+      setError(err.message)
+      ask()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const stop = async () => {
+    try {
+      await api.stopRelocation(run.id)
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+  const dismiss = () => {
+    api.stopRelocation(run.id).catch(() => {})
+    setRun(null)
+  }
+
+  const verdict = enforceVerdict(precheck)
+  const tones = { success: COLORS.success, accent: COLORS.accentBright, info: COLORS.info, error: COLORS.error }
+
+  return (
+    <Modal
+      title={`Enforce “${policy.name}”`}
+      subtitle={`${dir} — bring the files already in it into line with the policy`}
+      onClose={busy ? undefined : onClose}
+      width={520}
+      zIndex={zIndex}
+    >
+      {error && <Banner tone="error">{error}</Banner>}
+
+      {run && (run.done
+        ? <FinishedRelocation run={run} onDismiss={dismiss} />
+        : <RelocationRunCard run={run} onStop={stop} />)}
+
+      {!precheck && !error && (
+        <div style={{ padding: '24px', textAlign: 'center' }}><Spinner size={18} /></div>
+      )}
+
+      {precheck && (
+        <>
+          {!running && verdict && <Banner tone={verdict.tone}>{verdict.text}</Banner>}
+
+          <div style={{ ...label, marginTop: '4px' }}>Precheck</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            {(precheck.checks || []).map((check) => {
+              const mark = enforceMark(check.state)
+              return (
+                <div key={check.part} style={{
+                  display: 'flex', gap: '10px', alignItems: 'flex-start',
+                  padding: '8px 10px', borderRadius: '6px', background: COLORS.bg,
+                  border: `1px solid ${check.state === 'blocked' ? `${COLORS.error}88` : COLORS.border}`,
+                }}>
+                  <span aria-hidden="true" style={{
+                    color: tones[mark.tone], fontFamily: FONT.mono, fontWeight: 700, fontSize: '12px', lineHeight: 1.5,
+                  }}>{mark.glyph}</span>
+                  <span style={{ minWidth: 0 }}>
+                    <span style={{ display: 'block', fontFamily: FONT.mono, fontSize: '11.5px', color: COLORS.text }}>
+                      {enforcePartName(check.part)}
+                    </span>
+                    <span style={{
+                      display: 'block', marginTop: '2px', fontFamily: FONT.sans, fontSize: '11.5px',
+                      lineHeight: 1.5, color: COLORS.textDim, wordBreak: 'break-word',
+                    }}>{check.detail}</span>
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+
+          {precheck.left_out?.length > 0 && (
+            <p style={{ ...prose, margin: '12px 0 0' }}>
+              Left out, because {precheck.left_out.length === 1 ? 'it has a policy' : 'they have policies'} of
+              {' '}{precheck.left_out.length === 1 ? 'its' : 'their'} own: {precheck.left_out.join(', ')}.
+            </p>
+          )}
+
+          {precheck.possible && precheck.warnings?.length > 0 && (
+            <div style={{ marginTop: '12px' }}>
+              <Banner tone="warn">
+                {precheck.warnings.map((w, i) => <div key={i}>{w}</div>)}
+              </Banner>
+            </div>
+          )}
+
+          {precheck.possible && !running && (
+            <p style={{ ...prose, margin: '12px 0 0' }}>
+              Only the parts that are on the wrong cloud are copied, each file is finished before
+              the next is started, and the move runs on the machine — this can be closed, and
+              stopping it loses nothing.
+            </p>
+          )}
+        </>
+      )}
+
+      <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '16px' }}>
+        <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>Close</Button>
+        <Button
+          type="button"
+          variant="primary"
+          onClick={enforce}
+          disabled={busy || running || !precheck?.possible}
+          title={precheck && !precheck.possible ? precheck.reason : undefined}
+        >
+          {busy || running ? <Spinner size={10} /> : null}Enforce now
+        </Button>
+      </div>
+    </Modal>
   )
 }
 
@@ -630,8 +846,9 @@ export function FolderPolicyDialog({ path, zIndex, onClose, onChanged }) {
       {policies && policies.length > 0 && (
         <p style={{ ...prose, margin: '14px 0 0' }}>
           Default clouds are for files stored from now on; what is already here stays where it is
-          until it is moved to other clouds. Replicas are brought round on their own. A quota
-          removes nothing — it refuses what would go past it.
+          until the policy is enforced — <strong>Enforce now</strong>, beside the folder in Vault
+          settings › Storage policies. Replicas are brought round on their own. A quota removes
+          nothing — it refuses what would go past it.
         </p>
       )}
 

@@ -1231,6 +1231,15 @@ export const api = {
     request(`/api/storage-policies/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   assignStoragePolicy: (path, policy) =>
     request('/api/storage-policies/assign', { method: 'POST', body: { path, policy } }),
+  /* Enforcing a policy on the folder it is assigned to: bringing the files
+     already there onto its default clouds. The precheck answers from the
+     index alone — what would move, or why nothing can — and is worth asking
+     first; the run refuses with the same reason (409 ENFORCE_BLOCKED) and
+     otherwise answers with a move like any other, followed by `relocations`. */
+  storagePolicyPrecheck: (path) =>
+    request(`/api/storage-policies/enforce?path=${encodeURIComponent(path)}`),
+  enforceStoragePolicy: (path) =>
+    request('/api/storage-policies/enforce', { method: 'POST', body: { path } }),
   /* Files and folders kept on the machine running SAND, as sealed parts, until
      a date: the pins, how far each has arrived, and the room the cache has.
      keepFor is a length such as '7d'; until a moment. from is the placement

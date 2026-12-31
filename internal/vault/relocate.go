@@ -95,6 +95,22 @@ type relocationOptions struct {
 	// it has no way to know, so somebody who has actually gone and looked has
 	// to say.
 	absent map[string]map[int]bool
+
+	// except names folders inside the target that are left out of it, files,
+	// thumbnails and all. Enforcing a storage policy (policyenforce.go) is
+	// the caller: a folder inside with a policy of its own follows that one,
+	// and is not this policy's to move.
+	except []string
+}
+
+// leftOut reports whether a folder is one the relocation was told to leave.
+func (o relocationOptions) leftOut(dir string) bool {
+	for _, root := range o.except {
+		if underDir(dir, root) {
+			return true
+		}
+	}
+	return false
 }
 
 // reachable reports whether a shard recorded in the index can really be read.
@@ -292,6 +308,10 @@ type RelocationPlan struct {
 	Incoming map[string]int64 `json:"incoming,omitempty"`
 
 	Warnings []string `json:"warnings,omitempty"`
+
+	// except is the folders left out of the plan (relocationOptions.except),
+	// carried so their thumbnails are left with them.
+	except []string
 }
 
 // RelocationReport says what a relocation actually did.
@@ -379,6 +399,15 @@ func (v *Vault) planRelocation(scope Scope, target string, accounts []string, sc
 	if err != nil {
 		return nil, err
 	}
+	if len(opts.except) > 0 {
+		kept := entries[:0]
+		for _, e := range entries {
+			if !opts.leftOut(e.Dir) {
+				kept = append(kept, e)
+			}
+		}
+		entries = kept
+	}
 
 	v.mu.RLock()
 	if v.dataKey == nil {
@@ -434,6 +463,7 @@ func (v *Vault) planRelocation(scope Scope, target string, accounts []string, sc
 		Total:    len(entries),
 		Outgoing: map[string]int64{},
 		Incoming: map[string]int64{},
+		except:   opts.except,
 	}
 	if opts.source == ReadReplica {
 		plan.Source = ReadReplica
@@ -1413,6 +1443,9 @@ func (v *Vault) relocateThumbPacks(ctx context.Context, plan *RelocationPlan) []
 	var dirs []string
 	for dir, pack := range m.Thumbs {
 		if dir != plan.Path && !strings.HasPrefix(dir, prefix) {
+			continue
+		}
+		if (relocationOptions{except: plan.except}).leftOut(dir) {
 			continue
 		}
 		// Already entirely on the chosen accounts: nothing to do, and asking

@@ -112,3 +112,42 @@ export function quotaOverParent(standingAbove, quotaBytes) {
   }
   return null
 }
+
+/* How one line of an enforcement precheck is drawn: its mark and its tone.
+   "todo" is what enforcing will do, "auto" what happens without it, and
+   "blocked" what cannot happen as things stand. */
+export function enforceMark(state) {
+  return {
+    ok: { glyph: '✓', tone: 'success' },
+    todo: { glyph: '→', tone: 'accent' },
+    auto: { glyph: '↻', tone: 'info' },
+    blocked: { glyph: '✗', tone: 'error' },
+  }[state] || { glyph: '·', tone: 'info' }
+}
+
+const ENFORCE_PARTS = { clouds: 'Default clouds', replication: 'Replication', quota: 'Quota' }
+
+/* A part of a policy, as a heading. */
+export function enforcePartName(part) {
+  return ENFORCE_PARTS[part] || part
+}
+
+/* The precheck's verdict in one banner: whether the button is live, and when
+   it is not, why — as a refusal when something stands in the way and as plain
+   news when everything is already in line. Null while there is something to
+   do and nothing to say about it. */
+export function enforceVerdict(precheck) {
+  if (!precheck) return null
+  const blocked = (precheck.checks || []).filter((c) => c.state === 'blocked')
+  if (precheck.possible) {
+    /* It can go ahead, but a part of the policy will still not hold after:
+       said, so "enforced" is not read as more than it is. */
+    return blocked.length > 0
+      ? { tone: 'warn', text: `This can go ahead, but not everything will be in line after: ${blocked[0].detail}` }
+      : null
+  }
+  return {
+    tone: precheck.blocked ? 'error' : 'success',
+    text: precheck.reason || 'There is nothing to enforce.',
+  }
+}

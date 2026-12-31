@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  assignedTo, policiesStatusLine, policySummary, quotaFromInput, quotaOverParent, quotaShortfall,
+  assignedTo, enforceMark, enforcePartName, enforceVerdict, policiesStatusLine, policySummary, quotaFromInput, quotaOverParent, quotaShortfall,
   quotaToInput, replicaSchemeName, tightestQuota,
 } from './storagePolicy.js'
 
@@ -77,4 +77,29 @@ test('a quota larger than one enclosing it is caught before the save', () => {
   assert.equal(quotaOverParent(above, 0), null)
   assert.match(quotaOverParent(above, 2000), /cannot be allowed more/)
   assert.equal(quotaOverParent(null, 2000), null)
+})
+
+test('an enforcement precheck is summed up by whether it can go ahead', () => {
+  assert.equal(enforceVerdict(null), null)
+  assert.equal(enforceVerdict({ possible: true, checks: [{ part: 'clouds', state: 'todo', detail: 'x' }] }), null)
+
+  const quota = { part: 'quota', state: 'blocked', detail: '/a is over its quota.' }
+  assert.deepEqual(
+    enforceVerdict({ possible: true, checks: [{ part: 'clouds', state: 'todo' }, quota] }),
+    { tone: 'warn', text: 'This can go ahead, but not everything will be in line after: /a is over its quota.' })
+
+  assert.deepEqual(
+    enforceVerdict({ possible: false, blocked: true, reason: 'Two clouds are not connected.', checks: [] }),
+    { tone: 'error', text: 'Two clouds are not connected.' })
+  assert.deepEqual(
+    enforceVerdict({ possible: false, blocked: false, reason: 'Nothing to do: all 3 files are in place.', checks: [] }),
+    { tone: 'success', text: 'Nothing to do: all 3 files are in place.' })
+})
+
+test('each line of a precheck has a mark and a heading', () => {
+  assert.equal(enforceMark('blocked').tone, 'error')
+  assert.equal(enforceMark('todo').glyph, '→')
+  assert.equal(enforceMark('something new').tone, 'info')
+  assert.equal(enforcePartName('clouds'), 'Default clouds')
+  assert.equal(enforcePartName('other'), 'other')
 })

@@ -1308,7 +1308,7 @@ function RelocationCost({ plan, planning, fromReplica = false }) {
    across, of the bytes the plan said would move. Drawn from the server's own
    reading rather than from anything this page did, which is what lets a move
    started an hour ago, on a page since closed, show up mid-bar. */
-function RelocationRunCard({ run, onStop }) {
+export function RelocationRunCard({ run, onStop }) {
   const at = run?.at
   const total = at?.total || 0
   const fraction = total > 0 ? Math.min(1, (at.bytes || 0) / total) : 0
@@ -1397,7 +1397,7 @@ function RelocationRunCard({ run, onStop }) {
    report — there was just no request left to be the answer to. Stopped is an
    outcome rather than a failure: it was asked for, and every file that
    finished is already moved. */
-function FinishedRelocation({ run, onDismiss }) {
+export function FinishedRelocation({ run, onDismiss }) {
   if (run.error) {
     return (
       <Banner tone="error" onDismiss={onDismiss}>
