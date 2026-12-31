@@ -125,7 +125,43 @@ An album's name is all that crosses over besides its pictures and its cover:
 Immich's description, order and pin have nowhere to be kept (see below), and
 an album sent with a description is refused rather than stored without it.
 A restricted picture stays out of Immich's view of an album and in SAND
-Gallery's ([below](#what-does-not-and-why)).
+Gallery's: it is in Immich's [locked folder](#the-locked-folder) instead.
+
+### The locked folder
+
+Immich's **Locked Folder** is the vault's
+[restricted files](vault-management.md#restricted-files-and-folders): the
+pictures and videos under your photos folder that are marked restricted, and
+the same marks SAND Vault shows with a 🔏.
+
+- **The PIN is the restricted-files password.** Set it in either place. Immich
+  asks for six digits, so a password set in SAND Vault that is anything else
+  is one Immich's apps cannot type: the folder shows as having a PIN and none
+  opens it. Change the password to six digits in **Vault settings ›
+  Restricted files** (or `sand restricted passwd`) to use it from Immich.
+- **Unlocking is for the phone that gave the PIN, and nothing else.** It does
+  not open restricted files in SAND Vault's page, on the WebDAV drive, on a TV
+  or in another signed-in Immich app — and opening them in SAND Vault does not
+  unlock the folder on a phone. It lasts 15 minutes from the last time
+  something in the folder was looked at, and ends when the app locks the
+  folder again, signs out, or the PIN is changed.
+- **Move to locked folder** in Immich marks the file restricted in the vault;
+  **Remove from locked folder** unmarks it. A picture that is locked because
+  its whole *folder* is restricted cannot be taken out on its own — Immich is
+  told which folder, and the folder is unrestricted in SAND Vault.
+- **Locked pictures are in no album and no search**, as in Immich. SAND
+  Gallery's album still lists one; move it back out and it is in Immich's
+  album again.
+- **The phone knows what is locked before it is unlocked.** Immich's app keeps
+  its own list of the library, and a locked picture is on it by name and date
+  — what SAND Vault's own listing shows of a restricted file. The picture
+  itself, and its thumbnail, are only sent once the PIN has been given.
+  Anything the app has drawn while unlocked is the app's to keep or forget.
+- **Five wrong PINs in a row start a wait**, 30 seconds and doubling to 15
+  minutes, during which no PIN is tried — for every signed-in app, since a
+  new sign-in costs a guesser nothing.
+- **There is no way round a forgotten PIN.** Immich offers to reset one with
+  the account password; here that is refused, as it is in SAND Vault.
 
 ### Where uploads go
 
@@ -199,7 +235,7 @@ The vault keeps files, dates and albums. Where Immich wants more than that,
 the answer is honest rather than pretend:
 
 - **No bin.** Delete is permanent, and the page is told the bin is off.
-- **Favourites, archive, locked folder, descriptions, ratings, tags, stacks,
+- **Favourites, archive, descriptions, ratings, tags, stacks,
   edits, changing a picture's date** — refused with a message
   ("SAND Vault does not keep …"); nothing is silently dropped. Their pages
   open and are empty.
@@ -214,14 +250,9 @@ the answer is honest rather than pretend:
 - **Camera details** in the info panel — only the file's name, size, date and,
   once the server has had the whole file, its pixel size.
 - **Sub vaults** — the Immich port shows the main vault only.
-- **Restricted files** — never, whether or not they are open in SAND Vault.
-  A file or folder marked restricted is not on the timeline, in an album's
-  count, in search or in the phone's sync, and cannot be opened, drawn, added
-  to an album or deleted from Immich; mark one that a phone has already synced
-  and it goes from the phone's timeline at its next sync. Uploads filed into a
-  restricted folder are stored and then not shown. The one thing Immich is
-  told is that the bytes are held, when a phone offers the very same file —
-  so that it is not stored a second time, unrestricted.
+- **Restricted files that are not pictures or videos**, or are outside the
+  photos folder — Immich shows media on the timeline and nothing else.
+  Restricted pictures are in [the locked folder](#the-locked-folder).
 
 Thumbnails for files that never had one (stored by `sand put`, say) are drawn
 the first time they are looked at, so the first visit to an old month lays out

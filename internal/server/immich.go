@@ -56,28 +56,33 @@ const immichScope = vault.Scope("")
 // UUIDs Immich requires of them. Any fixed value will do; it must not change.
 var immichAlbumSpace = uuid.MustParse("5a4e4400-0000-4000-8000-00000000a1b0")
 
-// immichShows reports whether a file is one an Immich client may be told of.
-// A restricted file is not, and that does not depend on whether restricted
-// files are open: opening them is done in SAND Vault's own page, for whoever
-// is sitting at it, and a phone that had synced them in the meantime would
-// keep its copies after they closed. So to Immich they do not exist — not on
-// the timeline, in an album, a search or a count, and not by ID. A file that
-// cannot be asked about is not shown either.
+// immichShows reports whether a file is one of the timeline's as an Immich
+// client sees it: one that is not restricted. A restricted picture is in
+// Immich's locked folder instead (immich_locked.go) — sent to a phone's copy
+// of the library by name and date, marked locked, and otherwise there only
+// for a session that has given the PIN: not on the timeline, in an album, a
+// search or a count, and not by ID. That does not depend on whether
+// restricted files are open in SAND Vault's page: opening them there is for
+// whoever is sitting at it, and a phone that was shown them in the meantime
+// would keep what it was shown. A file that cannot be asked about is not
+// shown either.
 //
-// The one thing still said of them is that their bytes are held, to a client
-// that sends those very bytes or their checksum (Store, Known): the other
-// answer would be a second copy of the file, unrestricted, on the timeline.
+// One more thing is said of them to any session: that their bytes are held,
+// to a client that sends those very bytes or their checksum (Store, Known).
+// The other answer would be a second copy of the file, unrestricted, on the
+// timeline.
 func immichShows(v *vault.Vault, id string) bool {
 	restricted, err := v.Restricted(id)
 	return err == nil && !restricted
 }
 
-// immichItems is the gallery's timeline less what Immich is not shown.
-func immichItems(v *vault.Vault, home string, folders []string) []gallery.Item {
+// immichItems is the gallery's timeline as Immich divides it: the pictures
+// that are not restricted, or, for locked, the ones that are.
+func immichItems(v *vault.Vault, home string, folders []string, locked bool) []gallery.Item {
 	items := galleryItems(v, immichScope, home, folders)
 	shown := items[:0]
 	for _, it := range items {
-		if immichShows(v, it.ID) {
+		if restricted, err := v.Restricted(it.ID); err == nil && restricted == locked {
 			shown = append(shown, it)
 		}
 	}
@@ -85,7 +90,8 @@ func immichItems(v *vault.Vault, home string, folders []string) []gallery.Item {
 }
 
 // immichResolver finds the file an album's reference points at, unless it is
-// one Immich is not shown: an album lists, and counts, only the rest.
+// a restricted one: nothing in Immich's locked folder is in an album, so an
+// album lists, and counts, only the rest. SAND Gallery's album keeps it.
 func immichResolver(v *vault.Vault, home string) func(gallery.Ref) (gallery.Item, bool) {
 	find := resolver(v, immichScope, home)
 	return func(r gallery.Ref) (gallery.Item, bool) {
@@ -145,9 +151,13 @@ func (a immichSessions) Peek(token string) bool {
 	return a.s.sessions.peek(token) && a.unlocked()
 }
 
-// Logout ends this session and no other. The vault stays open for whoever
-// else is signed in, and locks itself when nobody is.
-func (a immichSessions) Logout(token string) { a.s.sessions.revoke(token) }
+// Logout ends this session and no other, and with it what the session had
+// unlocked. The vault stays open for whoever else is signed in, and locks
+// itself when nobody is.
+func (a immichSessions) Logout(token string) {
+	a.s.immichLocks.drop(token)
+	a.s.sessions.revoke(token)
+}
 
 // immichLibrary answers immich.Library from the vault.
 type immichLibrary struct {
@@ -283,8 +293,8 @@ func (l *immichLibrary) edit(ctx context.Context, change func(v *vault.Vault, li
 }
 
 // asset is a vault entry as an Immich asset, or false for a file that is not
-// a picture or a video.
-func (l *immichLibrary) asset(e *vault.Entry) (immich.Asset, bool) {
+// a picture or a video. A restricted one is a locked one.
+func (l *immichLibrary) asset(v *vault.Vault, e *vault.Entry) (immich.Asset, bool) {
 	kind := gallery.KindOf(e.Name, e.MIME)
 	if kind == gallery.NotMedia {
 		return immich.Asset{}, false
@@ -293,6 +303,7 @@ func (l *immichLibrary) asset(e *vault.Entry) (immich.Asset, bool) {
 		ID: e.ID, Name: e.Name, Path: vault.JoinPath(e.Dir, e.Name), Size: e.Size, MIME: e.MIME,
 		Video: kind == gallery.Video, Taken: e.ModifiedAt.In(l.zone), Added: e.CreatedAt, Checksum: e.Hash,
 	}
+	a.Locked, _ = v.Restricted(e.ID)
 	a.SHA1 = l.s.immichSums.get(e.Hash)
 	if s, ok := l.shapes.get(e.ID, e.Hash); ok {
 		a.Width, a.Height, a.Ratio, a.Duration = s.w, s.h, s.ratio, s.length
@@ -301,12 +312,13 @@ func (l *immichLibrary) asset(e *vault.Entry) (immich.Asset, bool) {
 }
 
 // shaped fills in an asset's proportions from its thumbnail, if it has one
-// and they are not already known.
+// and they are not already known. A locked asset's is read as the session
+// asking may read it.
 func (l *immichLibrary) shaped(ctx context.Context, v *vault.Vault, a immich.Asset, hasThumb bool) immich.Asset {
 	if a.Ratio > 0 || !hasThumb {
 		return a
 	}
-	data, err := v.Thumb(ctx, a.ID)
+	data, err := v.Thumb(ctx, a.ID, l.reads(ctx))
 	if err != nil {
 		return a
 	}
@@ -332,15 +344,20 @@ func (l *immichLibrary) noteSize(e *vault.Entry, whole []byte) {
 	}
 }
 
-// items is the gallery's pictures for a query: the timeline's, or one
-// album's.
+// items is the gallery's pictures for a query: the timeline's, one album's,
+// or the locked folder's for a session that has unlocked it.
 func (l *immichLibrary) items(ctx context.Context, q immich.Query) (*vault.Vault, []gallery.Item, error) {
 	v, lib, home, err := l.library(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	if q.Album == "" {
-		return v, immichItems(v, home, lib.Settings.Folders), nil
+	switch {
+	case q.Locked && l.grant(ctx) == nil:
+		return nil, nil, immich.ErrNotElevated
+	case q.Locked:
+		return v, immichItems(v, home, lib.Settings.Folders, true), nil
+	case q.Album == "":
+		return v, immichItems(v, home, lib.Settings.Folders, false), nil
 	}
 	album := findAlbum(lib, q.Album)
 	if album == nil {
@@ -384,30 +401,32 @@ func (l *immichLibrary) Month(ctx context.Context, key string, q immich.Query) (
 		if err != nil {
 			continue // erased since the list was read
 		}
-		if a, ok := l.asset(e); ok {
-			out = append(out, l.shaped(ctx, v, a, it.Thumb))
+		if a, ok := l.asset(v, e); ok {
+			// A listing never says a restricted file has a thumbnail; the
+			// session reading the locked folder may look for itself.
+			out = append(out, l.shaped(ctx, v, a, it.Thumb || a.Locked))
 		}
 	}
 	return out, nil
 }
 
-// media finds the entry of a picture or a video by ID. Everything a client
-// does to a file it names goes through here — reading it, drawing it, erasing
-// it, putting it in an album — so a file Immich is not shown is not found.
-func (l *immichLibrary) media(id string) (*vault.Vault, *vault.Entry, immich.Asset, error) {
-	v, err := l.s.Vault()
+// media finds the entry of a picture or a video by ID, for the session
+// asking. Everything a client does to a file it names goes through here —
+// reading it, drawing it, erasing it, locking it, putting it in an album — so
+// a locked file is not found by a session that has not unlocked the folder.
+func (l *immichLibrary) media(ctx context.Context, id string) (*vault.Vault, *vault.Entry, immich.Asset, error) {
+	v, err := l.open()
 	if err != nil {
 		return nil, nil, immich.Asset{}, err
 	}
-	if !v.Unlocked() {
-		return nil, nil, immich.Asset{}, immich.ErrLocked
-	}
 	e, err := v.Entry(id)
-	if err != nil || !immichShows(v, id) {
+	if err != nil {
 		return nil, nil, immich.Asset{}, immich.ErrNotFound
 	}
-	a, ok := l.asset(e)
-	if !ok {
+	a, ok := l.asset(v, e)
+	// Restricted is asked again rather than read off the asset: a file that
+	// cannot be asked about is not found.
+	if restricted, err := v.Restricted(id); !ok || err != nil || restricted && l.grant(ctx) == nil {
 		return nil, nil, immich.Asset{}, immich.ErrNotFound
 	}
 	return v, e, a, nil
@@ -423,11 +442,11 @@ func (l *immichLibrary) hasThumb(v *vault.Vault, e *vault.Entry) bool {
 }
 
 func (l *immichLibrary) Asset(ctx context.Context, id string) (immich.Asset, error) {
-	v, e, a, err := l.media(id)
+	v, e, a, err := l.media(ctx, id)
 	if err != nil {
 		return immich.Asset{}, err
 	}
-	return l.shaped(ctx, v, a, l.hasThumb(v, e)), nil
+	return l.shaped(ctx, v, a, l.hasThumb(v, e) || a.Locked), nil
 }
 
 // Find looks through the timeline's files by name and by folder. The index
@@ -452,7 +471,7 @@ func (l *immichLibrary) Find(ctx context.Context, search immich.Search, limit in
 		if err != nil {
 			continue
 		}
-		if a, ok := l.asset(e); ok {
+		if a, ok := l.asset(v, e); ok {
 			out = append(out, l.shaped(ctx, v, a, it.Thumb))
 		}
 	}
@@ -515,7 +534,7 @@ func (l *immichLibrary) original(ctx context.Context, v *vault.Vault, e *vault.E
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	src, _, err := v.OpenSequential(ctx, e.ID)
+	src, _, err := v.OpenSequential(ctx, e.ID, l.reads(ctx))
 	if err != nil {
 		return nil, immichError(err)
 	}
@@ -554,7 +573,7 @@ func (l *immichLibrary) frame(ctx context.Context, v *vault.Vault, e *vault.Entr
 		return nil, ctx.Err()
 	}
 	if body == nil {
-		src, _, err := v.OpenReadSeeker(ctx, e.ID)
+		src, _, err := v.OpenReadSeeker(ctx, e.ID, l.reads(ctx))
 		if err != nil {
 			return nil, immichError(err)
 		}
@@ -602,7 +621,7 @@ func (l *immichLibrary) drawable(ctx context.Context, v *vault.Vault, e *vault.E
 // the file is a kind the server can draw, and kept: the thumbnail always, the
 // preview where the gallery's settings ask for larger thumbnails.
 func (l *immichLibrary) Picture(ctx context.Context, id string, size immich.Size) ([]byte, error) {
-	v, e, a, err := l.media(id)
+	v, e, a, err := l.media(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -614,7 +633,7 @@ func (l *immichLibrary) Picture(ctx context.Context, id string, size immich.Size
 		}
 		// No preview to give: the thumbnail is still a picture of it.
 	}
-	data, err := v.Thumb(ctx, id)
+	data, err := v.Thumb(ctx, id, l.reads(ctx))
 	if err == nil {
 		l.noteRatio(a, data)
 		return data, nil
@@ -684,11 +703,11 @@ func (l *immichLibrary) drawPreview(ctx context.Context, v *vault.Vault, e *vaul
 }
 
 func (l *immichLibrary) Open(ctx context.Context, id string) (io.ReadSeeker, immich.Asset, error) {
-	v, _, a, err := l.media(id)
+	v, _, a, err := l.media(ctx, id)
 	if err != nil {
 		return nil, immich.Asset{}, err
 	}
-	body, _, err := v.OpenReadSeeker(ctx, id)
+	body, _, err := v.OpenReadSeeker(ctx, id, l.reads(ctx))
 	if err != nil {
 		return nil, immich.Asset{}, immichError(err)
 	}
@@ -804,21 +823,25 @@ func (l *immichLibrary) Known(ctx context.Context, sha1s []string) (map[string]s
 	return out, nil
 }
 
-// Snapshot is the timeline and the albums as they stand. It reads the index
-// alone: shapes are what has already been learned, and nothing is measured.
+// Snapshot is the timeline, the locked folder and the albums as they stand.
+// It reads the index alone: shapes are what has already been learned, and
+// nothing is measured. Locked pictures are in it for any session, by name and
+// date and marked as locked — what SAND Vault's own listing says of a
+// restricted file — because Immich's app draws its locked folder from the
+// copy it keeps.
 func (l *immichLibrary) Snapshot(ctx context.Context) (immich.Snapshot, error) {
 	v, lib, home, err := l.library(ctx)
 	if err != nil {
 		return immich.Snapshot{}, err
 	}
-	items := immichItems(v, home, lib.Settings.Folders)
+	items := galleryItems(v, immichScope, home, lib.Settings.Folders)
 	snap := immich.Snapshot{Assets: make([]immich.Asset, 0, len(items)), Albums: []immich.AlbumItems{}, Quota: uploadQuota(v, lib)}
 	for _, it := range items {
 		e, err := v.Entry(it.ID)
 		if err != nil {
 			continue
 		}
-		if a, ok := l.asset(e); ok {
+		if a, ok := l.asset(v, e); ok {
 			snap.Assets = append(snap.Assets, a)
 		}
 	}
@@ -838,7 +861,9 @@ func (l *immichLibrary) Snapshot(ctx context.Context) (immich.Snapshot, error) {
 		}
 		snap.Albums = append(snap.Albums, held)
 	}
-	l.s.backfillImmichSums(l, v, items)
+	// A checksum is learned by reading the file, which nobody has asked to
+	// do for a restricted one.
+	l.s.backfillImmichSums(l, v, immichItems(v, home, lib.Settings.Folders, false))
 	return snap, nil
 }
 
@@ -872,7 +897,7 @@ func (l *immichLibrary) drawUpload(ctx context.Context, v *vault.Vault, e *vault
 		whole = read
 		l.noteSize(e, whole)
 	}
-	a, _ := l.asset(e)
+	a, _ := l.asset(v, e)
 	if _, err := l.drawThumb(ctx, v, e, a, whole, mime, name); err != nil {
 		return
 	}
@@ -893,7 +918,7 @@ func (l *immichLibrary) Delete(ctx context.Context, ids []string) error {
 	for _, id := range ids {
 		// Only what a client could have been shown: an ID is not a way to
 		// erase a file that is not a picture.
-		if _, _, _, err := l.media(id); err == nil {
+		if _, _, _, err := l.media(ctx, id); err == nil {
 			targets = append(targets, relocateTarget{ID: id})
 		}
 	}
@@ -1087,9 +1112,9 @@ func (l *immichLibrary) AddToAlbum(ctx context.Context, id string, assets []stri
 		in := held(a)
 		var fresh []string
 		for _, asset := range assets {
-			// One that is already in, or names no picture, is left out
-			// rather than failing the rest.
-			if _, _, _, err := l.media(asset); err == nil && !in[asset] {
+			// One that is already in, names no picture, or is in the locked
+			// folder is left out rather than failing the rest.
+			if _, _, a, err := l.media(ctx, asset); err == nil && !a.Locked && !in[asset] {
 				fresh = append(fresh, asset)
 				in[asset] = true
 			}

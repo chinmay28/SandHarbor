@@ -14,7 +14,7 @@ import (
 // timelineQuery reads which timeline a request is for. shown is false for
 // the ones a library never has anything in — favourites, the archive, the
 // bin, a person, a tag, somebody else's — which are answered empty without
-// asking it.
+// asking it. The locked folder is one it may have, and is asked for.
 func timelineQuery(q url.Values) (query Query, ascending, shown bool) {
 	shown = true
 	switch {
@@ -25,10 +25,16 @@ func timelineQuery(q url.Values) (query Query, ascending, shown bool) {
 	case q.Get("userId") != "" && q.Get("userId") != OwnerID:
 		shown = false
 	}
-	if v := q.Get("visibility"); v != "" && v != "timeline" {
+	query = Query{Album: q.Get("albumId")}
+	switch q.Get("visibility") {
+	case "", visibilityTimeline:
+	case visibilityLocked:
+		// Nothing locked is in an album.
+		query.Locked, shown = true, shown && query.Album == ""
+	default:
 		shown = false
 	}
-	return Query{Album: q.Get("albumId")}, q.Get("order") == "asc", shown
+	return query, q.Get("order") == "asc", shown
 }
 
 type bucketCountDTO struct {
@@ -81,9 +87,11 @@ func (a *api) handleBucket(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) handleAssetStats(w http.ResponseWriter, r *http.Request) {
-	_, _, shown := timelineQuery(r.URL.Query())
+	query, _, shown := timelineQuery(r.URL.Query())
 	var stats Stats
-	if shown {
+	// The count is of the timeline. The locked folder is counted by listing
+	// it, which is what says whether the session may.
+	if shown && !query.Locked {
 		var err error
 		if stats, err = a.Library.Stats(r.Context()); err != nil {
 			libraryError(w, err)

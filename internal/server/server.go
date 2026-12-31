@@ -120,6 +120,9 @@ type Server struct {
 	// immichHandler is that API once built, so that a change made in SAND
 	// Gallery can be announced to Immich's apps. See tellImmich.
 	immichHandler atomic.Pointer[immich.Handler]
+	// immichLocks is the Immich sessions that have unlocked the locked
+	// folder. See immich_locked.go.
+	immichLocks immichLocks
 
 	// MovieBaseURL and MovieImageBaseURL point the film lookup somewhere other
 	// than the real database. Empty — which is everything but a test — means

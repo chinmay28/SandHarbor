@@ -146,6 +146,12 @@ func libraryError(w http.ResponseWriter, err error) {
 		fail(w, http.StatusBadRequest, "Not found or no access")
 	case errors.Is(err, ErrNoPicture):
 		fail(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, ErrNotElevated):
+		// Immich's own words and status, which send its clients to ask for
+		// the PIN rather than to sign in again.
+		fail(w, http.StatusUnauthorized, "Elevated permission is required")
+	case errors.Is(err, ErrWrongPIN):
+		fail(w, http.StatusBadRequest, "Wrong PIN code")
 	case errors.Is(err, ErrQuota):
 		// Immich's own words and status for it, which its clients show.
 		fail(w, http.StatusBadRequest, "Quota has been exceeded!")
@@ -167,16 +173,18 @@ func readJSON(w http.ResponseWriter, r *http.Request, out any) bool {
 }
 
 // authed runs a handler under the session a request carries, holding the
-// session for as long as the handler runs.
+// session for as long as the handler runs and naming it in the context the
+// Library is called with.
 func (a *api) authed(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		release, ok := a.Sessions.Acquire(tokenOf(r))
+		token := tokenOf(r)
+		release, ok := a.Sessions.Acquire(token)
 		if !ok {
 			fail(w, http.StatusUnauthorized, "Authentication required")
 			return
 		}
 		defer release()
-		next(w, r)
+		next(w, r.WithContext(WithSession(r.Context(), token)))
 	}
 }
 

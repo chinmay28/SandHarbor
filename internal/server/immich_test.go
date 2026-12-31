@@ -611,9 +611,11 @@ func (i *immichClient) restrict(path string) {
 	}
 }
 
-// A restricted file does not exist as far as an Immich client can tell, and
-// opening restricted files in SAND Vault does not change that.
-func TestImmichIsNeverShownRestrictedFiles(t *testing.T) {
+// A restricted file is, to an Immich client that has not given the PIN, a
+// name and a date in its locked folder and nothing more, and opening
+// restricted files in SAND Vault does not change that. What a session that
+// has given it is shown is in immich_locked_test.go.
+func TestImmichShowsNothingOfRestrictedFilesButThatTheyAreLocked(t *testing.T) {
 	inUTC(t)
 	i := newImmichClient(t)
 	c := i.c
@@ -638,8 +640,25 @@ func TestImmichIsNeverShownRestrictedFiles(t *testing.T) {
 
 	check := func(when string) {
 		t.Helper()
-		if synced := i.synced(); len(synced) != 1 || synced[lake] == nil {
-			t.Errorf("%s: the sync feed holds %d assets, want only the unrestricted one", when, len(synced))
+		// The phone's copy has all three, and knows which two are locked.
+		synced := i.synced()
+		for id, want := range map[string]string{lake: "timeline", note: "locked", inFolder: "locked"} {
+			if synced[id] == nil || synced[id]["visibility"] != want {
+				t.Errorf("%s: the sync feed has %v for a picture that is %s", when, synced[id], want)
+			}
+		}
+		if len(synced) != 3 {
+			t.Errorf("%s: the sync feed holds %d assets, want 3", when, len(synced))
+		}
+		if w := i.send(http.MethodGet, "/api/timeline/buckets?visibility=locked", nil, ""); w.Code != http.StatusUnauthorized {
+			t.Errorf("%s: the locked folder, not unlocked: %d", when, w.Code)
+		}
+		var found struct {
+			Assets struct{ Count int }
+		}
+		i.post(http.MethodPost, "/api/search/metadata", `{"originalFileName":".jpg"}`, &found)
+		if found.Assets.Count != 1 {
+			t.Errorf("%s: a search finds %d, want 1", when, found.Assets.Count)
 		}
 		var buckets immichBuckets
 		i.get("/api/timeline/buckets", &buckets)

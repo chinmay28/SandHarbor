@@ -207,7 +207,8 @@ func TestTimelinesALibraryNeverHasAreEmptyWithoutAskingIt(t *testing.T) {
 	r := newRig(t)
 	r.lib.add("lake.jpg", dec19, "lake")
 	for _, query := range []string{
-		"isFavorite=true", "isTrashed=true", "visibility=archive", "visibility=locked",
+		"isFavorite=true", "isTrashed=true", "visibility=archive", "visibility=hidden",
+		"visibility=locked&albumId=a",
 		"personId=p", "tagId=t", "userId=somebody-else",
 	} {
 		buckets := decode[[]bucketCountDTO](t, r.do(http.MethodGet, "/api/timeline/buckets?"+query, nil), http.StatusOK)

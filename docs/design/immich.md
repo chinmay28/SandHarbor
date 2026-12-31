@@ -33,7 +33,8 @@ type Timeline interface { Months; Month; Asset; Find; Stats }
 type Media    interface { Picture; Open; Store; Delete; Known }
 type Albums   interface { Albums; Album; CreateAlbum; UpdateAlbum; DeleteAlbum; AddToAlbum; RemoveFromAlbum }
 type Feed     interface { Snapshot }
-type Library  interface { Timeline; Media; Albums; Feed }
+type Locks    interface { LockState; SetPIN; RemovePIN; Unlock; Lock; SetLocked }
+type Library  interface { Timeline; Media; Albums; Feed; Locks }
 
 type Sessions interface { Login; Acquire; Peek; Logout }
 ```
@@ -41,8 +42,11 @@ type Sessions interface { Login; Acquire; Peek; Logout }
 The contract speaks in vault terms — an `Asset` has a name, a path, a size, a
 date and maybe a shape — and `wire.go` turns that into Immich's JSON. A
 `Library` reports errors as `ErrNotFound`, `ErrExists`, `ErrInvalid`,
-`ErrNoPicture` or `ErrLocked`, and the handler picks the status Immich's
-clients expect for each (Immich answers a missing asset with 400, not 404).
+`ErrNoPicture`, `ErrLocked`, `ErrWrongPIN` or `ErrNotElevated`, and the
+handler picks the status Immich's clients expect for each (Immich answers a
+missing asset with 400, not 404). Every call's context names the session
+asking (`immich.SessionOf`), which is how a library knows whose locked folder
+is open.
 
 The adapter, `immichLibrary`, is thin on purpose: it reuses SAND Gallery's
 pure code (`gallery.Timeline`, the library document, `UploadDir`) and the
@@ -92,16 +96,63 @@ thumbnail yet is a square until first drawn. True pixel sizes are reported
 only when the server has had the whole file in hand (on upload, or when
 drawing), and are `null` otherwise — never the thumbnail's size.
 
-Restricted files (`vault/restrict.go`) are left out of all of it, open or
-not: `immichShows` is asked for every item of the timeline and every album
-reference, and by `media`, which every read or write by ID goes through, so
-one is a 404 rather than a 403. Opening restricted files is something done at
-SAND Vault's page for whoever is sitting there; a phone that synced them in
-that window would keep them. `Known` and `Store`'s duplicate check alone still
-count them, since saying "not held" would file an unrestricted copy.
+Timelines the vault cannot have (favourites, bin, archive, a person, a tag, a
+map box, another user) are answered empty without touching the vault.
 
-Timelines the vault cannot have (favourites, bin, archive, locked, a person, a
-tag, a map box, another user) are answered empty without touching the vault.
+## The locked folder
+
+Immich's locked folder and the vault's restricted files
+(`vault/restrict.go`) are the same idea — listed, and not read until a second
+secret is given — and `server/immich_locked.go` ties them:
+
+| Immich | Vault |
+|---|---|
+| The PIN (`/auth/pin-code`) | The restricted-files password |
+| `visibility: "locked"` | A restricted picture or video on the gallery's timeline |
+| `POST /auth/session/unlock` | `Vault.GrantRestricted` → a grant kept for that session token |
+| `POST /auth/session/lock`, logout | The grant revoked |
+| `PUT`/`PATCH /assets {visibility}` | `Vault.SetRestricted` on the file, or `grant.Unrestrict` |
+| `GET /auth/status` | Password set? this session's grant live, and until when |
+
+**Elevation is the session's.** Immich elevates one session for the PIN, and
+so does this: the session is given a `vault.RestrictedGrant` and reads with it
+(`ReadAs`). The vault's own gate — the one SAND Vault's page opens, for the
+browser, the drive and the TV at once — is never opened by an Immich session
+and never consulted for one: a session without a live grant is refused
+(`media`, `items`) before any read, whether or not restricted files are open
+in SAND Vault. A phone that was shown them in that window would keep what it
+was shown.
+
+**What a session that has not unlocked is told.** A locked asset is in
+`Snapshot`, and so in the phone's sync feed, with its name, date and
+`visibility: "locked"`: Immich's app draws its locked folder from its own
+copy of the library, so a server that left them out would have an empty
+folder on every phone. That is what SAND Vault's listing already shows of a
+restricted file. Everything else is as if it were not there — the timeline,
+albums and their counts, search, the folder view, statistics, and any request
+by ID, which is Immich's 400 "not found or no access". `Known` and `Store`'s
+duplicate check still count them, since saying "not held" would file an
+unrestricted copy. The locked timeline itself is `401 "Elevated permission is
+required"`, Immich's own answer, which sends a client to its PIN prompt.
+
+**The PIN.** Immich's clients send exactly six digits, and the handler takes
+nothing else. The vault's password is free-form; one that is not six digits
+simply never matches, and the guide says so. Immich lets the account password
+stand in for a forgotten PIN; that is refused, because there is no way round
+the restricted-files password anywhere else.
+
+**Guessing.** Six digits is a million tries and any session may make them, so
+`pinGuard` weighs one try at a time and, after five wrong in a row, refuses to
+weigh the next until a wait has passed — 30 seconds, doubling to 15 minutes.
+It is one guard for the server rather than one per session, since sessions
+are free to whoever has the vault password.
+
+**Moving in and out** asks for elevation both ways, as Immich does. Moving in
+is a mark on the file; a picture restricted by a folder is refused on the way
+out with the folder's name. Albums are not edited: `immichResolver` leaves a
+restricted picture out of Immich's view of an album, and SAND Gallery's keeps
+it, so moving it back restores it. A mark made in SAND Vault's page reaches
+signed-in apps through `tellImmich`.
 
 ## Writes
 

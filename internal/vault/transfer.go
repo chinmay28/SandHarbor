@@ -607,7 +607,7 @@ func (v *Vault) fetch(ctx context.Context, id string, internal bool) ([]byte, *E
 		return nil, nil, fmt.Errorf("no such file: %s", id)
 	}
 	if !internal {
-		if err := v.admitLocked(scope, entry); err != nil {
+		if err := v.admitLocked(scope, entry, nil); err != nil {
 			v.mu.RUnlock()
 			return nil, nil, err
 		}

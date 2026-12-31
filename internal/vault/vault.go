@@ -201,6 +201,9 @@ type Vault struct {
 	// process and never written down; locking the vault closes it. See
 	// restrict.go.
 	restrict restrictGate
+	// restrictEpoch moves on whenever every grant to read restricted files
+	// must end: the vault locking, their password changing. See grant.go.
+	restrictEpoch atomic.Uint64
 
 	// keyUse counts, by generation, the transfers sealing parts under a data
 	// key right now: taken when a scatter snapshots the key, released once
@@ -807,6 +810,7 @@ func (v *Vault) lockLocked() {
 	// Restricted files close with the vault: the next unlock opens the
 	// vault, and they want their own password again on top of it.
 	v.restrict.close()
+	v.restrictEpoch.Add(1)
 	v.indexFP = rowPrints{}
 	v.settings = nil
 	v.subs = nil

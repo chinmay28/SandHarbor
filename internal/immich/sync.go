@@ -310,7 +310,7 @@ func syncAssetOf(a Asset, checksum string) syncAssetDTO {
 	taken := stamp(a.Taken)
 	return syncAssetDTO{
 		ID: a.ID, OwnerID: OwnerID, OriginalFileName: a.Name, Checksum: checksum,
-		Type: kindOf(a), Visibility: "timeline",
+		Type: kindOf(a), Visibility: visibilityOf(a),
 		CreatedAt: stamp(a.Added), FileCreatedAt: taken, FileModifiedAt: taken, LocalDateTime: localStamp(a.Taken),
 		Duration: millis(a), Width: w, Height: h,
 	}

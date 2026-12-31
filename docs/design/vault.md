@@ -798,6 +798,19 @@ deadline passing or the vault locking shuts it, and a reader handed out while
 it was open fails on its next read. The gate is the vault's, not a session's,
 so WebDAV and TV links see the same state as the browser.
 
+**A grant** (`grant.go`) is the same leave given to one holder instead of to
+the vault. `GrantRestricted(password, idle)` checks the password and returns a
+`*RestrictedGrant` with a deadline of its own; a read made with
+`ReadAs(grant)` — a reader, or `Thumb` — is admitted by the grant and moves
+*its* deadline on, and the vault's gate is neither asked nor opened, so every
+reader without the grant is refused as before. `grant.Unrestrict` unmarks, as
+an open gate would allow. A grant ends when it is revoked or idles out, and
+all of them end when the vault locks or the password changes (an epoch on the
+vault that each grant remembers). The type has no exported fields and one
+constructor, so holding one is proof the password was given: nothing outside
+the package can read past the gate without it. Immich's locked folder is the
+one user, a grant per signed-in session ([immich.md](immich.md#the-locked-folder)).
+
 **What is gated:** `OpenReader` and every reader built on it, `Fetch`, a
 thumbnail and a folder's picture taken from one; a stream link, zip link,
 snapshot and MKV conversion are refused up front. **What is not:** the vault's

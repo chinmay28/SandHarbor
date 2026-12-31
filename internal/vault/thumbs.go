@@ -117,8 +117,10 @@ func (v *Vault) thumbIDsForLocked(m *Manifest, entries []*Entry) []string {
 }
 
 // Thumb returns a file's stored thumbnail, gathering its folder's pack from
-// the accounts if this is the first time it has been asked for.
-func (v *Vault) Thumb(ctx context.Context, id string) ([]byte, error) {
+// the accounts if this is the first time it has been asked for. Of the read
+// options only ReadAs means anything here: a restricted file's thumbnail is
+// restricted with it.
+func (v *Vault) Thumb(ctx context.Context, id string, opts ...ReadOption) ([]byte, error) {
 	v.mu.RLock()
 	if v.dataKey == nil {
 		v.mu.RUnlock()
@@ -130,7 +132,7 @@ func (v *Vault) Thumb(ctx context.Context, id string) ([]byte, error) {
 		return nil, fmt.Errorf("no such file: %s", id)
 	}
 	// A thumbnail is a picture of the contents, and is restricted with them.
-	if err := v.admitLocked(scope, entry); err != nil {
+	if err := v.admitLocked(scope, entry, grantOf(opts)); err != nil {
 		v.mu.RUnlock()
 		return nil, err
 	}

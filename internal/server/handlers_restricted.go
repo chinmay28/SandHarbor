@@ -122,6 +122,8 @@ func (s *Server) handleRestrictedMark(w http.ResponseWriter, r *http.Request) {
 		vaultErrorResponse(w, err)
 		return
 	}
+	// A picture marked here has moved into Immich's locked folder, or out.
+	s.tellImmich(vault.Scope(req.Vault))
 	writeJSON(w, http.StatusOK, mark)
 }
 

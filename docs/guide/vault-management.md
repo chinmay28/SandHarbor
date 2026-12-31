@@ -162,8 +162,9 @@ contents and its thumbnail stay out of reach until restricted files are opened
 with a second password. Use it for files that may sit in a folder you browse in
 front of other people, without moving them somewhere separate.
 
-The one place they are not listed is [Immich](immich.md): a restricted file is
-never shown or served there, opened or not.
+In [Immich](immich.md#the-locked-folder) restricted pictures are its Locked
+Folder, and the password is the folder's PIN — which has to be six digits to
+be typed there.
 
 ```bash
 sand restricted passwd                  # set the password for restricted files
@@ -190,7 +191,9 @@ What holds:
   pushes that back, so a film playing does not close under you; locking the
   vault, or **Close them now** in the vault settings, closes them at once.
 - **Open means open for this vault**, not for one browser tab: while they are
-  open, the WebDAV drive and a paired TV can read them too.
+  open, the WebDAV drive and a paired TV can read them too. The exception is
+  Immich, in both directions: a phone that unlocks its Locked Folder opens
+  them for that phone alone, and opening them here does not unlock a phone.
 - **A restricted folder restricts what is put in it later**, and every folder
   beneath it. A file moved out of one stays restricted until you unrestrict it.
   A file restricted by its folder is unrestricted by unrestricting the folder.
