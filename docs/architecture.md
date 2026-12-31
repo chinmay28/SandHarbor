@@ -155,6 +155,7 @@ Verified against each package's doc comment.
 | `internal/filecheck` | Structural checks that a file is a well-formed JPEG, PDF, MP4 and so on, for the deep check. See [cryptography](design/cryptography.md) |
 | `internal/snapshot` | A folder packed into one sealed, split archive under its own password, readable without the vault. See [cryptography](design/cryptography.md) |
 | `internal/tuning` | Sizes chunk, window and cache knobs to the machine (Raspberry Pi to workstation), with operator overrides. See [data pipeline](design/data-pipeline.md) |
+| `internal/autolock` | The auto-lock timeout chosen on the settings page: its range (1 minute to 1 day) and the `autolock.json` it is kept in beside the vault. See [server](design/server.md) |
 | `internal/tvaccess` | Pairing codes and device tokens that give a TV one folder for a time. See [SAND TV](design/sand-tv.md) |
 | `internal/tvdiscover` | UDP discovery (port 8124) so a TV finds the server without typing an address |
 | `internal/version` | The calendar version `vYEAR.MONTH.PATCH`, derived from git. See [developer guide](developer-guide.md) |

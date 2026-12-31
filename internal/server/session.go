@@ -39,10 +39,9 @@ type session struct {
 // use — when it begins, and again when it ends, so a request that outlasts
 // the timeout is followed by a full timeout's grace rather than none.
 type sessionStore struct {
+	mu          sync.Mutex
 	idleTimeout time.Duration
-
-	mu       sync.Mutex
-	sessions map[string]*session // token -> session
+	sessions    map[string]*session // token -> session
 }
 
 func newSessionStore(idleTimeout time.Duration) *sessionStore {
@@ -50,6 +49,25 @@ func newSessionStore(idleTimeout time.Duration) *sessionStore {
 		idleTimeout = DefaultIdleTimeout
 	}
 	return &sessionStore{idleTimeout: idleTimeout, sessions: map[string]*session{}}
+}
+
+// setIdleTimeout changes how long a session lasts unused, for the sessions
+// already live as well as the ones to come. Each live session's deadline
+// moves by the difference, so it still stands one timeout after that session
+// was last used: a shorter timeout is not put off until the old one has run
+// out, and a longer one does not wait for the next request to take effect.
+func (s *sessionStore) setIdleTimeout(idleTimeout time.Duration) {
+	if idleTimeout <= 0 {
+		idleTimeout = DefaultIdleTimeout
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delta := idleTimeout - s.idleTimeout
+	s.idleTimeout = idleTimeout
+	for _, sess := range s.sessions {
+		sess.expiry = sess.expiry.Add(delta)
+	}
 }
 
 // issue mints a new session token.

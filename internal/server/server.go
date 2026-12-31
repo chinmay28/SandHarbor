@@ -49,8 +49,13 @@ type Server struct {
 	// VaultPath is the vault file to open. Empty means the default location.
 	VaultPath string
 
-	// IdleTimeout re-locks the vault after this much inactivity.
+	// IdleTimeout re-locks the vault after this much inactivity, unless the
+	// settings page chose another (autolock.go). Read it through
+	// idleTimeout, which knows about both.
 	IdleTimeout time.Duration
+	// autoLock is the timeout chosen on the settings page, if any, and
+	// where it is kept. Set when the vault is opened.
+	autoLock *autoLockState
 
 	// Profile pins the machine profile — pi5, workstation, auto — over
 	// whatever machine.json beside the vault says. Empty means the file
@@ -378,6 +383,8 @@ func (s *Server) Vault() (*vault.Vault, error) {
 	// Before anything can upload or read: the windows, cache and chunk size
 	// this machine runs. See tuning.go.
 	s.loadTuning(v)
+	// And how long it may sit unused, if the settings page said.
+	s.loadAutoLock(v)
 	return v, nil
 }
 
@@ -389,7 +396,7 @@ func (s *Server) Handler() (http.Handler, error) {
 		return nil, err
 	}
 	if s.sessions == nil {
-		s.sessions = newSessionStore(s.IdleTimeout)
+		s.sessions = newSessionStore(s.idleTimeout())
 	}
 	if s.streams == nil {
 		s.streams = newStreamStore(0)
@@ -642,6 +649,13 @@ func (s *Server) Handler() (http.Handler, error) {
 		"GET /api/machine":    s.handleMachineGet,
 		"PUT /api/machine":    s.handleMachinePut,
 		"DELETE /api/machine": s.handleMachineReset,
+
+		// How long the vault may sit unused before it locks itself, when
+		// the settings page says something other than --idle-timeout did.
+		// Kept beside the vault too. See autolock.go.
+		"GET /api/autolock":    s.handleAutoLockGet,
+		"PUT /api/autolock":    s.handleAutoLockPut,
+		"DELETE /api/autolock": s.handleAutoLockReset,
 
 		// Disaster recovery: what the accounts are still holding after the
 		// machine that held the vault is gone, and rebuilding the index from
@@ -1524,10 +1538,7 @@ func (s *Server) externalActive() bool {
 		return true
 	}
 
-	idle := s.IdleTimeout
-	if idle <= 0 {
-		idle = DefaultIdleTimeout
-	}
+	idle := s.idleTimeout()
 
 	s.externalMu.Lock()
 	defer s.externalMu.Unlock()

@@ -1400,6 +1400,14 @@ export const api = {
   setMachine: (choice) => request('/api/machine', { method: 'PUT', body: choice }),
   resetMachine: () => request('/api/machine', { method: 'DELETE' }),
 
+  /* How long the vault may sit unused before it locks itself: the timeout in
+     effect, whether it was chosen here or is the one the server was started
+     with, and the range that may be chosen (a minute to a day). Setting one
+     applies it at once; reset goes back to the server's. */
+  autoLock: () => request('/api/autolock'),
+  setAutoLock: (seconds) => request('/api/autolock', { method: 'PUT', body: { idle_timeout_seconds: seconds } }),
+  resetAutoLock: () => request('/api/autolock', { method: 'DELETE' }),
+
   assistantSettings: () => request('/api/assistant'),
   /* `key` undefined keeps whatever token is stored; '' clears it. An empty
      url clears the assistant altogether. */

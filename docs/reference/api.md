@@ -63,7 +63,8 @@ Five credentials, each for its own kind of client.
 **Sessions.** The cookie is `HttpOnly`, `SameSite=Strict`, `Path=/`, `Secure`
 when the request came over TLS (or with `X-Forwarded-Proto: https`), and has no
 `Max-Age`: the server's session store is the only clock. A session lapses after
-`--idle-timeout` (default 30 minutes) without use, but never while one of its
+`--idle-timeout` (default 30 minutes, or the timeout set with
+[`PUT /api/autolock`](#auto-lock)) without use, but never while one of its
 requests is still running. When every session has lapsed and nothing else is
 active (a stream, a WebDAV request, a transfer, a scan), the vault locks itself.
 Locking (by `POST /api/vault/lock` or the idle timer) is global: it zeroes the
@@ -407,6 +408,7 @@ unlocked vault; **quiet** is a session check that does not count as use;
 | POST | `/api/reads/forget` | session | Erase read history |
 | GET | `/api/reads/watch/{token}` | session | Progress of one read |
 | GET · PUT · DELETE | `/api/machine` | session | Machine sizing |
+| GET · PUT · DELETE | `/api/autolock` | session | Auto-lock timeout |
 | GET · POST | `/api/tv/codes` | session | TV codes · mint one |
 | DELETE | `/api/tv/codes/{code}` | session | Revoke a code |
 | POST | `/api/tv/pair` | public | Trade a code for a token |
@@ -1630,6 +1632,25 @@ the vault. Design: [data pipeline](../design/data-pipeline.md); knobs:
 `defaults` and `effective` carry `chunk_size, upload_window, ingest_window,
 read_ahead, chunk_cache_bytes, compress_level, compress_threads,
 transfer_window, erase_window, conns_per_host, rebuild_limit, bundle_limit`.
+
+## Auto-lock
+
+How long the vault may go unused before it locks itself. The server starts with
+`--idle-timeout`; a timeout set here is used instead and is kept in
+`autolock.json` beside the vault. Reference:
+[configuration](configuration.md#autolockjson).
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `GET /api/autolock` | | `{idle_timeout_seconds, custom, server_seconds, min_seconds, max_seconds}` |
+| `PUT /api/autolock` | `{idle_timeout_seconds}` | the view; applied at once. `400 OUT_OF_RANGE` |
+| `DELETE /api/autolock` | | the view; back to the server's timeout |
+
+`idle_timeout_seconds` is the timeout in effect. `custom` is true when it was
+set here, and `server_seconds` is what `--idle-timeout` gave, which may be
+longer than `max_seconds`. A timeout may be set from `min_seconds` (60) to
+`max_seconds` (86400, one day). Setting one moves the idle deadline of every
+live session to match.
 
 ## SAND TV
 

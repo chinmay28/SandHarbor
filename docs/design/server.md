@@ -30,8 +30,13 @@ API through your browser.
 
 **Sessions and the idle lock.** The session cookie has no `Max-Age`, so it lives
 until the browser closes, and the server's session store is the one clock on how
-long a session lasts. The vault re-locks after `--idle-timeout` (default 30
-minutes) with no activity. Background polling (the health panel, a paused
+long a session lasts. The vault re-locks after the idle timeout with no
+activity: `--idle-timeout` (default 30 minutes), or the timeout chosen in
+**Vault settings → Auto-lock**, which is used instead. The page may choose from
+1 minute to 1 day; longer than that is left to the flag, where the server is
+started. The choice is kept in `autolock.json` beside the vault
+(`internal/autolock`), and a change moves every live session's deadline by the
+difference, so it takes effect at once. Background polling (the health panel, a paused
 checksum job) uses `requireSessionQuietly`, which checks the session without
 renewing it, so a tab left open doesn't keep the vault unlocked forever. Work
 nobody is watching (a mounted share, a stream going out, a detached import, an

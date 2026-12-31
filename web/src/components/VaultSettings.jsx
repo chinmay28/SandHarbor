@@ -10,6 +10,8 @@ import { AssistantSettings } from './Assistant'
 import SubVaults from './SubVaults'
 import RecoveryKit from './RecoveryKit'
 import MachineSettings, { machineStatusLine } from './MachineSettings'
+import AutoLock from './AutoLock'
+import { autoLockStatusLine } from '../autoLock'
 import IndexBackup, { backupDelayLabel } from './IndexBackup'
 import Instances from './Instances'
 import { StrayParts } from './CleanOrphans'
@@ -69,6 +71,7 @@ export default function VaultSettings({
   const [assistant, setAssistant] = useState(null)
   const [kit, setKit] = useState(null)
   const [machine, setMachine] = useState(null)
+  const [autoLock, setAutoLock] = useState(null)
   const [cache, setCache] = useState(null)
   const [gallery, setGallery] = useState(null)
   const [policies, setPolicies] = useState(null)
@@ -90,6 +93,9 @@ export default function VaultSettings({
       .catch(() => {})
     api.machine()
       .then((resp) => { if (!cancelled) setMachine(resp) })
+      .catch(() => {})
+    api.autoLock()
+      .then((resp) => { if (!cancelled) setAutoLock(resp) })
       .catch(() => {})
     api.cacheStatus()
       .then((resp) => { if (!cancelled) setCache(resp) })
@@ -343,6 +349,19 @@ export default function VaultSettings({
           onClick={() => setOpen('machine')}
         />
 
+        {/* The other one that is the box's: how long it may be left alone
+            before the vault locks itself. The line says the length, and
+            says so when it is the server's own rather than one chosen
+            here. */}
+        <Setting
+          icon="⏱"
+          label="Auto-lock"
+          hint="How long the vault stays unlocked with nobody using it"
+          status={autoLock === null ? '…' : autoLockStatusLine(autoLock)}
+          tone={COLORS.textDim}
+          onClick={() => setOpen('autolock')}
+        />
+
         {/* Absent unless the server was started with --webdav: telling
             someone to mount a share that is not being served is worse than
             not mentioning it. */}
@@ -520,6 +539,10 @@ export default function VaultSettings({
 
       {open === 'machine' && (
         <MachineSettings zIndex={CHILD_Z} onClose={close} onChanged={setMachine} />
+      )}
+
+      {open === 'autolock' && (
+        <AutoLock zIndex={CHILD_Z} onClose={close} onChanged={setAutoLock} />
       )}
 
       {open === 'mount' && (

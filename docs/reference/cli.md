@@ -1340,7 +1340,7 @@ sync.
 |---|---|---|
 | `--port` | `8123` | TCP port |
 | `--bind` | `0.0.0.0` | Address to bind. Any non-loopback bind logs a warning: passwords and decrypted files cross the network in the clear unless TLS is in front |
-| `--idle-timeout` | `30m` | Re-lock the vault after this much inactivity |
+| `--idle-timeout` | `30m` | Re-lock the vault after this much inactivity. A timeout chosen in the browser's Settings (**Auto-lock**, 1 minute to 1 day) is used instead |
 | `--profile` | `$SAND_PROFILE`, else `machine.json` beside the vault | Size to a machine: `auto`, `pi5`, `workstation` or `custom`. Pins it; the browser's Settings cannot change it |
 | `--webdav` | off | Also serve the vault as a WebDAV share |
 | `--webdav-path` | `/dav` | URL path of the vault's share |
