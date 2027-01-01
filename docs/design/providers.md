@@ -65,7 +65,7 @@ Each account can be opened in one of two roles (`provider/replica.go`):
 | `gdrive` | Google Drive | Drive v3 REST, OAuth with the `drive.file` scope |
 | `onedrive` | OneDrive, personal or work | Microsoft Graph, chunked upload sessions |
 | `dropbox` | Dropbox | API v2, OAuth refresh grant |
-| `box` | Box | API 2.0, OAuth with rotating refresh tokens |
+| `box` | Box | API 2.0, OAuth with rotating refresh tokens. A delete is two requests, into the trash and then out of it, and succeeds only when both have: the ID of a file whose purge failed is kept, in memory, for the next delete of that key |
 | `zoho` | Zoho WorkDrive | WorkDrive API v1, OAuth sent to the account's region |
 | `drime` | Drime | REST API v1 with a pasted token, S3-style multipart past 5 MiB |
 | `filen` | Filen | Its end-to-end encrypted client protocol, reimplemented on the standard library |

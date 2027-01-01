@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -72,6 +73,13 @@ type boxProvider struct {
 	mu       sync.Mutex
 	folderID string
 	idCache  map[string]string
+
+	// unpurged holds, by filename, the IDs of files Box has moved to its
+	// trash and not yet been seen to purge. Once a file is in the trash the
+	// folder no longer lists it, so this is the only way a retried Delete can
+	// find what it still has to finish. More than one, because a key written
+	// again after a failed purge is a new file with an ID of its own.
+	unpurged map[string][]string
 }
 
 func newBoxProvider(cfg Config) (Provider, error) {
@@ -89,6 +97,7 @@ func newBoxProvider(cfg Config) (Provider, error) {
 		},
 		folderName: name,
 		idCache:    map[string]string{},
+		unpurged:   map[string][]string{},
 	}, nil
 }
 
@@ -487,15 +496,38 @@ func (p *boxProvider) Stat(ctx context.Context, key string) (ObjectInfo, error) 
 	return ObjectInfo{Key: key, Size: item.Size}, nil
 }
 
+// Delete moves the file to Box's trash and then purges it from there, and
+// reports success only once both are done. A purge that fails is remembered,
+// so deleting the same key again goes back to that file rather than finding
+// nothing in the folder and calling it deleted.
 func (p *boxProvider) Delete(ctx context.Context, key string) error {
 	id, err := p.fileIDFor(ctx, key)
-	if err == ErrNotFound {
-		return nil
-	}
-	if err != nil {
+	switch {
+	case err == ErrNotFound:
+		// Not in the folder, but possibly still in the trash.
+	case err != nil:
 		return err
+	default:
+		if err := p.trash(ctx, id); err != nil {
+			return err
+		}
+		p.trashed(key, id)
 	}
 
+	for _, id := range p.awaitingPurge(key) {
+		if err := p.purge(ctx, id); err != nil {
+			return err
+		}
+		p.purged(key, id)
+	}
+	return nil
+}
+
+// trash asks Box to delete a file, which moves it to the trash. A 404 is not
+// an error: the file is out of the folder already, which is how a retry finds
+// it when the answer to the first attempt was lost. Purging the ID is what
+// settles whether it is gone for good.
+func (p *boxProvider) trash(ctx context.Context, id string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,
 		boxAPI+"/files/"+url.PathEscape(id), nil)
 	if err != nil {
@@ -506,14 +538,43 @@ func (p *boxProvider) Delete(ctx context.Context, key string) error {
 		return fmt.Errorf("box delete: %w", err)
 	}
 	defer drainAndClose(resp)
-	p.forget(key)
-	if resp.StatusCode == http.StatusNotFound {
+	if resp.StatusCode == http.StatusNotFound || isSuccess(resp.StatusCode) {
 		return nil
 	}
-	if !isSuccess(resp.StatusCode) {
-		return httpError("box delete", resp)
+	return httpError("box delete", resp)
+}
+
+// trashed moves a file's ID from the live cache to the ones awaiting a purge,
+// in one step so no other caller sees it in neither.
+func (p *boxProvider) trashed(key, id string) {
+	name := boxName(key)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.idCache[name] == id {
+		delete(p.idCache, name)
 	}
-	return p.purge(ctx, id)
+	if !slices.Contains(p.unpurged[name], id) {
+		p.unpurged[name] = append(p.unpurged[name], id)
+	}
+}
+
+// awaitingPurge is a copy of the IDs a key has left in the trash.
+func (p *boxProvider) awaitingPurge(key string) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.unpurged[boxName(key)])
+}
+
+func (p *boxProvider) purged(key, id string) {
+	name := boxName(key)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	left := slices.DeleteFunc(p.unpurged[name], func(other string) bool { return other == id })
+	if len(left) == 0 {
+		delete(p.unpurged, name)
+		return
+	}
+	p.unpurged[name] = left
 }
 
 // purge takes a deleted file out of Box's trash. Box's delete only moves a

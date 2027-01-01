@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -369,6 +370,15 @@ type boxStub struct {
 	// switched off behaves: there is then nothing to purge and Box says 404.
 	noTrash bool
 
+	// failPurges is how many purges to refuse with a 500 before they work,
+	// and dropDeletes how many deletes to carry out and then answer with a
+	// 500, as when the reply is lost on its way back.
+	failPurges  int
+	dropDeletes int
+
+	// purges lists the file IDs a purge was asked for, in order.
+	purges []string
+
 	// pageSize is how many items a listing answers with before handing out
 	// a next_marker. Small values exercise the paging in the backend.
 	pageSize int
@@ -537,6 +547,12 @@ func (b *boxStub) serveFile(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSuffix(rest, "/content")
 
 	if trashed, ok := strings.CutSuffix(rest, "/trash"); ok {
+		b.purges = append(b.purges, trashed)
+		if b.failPurges > 0 {
+			b.failPurges--
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		if _, there := b.trash[trashed]; !there || r.Method != http.MethodDelete {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -557,6 +573,11 @@ func (b *boxStub) serveFile(w http.ResponseWriter, r *http.Request) {
 		}
 		delete(b.files, id)
 		delete(b.names, id)
+		if b.dropDeletes > 0 {
+			b.dropDeletes--
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	case strings.HasSuffix(rest, "/content"):
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -575,6 +596,7 @@ func newTestBox() *boxProvider {
 		},
 		folderName: "sand",
 		idCache:    map[string]string{},
+		unpurged:   map[string][]string{},
 	}
 }
 
@@ -679,6 +701,77 @@ func TestBoxDeleteLeavesNothingInTheTrash(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A delete is two requests, and the file leaves the folder after the first. A
+// retry that only looked in the folder found nothing and called that success,
+// with the part still in the trash.
+func TestBoxDeleteRetriesAnUnfinishedPurge(t *testing.T) {
+	const key = "abc-p1.sand"
+	setUp := func(t *testing.T) (*boxStub, *boxProvider, string) {
+		t.Helper()
+		p, stub := boxOnStub(t)
+		if err := p.Put(context.Background(), key, []byte("shard")); err != nil {
+			t.Fatalf("Put: %v", err)
+		}
+		return stub, p, p.idCache[boxName(key)]
+	}
+	wantGone := func(t *testing.T, stub *boxStub, p *boxProvider) {
+		t.Helper()
+		if len(stub.files) != 0 || len(stub.trash) != 0 {
+			t.Errorf("%d files and %d in the trash; want neither", len(stub.files), len(stub.trash))
+		}
+		if len(p.unpurged) != 0 {
+			t.Errorf("still waiting to purge %v after success", p.unpurged)
+		}
+	}
+
+	t.Run("the purge fails", func(t *testing.T) {
+		stub, p, id := setUp(t)
+		stub.failPurges = 2
+		for attempt := 1; attempt <= 2; attempt++ {
+			if err := p.Delete(context.Background(), key); err == nil {
+				t.Fatalf("attempt %d reported success with the part in the trash", attempt)
+			}
+		}
+		if err := p.Delete(context.Background(), key); err != nil {
+			t.Fatalf("Delete once purging works: %v", err)
+		}
+		if want := []string{id, id, id}; !slices.Equal(stub.purges, want) {
+			t.Errorf("purges asked for %v, want the original file each time: %v", stub.purges, want)
+		}
+		wantGone(t, stub, p)
+	})
+
+	t.Run("the answer to the delete is lost", func(t *testing.T) {
+		stub, p, _ := setUp(t)
+		stub.dropDeletes = 1
+		if err := p.Delete(context.Background(), key); err == nil {
+			t.Fatal("Delete reported success on a 500")
+		}
+		if err := p.Delete(context.Background(), key); err != nil {
+			t.Fatalf("retried Delete: %v", err)
+		}
+		wantGone(t, stub, p)
+	})
+
+	t.Run("the key is written again in between", func(t *testing.T) {
+		stub, p, _ := setUp(t)
+		stub.failPurges = 1
+		if err := p.Delete(context.Background(), key); err == nil {
+			t.Fatal("Delete reported success with the part in the trash")
+		}
+		if err := p.Put(context.Background(), key, []byte("second")); err != nil {
+			t.Fatalf("Put again: %v", err)
+		}
+		if got, err := p.Get(context.Background(), key); err != nil || string(got) != "second" {
+			t.Fatalf("Get = %q, %v; want the second write", got, err)
+		}
+		if err := p.Delete(context.Background(), key); err != nil {
+			t.Fatalf("Delete: %v", err)
+		}
+		wantGone(t, stub, p)
+	})
 }
 
 // Box refuses an offset past 10,000, so an account with more than ten
